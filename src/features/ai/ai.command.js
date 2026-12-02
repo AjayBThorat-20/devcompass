@@ -17,14 +17,15 @@ let currentProvider = null;
 const rateLimiter = new RateLimiter(10, 60000);
 const DAILY_COST_LIMIT = 10.0;
 
-function setupCancellation() {
-  process.removeAllListeners('SIGINT');
-  process.on('SIGINT', () => {
+function withCancellationHandler() {
+  const handler = () => {
     console.log(chalk.yellow('\n⚠️ Cancelling AI request...'));
     if (currentProvider?.cancel) currentProvider.cancel();
     console.log(chalk.gray('Request cancelled.\n'));
-    process.exit(0);
-  });
+    process.exitCode = 130;
+  };
+  process.on('SIGINT', handler);
+  return () => process.off('SIGINT', handler);
 }
 
 // Backed by ai_conversations (persisted per-request, with a real timestamp) rather
@@ -47,9 +48,9 @@ function checkDailyCostLimit(estimatedCost) {
   }
 }
 
-async function getProvider() {
+async function getProvider(providerName = null) {
   try {
-    const provider = tokenManager.getProvider();
+    const provider = tokenManager.getProvider(providerName);
     if (!provider) {
       console.log(chalk.red('\n❌ No AI provider configured'));
       console.log(chalk.cyan('\nSetup:\n  devcompass llm add --provider openai --token YOUR_API_KEY\n'));
@@ -68,14 +69,14 @@ async function getProvider() {
 }
 
 async function askQuestion(question, projectPath = process.cwd(), options = {}) {
-  setupCancellation();
+  const cleanupSigint = withCancellationHandler();
   try {
     if (!rateLimiter.tryAcquire()) {
       const wait = Math.ceil(rateLimiter.getTimeUntilReset() / 1000);
       throw new Error(`Rate limit exceeded. Please wait ${wait} seconds.`);
     }
 
-    const provider = await getProvider();
+    const provider = await getProvider(options.provider || null);
     if (!provider) return;
     currentProvider = provider;
 
@@ -96,10 +97,13 @@ async function askQuestion(question, projectPath = process.cwd(), options = {}) 
       await conversationManager.addMessage(conversationId, 'user', question);
     }
 
+    const userContent = priorMessages.length === 0
+      ? promptTemplates.buildAnalysisContext(context, question)
+      : question;
     const messages = [
       { role: 'system', content: promptTemplates.getSystemPrompt('qa') },
       ...priorMessages,
-      { role: 'user', content: promptTemplates.buildAnalysisContext(context, question) }
+      { role: 'user', content: userContent }
     ];
 
     const estimatedInputTokens = Math.ceil(JSON.stringify(messages).length / 4);
@@ -116,9 +120,19 @@ async function askQuestion(question, projectPath = process.cwd(), options = {}) 
     process.stdout.write(chalk.cyan('\n🤖 '));
 
     try {
-      actualUsage = await provider.streamPrompt(messages, (chunk) => {
-        if (chunk?.trim()) { process.stdout.write(chunk); fullResponse += chunk; hasOutput = true; }
-      }, options);
+      if (options.stream === false) {
+        const result = await provider.sendPrompt(messages, options);
+        fullResponse = result?.content || '';
+        actualUsage = result?.usage || null;
+        if (fullResponse) {
+          process.stdout.write(fullResponse);
+          hasOutput = true;
+        }
+      } else {
+        actualUsage = await provider.streamPrompt(messages, (chunk) => {
+          if (chunk) { process.stdout.write(chunk); fullResponse += chunk; hasOutput = true; }
+        }, options);
+      }
     } catch (streamError) {
       // Node's dual-stack connection errors (e.g. a refused localhost connection to
       // Ollama) surface as an AggregateError with an empty top-level `.message`.
@@ -152,14 +166,14 @@ async function askQuestion(question, projectPath = process.cwd(), options = {}) 
     const finalOutputTokens = typeof actualUsage?.outputTokens === 'number' ? actualUsage.outputTokens : Math.ceil(fullResponse.length / 4);
     const finalCost = provider.estimateCost ? provider.estimateCost(finalInputTokens, finalOutputTokens) : 0;
 
-    const providerId = provider?.config?.id || provider?.id;
+    const providerId = provider?.config?.id ?? provider?.id ?? null;
     if (providerId) {
       costTracker.trackUsage(providerId, finalInputTokens + finalOutputTokens, finalCost);
-      try {
-        await conversationManager.saveConversation(providerId, 'ask', null, question, fullResponse, finalInputTokens + finalOutputTokens, finalCost);
-      } catch (error) {
-        logger.debug('Could not persist conversation:', error.message);
-      }
+    }
+    try {
+      await conversationManager.saveConversation(providerId, 'ask', null, question, fullResponse, finalInputTokens + finalOutputTokens, finalCost);
+    } catch (error) {
+      logger.debug('Could not persist conversation:', error.message);
     }
 
     const todaySpend = getTodaySpend();
@@ -170,6 +184,8 @@ async function askQuestion(question, projectPath = process.cwd(), options = {}) 
     if (error.message === 'Request cancelled by user') { console.log(chalk.yellow('\nOperation cancelled.')); return; }
     console.error(chalk.red('\n❌ Error:'), error.message);
     logger.debug(chalk.gray(error.stack));
+  } finally {
+    cleanupSigint();
   }
 }
 
@@ -182,9 +198,8 @@ async function getAlternatives(packageName, projectPath = process.cwd(), options
 }
 
 async function startChat(projectPath = process.cwd(), options = {}) {
-  setupCancellation();
   try {
-    const provider = await getProvider();
+    const provider = await getProvider(options.provider || null);
     if (!provider) return;
     currentProvider = provider;
 
@@ -192,20 +207,25 @@ async function startChat(projectPath = process.cwd(), options = {}) {
     const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
 
     console.log(chalk.cyan('\n💬 DevCompass AI Chat\n'));
-    console.log(chalk.gray('Type your questions. Ctrl+C to exit.\n'));
+    console.log(chalk.gray('Type your questions. Type "exit" or press Ctrl+C to exit.\n'));
 
-    // A single stable conversationId for the whole chat session — askQuestion
-    // defaults to a fresh uuid per call when none is given, which made every
-    // "chat" turn a brand-new conversation with no memory of previous ones.
     const chatOptions = { ...options, conversationId: options.conversationId || uuidv4() };
 
     const askLoop = () => {
       rl.question(chalk.green('You: '), async (input) => {
-        if (!input.trim()) return askLoop();
-        await askQuestion(input, projectPath, chatOptions);
+        const trimmed = input.trim();
+        if (!trimmed) return askLoop();
+        if (trimmed === 'exit' || trimmed === 'quit') {
+          rl.close();
+          return;
+        }
+        await askQuestion(trimmed, projectPath, chatOptions);
         askLoop();
       });
     };
+    rl.on('SIGINT', () => {
+      rl.close();
+    });
     askLoop();
   } catch (error) {
     currentProvider = null;

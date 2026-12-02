@@ -3,19 +3,19 @@
 const Database = require('better-sqlite3');
 const path = require('path');
 const fs = require('fs');
-const os = require('os');
+const { getDevCompassHome } = require('../../shared/utils/devcompass-home');
 const logger = require('../../shared/utils/logger').default;
 
 class HistoryDatabase {
   constructor() {
-    const dbDir = path.join(os.homedir(), '.devcompass');
-    if (!fs.existsSync(dbDir)) fs.mkdirSync(dbDir, { recursive: true });
-    this.dbPath = path.join(dbDir, 'history.db');
     this.db = null;
   }
 
   connect() {
     if (this.db) return this.db;
+    const dbDir = getDevCompassHome();
+    if (!fs.existsSync(dbDir)) fs.mkdirSync(dbDir, { recursive: true });
+    this.dbPath = path.join(dbDir, 'history.db');
     const isNewDb = !fs.existsSync(this.dbPath);
     try {
       this.db = new Database(this.dbPath, { verbose: process.env.DEBUG ? (msg) => logger.debug(msg) : null });

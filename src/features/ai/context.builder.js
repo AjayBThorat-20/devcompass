@@ -27,14 +27,18 @@ function buildFromCache(cache) {
   const issues = cache.issues || [];
   const severityOrder = { CRITICAL: 0, HIGH: 1, MEDIUM: 2, LOW: 3, INFO: 4 };
 
-  const outdatedPackages = issues.filter(i => i.type === 'outdated').slice(0, 10).map(i => ({ name: i.name, current: i.current || 'unknown', latest: i.latest || 'unknown' }));
+  const outdatedPackages = issues.filter(i => i.type === 'outdated').slice(0, 10).map(i => ({
+    name: i.name,
+    current: i.metadata?.current || i.current || i.version || 'unknown',
+    latest: i.metadata?.latest || i.latest || 'unknown'
+  }));
   const majorVersionRisks = outdatedPackages.filter(pkg => {
-    if (!pkg.current || !pkg.latest) return false;
-    return parseInt(pkg.latest.split('.')[0]) > parseInt(pkg.current.split('.')[0]);
+    if (!pkg.current || !pkg.latest || pkg.current === 'unknown' || pkg.latest === 'unknown') return false;
+    return parseInt(pkg.latest.split('.')[0], 10) > parseInt(pkg.current.split('.')[0], 10);
   });
   const securityIssues = issues.filter(i => i.type === 'cve' || i.type === 'security').slice(0, 10).map(i => ({ name: i.name, severity: i.severity || 'MEDIUM' }));
   const deprecatedPackages = issues.filter(i => i.type === 'quality' || i.type === 'deprecated').slice(0, 10).map(i => ({ name: i.name, message: i.message || 'Package is deprecated' }));
-  const topIssues = issues.sort((a, b) => (severityOrder[a.severity] || 5) - (severityOrder[b.severity] || 5)).slice(0, 10).map(i => ({ name: i.name, severity: i.severity, message: i.message || 'Issue detected' }));
+  const topIssues = [...issues].sort((a, b) => (severityOrder[a.severity] ?? 5) - (severityOrder[b.severity] ?? 5)).slice(0, 10).map(i => ({ name: i.name, severity: i.severity, message: i.message || 'Issue detected' }));
 
   return {
     project: { name: cache.projectName || 'unknown', version: cache.version || '1.0.0', path: cache.metadata?.projectPath || process.cwd() },

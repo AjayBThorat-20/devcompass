@@ -2,15 +2,16 @@
 
 const Database = require('better-sqlite3');
 const path = require('path');
-const os = require('os');
 const fs = require('fs');
+const { getDevCompassHome } = require('../../shared/utils/devcompass-home');
 
-const CONFIG_DIR = path.join(os.homedir(), '.devcompass');
-const DB_PATH = path.join(CONFIG_DIR, 'config.db');
+let _db = null;
 
 function initDatabase() {
-  if (!fs.existsSync(CONFIG_DIR)) fs.mkdirSync(CONFIG_DIR, { recursive: true });
-  const db = new Database(DB_PATH);
+  if (_db) return _db;
+  const configDir = getDevCompassHome();
+  if (!fs.existsSync(configDir)) fs.mkdirSync(configDir, { recursive: true });
+  const db = new Database(path.join(configDir, 'config.db'));
   db.pragma('journal_mode = WAL');
   db.exec(`
     CREATE TABLE IF NOT EXISTS config (
@@ -21,9 +22,28 @@ function initDatabase() {
       updated_at TEXT DEFAULT CURRENT_TIMESTAMP
     )
   `);
-  return db;
+  _db = db;
+  return _db;
 }
 
 function getDatabase() { return initDatabase(); }
 
-module.exports = { getDatabase, initDatabase, DB_PATH, CONFIG_DIR };
+function close() {
+  if (_db) {
+    try {
+      _db.exec('PRAGMA wal_checkpoint(TRUNCATE);');
+      _db.close();
+    } catch (error) { /* ignore */ }
+    finally { _db = null; }
+  }
+}
+
+process.on('exit', close);
+
+module.exports = {
+  getDatabase,
+  initDatabase,
+  close,
+  get DB_PATH() { return path.join(getDevCompassHome(), 'config.db'); },
+  get CONFIG_DIR() { return getDevCompassHome(); }
+};

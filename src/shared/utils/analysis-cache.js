@@ -2,30 +2,25 @@
 
 const fs = require('fs');
 const path = require('path');
-const os = require('os');
 const crypto = require('crypto');
 const { version } = require('../../../package.json');
+const { getCacheDir } = require('./devcompass-home');
 const logger = require('./logger').default;
-
-// `analyze` is documented as read-only, so its cache never lives inside the
-// scanned project — it's keyed by a hash of the project path and stored
-// alongside the registry/OSV cache in the user's home directory instead.
-const CACHE_DIR = path.join(os.homedir(), '.devcompass', 'cache');
 
 function projectHash(projectPath) {
   return crypto.createHash('sha256').update(path.resolve(projectPath)).digest('hex').slice(0, 16);
 }
 
 function ensureCacheDir() {
-  try { if (!fs.existsSync(CACHE_DIR)) fs.mkdirSync(CACHE_DIR, { recursive: true }); } catch (error) { /* silent */ }
+  try { const dir = getCacheDir(); if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true }); } catch (error) { /* silent */ }
 }
 
 function getCachePath(projectPath = process.cwd()) {
-  return path.join(CACHE_DIR, `${projectHash(projectPath)}-analysis-cache.json`);
+  return path.join(getCacheDir(), `${projectHash(projectPath)}-analysis-cache.json`);
 }
 
 function getTempCachePath(projectPath = process.cwd()) {
-  return path.join(CACHE_DIR, `${projectHash(projectPath)}-analysis-cache.json.tmp`);
+  return path.join(getCacheDir(), `${projectHash(projectPath)}-analysis-cache.json.tmp`);
 }
 
 function saveAnalysisCache(data, projectPath = process.cwd()) {
@@ -75,11 +70,12 @@ function loadAnalysisCache(projectPath = process.cwd()) {
 // cache from the shared home-directory location, not just the current one.
 function clearAllAnalysisCaches() {
   try {
-    if (!fs.existsSync(CACHE_DIR)) return 0;
+    const dir = getCacheDir();
+    if (!fs.existsSync(dir)) return 0;
     let count = 0;
-    fs.readdirSync(CACHE_DIR).forEach(file => {
+    fs.readdirSync(dir).forEach(file => {
       if (file.endsWith('-analysis-cache.json') || file.endsWith('-analysis-cache.json.tmp')) {
-        try { fs.unlinkSync(path.join(CACHE_DIR, file)); count++; } catch (error) { /* ignore */ }
+        try { fs.unlinkSync(path.join(dir, file)); count++; } catch (error) { /* ignore */ }
       }
     });
     return count;

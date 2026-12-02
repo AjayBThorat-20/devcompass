@@ -1,5 +1,7 @@
 // src/features/ai/providers/base.provider.js
 
+const { StringDecoder } = require('string_decoder');
+
 class BaseProvider {
   constructor(config = {}) {
     this.config = config;
@@ -40,15 +42,22 @@ class BaseProvider {
     throw error;
   }
 
-  // Shared by every SSE-based provider's streamPrompt: split each incoming
-  // chunk into non-empty lines. What a line *means* (an OpenAI/Anthropic/Google
-  // "data: {...}" line vs. Ollama's raw JSON-per-line) still varies per
-  // provider, so only this common chunk-splitting boilerplate is factored out.
+  // Shared by every SSE-based provider's streamPrompt: buffer partial TCP
+  // chunks across boundaries and decode UTF-8 safely so split JSON/SSE lines
+  // are never dropped.
   async *streamLines(stream) {
+    const decoder = new StringDecoder('utf8');
+    let buffer = '';
     for await (const chunk of stream) {
-      const lines = chunk.toString().split('\n').filter(line => line.trim() !== '');
-      for (const line of lines) yield line;
+      buffer += typeof chunk === 'string' ? chunk : decoder.write(chunk);
+      const lines = buffer.split(/\r?\n/);
+      buffer = lines.pop() ?? '';
+      for (const line of lines) {
+        if (line.trim() !== '') yield line;
+      }
     }
+    buffer += decoder.end();
+    if (buffer.trim() !== '') yield buffer;
   }
 
   // tokenManager.getProvider() always attaches _getDecryptedKey; falling back to

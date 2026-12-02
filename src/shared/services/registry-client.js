@@ -3,10 +3,9 @@
 const https = require('https');
 const fs = require('fs');
 const path = require('path');
-const os = require('os');
 const { RETRY } = require('../utils/constants');
+const { getCacheDir } = require('../utils/devcompass-home');
 
-const CACHE_DIR = path.join(os.homedir(), '.devcompass', 'cache');
 const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 const MAX_CONCURRENCY = 5;
 const REQUEST_TIMEOUT = 10000;
@@ -27,11 +26,11 @@ class LRUCache {
 
 const memoryCache = new LRUCache(MAX_MEMORY_CACHE_SIZE);
 
-function ensureCacheDir() { try { if (!fs.existsSync(CACHE_DIR)) fs.mkdirSync(CACHE_DIR, { recursive: true }); } catch (e) { /* silent */ } }
+function ensureCacheDir() { try { const dir = getCacheDir(); if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true }); } catch (e) { /* silent */ } }
 
 function getCachePath(packageName) {
   const safeName = packageName.replace(/\//g, '__').replace(/@/g, '_at_');
-  return path.join(CACHE_DIR, `${safeName}.json`);
+  return path.join(getCacheDir(), `${safeName}.json`);
 }
 
 function isCacheValid(cachePath) {
@@ -123,22 +122,30 @@ async function fetchBatch(packageNames, useCache = true) {
 function clearCache() {
   memoryCache.clear();
   try {
-    if (fs.existsSync(CACHE_DIR)) {
-      fs.readdirSync(CACHE_DIR).forEach(file => { if (file.endsWith('.json')) try { fs.unlinkSync(path.join(CACHE_DIR, file)); } catch (e) { /* silent */ } });
+    const dir = getCacheDir();
+    if (fs.existsSync(dir)) {
+      fs.readdirSync(dir).forEach(file => {
+        if (file.endsWith('.json') && !file.endsWith('-analysis-cache.json')) {
+          try { fs.unlinkSync(path.join(dir, file)); } catch (e) { /* silent */ }
+        }
+      });
     }
   } catch (error) { /* silent */ }
 }
 
 function getCacheStats() {
   let diskCount = 0, diskSize = 0;
+  const dir = getCacheDir();
   try {
-    if (fs.existsSync(CACHE_DIR)) {
-      fs.readdirSync(CACHE_DIR).forEach(file => {
-        if (file.endsWith('.json')) { diskCount++; diskSize += fs.statSync(path.join(CACHE_DIR, file)).size; }
+    if (fs.existsSync(dir)) {
+      fs.readdirSync(dir).forEach(file => {
+        if (file.endsWith('.json') && !file.endsWith('-analysis-cache.json')) {
+          diskCount++; diskSize += fs.statSync(path.join(dir, file)).size;
+        }
       });
     }
   } catch (error) { /* silent */ }
-  return { memoryCount: memoryCache.size, diskCount, diskSizeMB: (diskSize / (1024 * 1024)).toFixed(2), cacheDir: CACHE_DIR };
+  return { memoryCount: memoryCache.size, diskCount, diskSizeMB: (diskSize / (1024 * 1024)).toFixed(2), cacheDir: dir };
 }
 
 module.exports = { fetchPackage, fetchBatch, clearCache, getCacheStats };

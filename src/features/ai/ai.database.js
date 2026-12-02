@@ -3,21 +3,28 @@
 const Database = require('better-sqlite3');
 const path = require('path');
 const fs = require('fs');
-const os = require('os');
+const { getDevCompassHome } = require('../../shared/utils/devcompass-home');
 
-const DB_DIR = path.join(os.homedir(), '.devcompass');
-const DB_PATH = path.join(DB_DIR, 'ai.db');
+const ALLOWED_UPDATE_FIELDS = new Set(['api_key', 'model', 'base_url', 'is_active', 'max_tokens', 'temperature']);
 
 class AIDatabase {
   constructor() {
-    if (!fs.existsSync(DB_DIR)) fs.mkdirSync(DB_DIR, { recursive: true });
-    this.db = new Database(DB_PATH);
-    this.db.pragma('journal_mode = WAL');
-    this.initSchema();
+    this._db = null;
+  }
+
+  get db() {
+    if (!this._db) {
+      const dbDir = getDevCompassHome();
+      if (!fs.existsSync(dbDir)) fs.mkdirSync(dbDir, { recursive: true });
+      this._db = new Database(path.join(dbDir, 'ai.db'));
+      this._db.pragma('journal_mode = WAL');
+      this.initSchema();
+    }
+    return this._db;
   }
 
   initSchema() {
-    this.db.exec(`
+    this._db.exec(`
       CREATE TABLE IF NOT EXISTS llm_providers (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         provider TEXT NOT NULL,
@@ -67,7 +74,16 @@ class AIDatabase {
   }
 
   addProvider(provider, apiKey, model, baseUrl = null) {
-    return this.db.prepare('INSERT INTO llm_providers (provider, api_key, model, base_url) VALUES (?, ?, ?, ?)').run(provider, apiKey, model, baseUrl);
+    return this.db.prepare(`
+      INSERT INTO llm_providers (provider, api_key, model, base_url)
+      VALUES (?, ?, ?, ?)
+      ON CONFLICT(provider) DO UPDATE SET
+        api_key = excluded.api_key,
+        model = excluded.model,
+        base_url = excluded.base_url,
+        is_active = 1,
+        updated_at = CURRENT_TIMESTAMP
+    `).run(provider, apiKey, model, baseUrl);
   }
 
   getProvider(provider) {
@@ -88,8 +104,10 @@ class AIDatabase {
   }
 
   updateProvider(provider, updates) {
-    const fields = Object.keys(updates).map(k => `${k} = ?`).join(', ');
-    const values = [...Object.values(updates), provider];
+    const keys = Object.keys(updates).filter(k => ALLOWED_UPDATE_FIELDS.has(k));
+    if (keys.length === 0) throw new Error('No valid provider fields specified for update');
+    const fields = keys.map(k => `${k} = ?`).join(', ');
+    const values = [...keys.map(k => updates[k]), provider];
     this.db.prepare(`UPDATE llm_providers SET ${fields}, updated_at = CURRENT_TIMESTAMP WHERE provider = ?`).run(...values);
   }
 
@@ -145,7 +163,18 @@ class AIDatabase {
     return this.db.prepare(query).all(...params);
   }
 
-  close() { this.db.close(); }
+  close() {
+    if (this._db) {
+      try {
+        this._db.exec('PRAGMA wal_checkpoint(TRUNCATE);');
+        this._db.close();
+      } catch (error) { /* ignore */ }
+      finally { this._db = null; }
+    }
+  }
 }
 
-module.exports = new AIDatabase();
+const instance = new AIDatabase();
+process.on('exit', () => instance.close());
+
+module.exports = instance;

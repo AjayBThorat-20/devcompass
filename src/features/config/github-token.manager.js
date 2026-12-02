@@ -2,14 +2,14 @@
 
 const fs = require('fs');
 const path = require('path');
-const os = require('os');
 const { getDatabase } = require('./config.database');
 const encryption = require('../../shared/utils/encryption');
+const { getDevCompassHome } = require('../../shared/utils/devcompass-home');
 const logger = require('../../shared/utils/logger').default;
 
 class GitHubTokenManager {
   constructor() {
-    this.configDir = path.join(os.homedir(), '.devcompass');
+    this.configDir = getDevCompassHome();
     this.legacyTokenFile = path.join(this.configDir, 'github-token');
     this.db = null;
   }

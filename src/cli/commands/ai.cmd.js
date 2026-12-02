@@ -8,13 +8,14 @@ module.exports = function registerAiCommand(program) {
     .description('AI-powered dependency analysis')
     .argument('[subcommand]', 'AI subcommand (ask, recommend, alternatives, chat)')
     .argument('[args...]', 'Additional arguments')
+    .option('-p, --path <path>', 'Project path', process.cwd())
     .option('--provider <name>', 'AI provider to use')
     .option('--stream', 'Stream responses in real-time', true)
     .option('--no-stream', 'Wait for complete response')
     .option('--verbose', 'Show detailed information')
     .action(async (subcommand, args, options) => {
       const aiCommand = require('../../features/ai/ai.command');
-      const projectPath = process.cwd();
+      const projectPath = options.path || process.cwd();
       switch (subcommand) {
         case 'ask': {
           const question = args.join(' ');

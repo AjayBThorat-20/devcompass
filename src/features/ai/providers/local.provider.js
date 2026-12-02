@@ -18,7 +18,7 @@ class LocalProvider extends BaseProvider {
         model: options.model || this.model,
         prompt,
         stream: false,
-        options: { temperature: options.temperature || 0.7, num_predict: options.maxTokens || 2000 }
+        options: { temperature: options.temperature ?? 0.7, num_predict: options.maxTokens ?? 2000 }
       }, { headers: { 'Content-Type': 'application/json' }, signal: controller.signal });
       this.clearAbortController();
       return { content: response.data.response, usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0 } };
@@ -35,7 +35,7 @@ class LocalProvider extends BaseProvider {
         model: options.model || this.model,
         prompt,
         stream: true,
-        options: { temperature: options.temperature || 0.7, num_predict: options.maxTokens || 2000 }
+        options: { temperature: options.temperature ?? 0.7, num_predict: options.maxTokens ?? 2000 }
       }, { headers: { 'Content-Type': 'application/json' }, responseType: 'stream', signal: controller.signal });
 
       for await (const line of this.streamLines(response.data)) {

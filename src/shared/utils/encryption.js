@@ -4,6 +4,7 @@ const crypto = require('crypto');
 const os = require('os');
 const fs = require('fs');
 const path = require('path');
+const { getDevCompassHome } = require('./devcompass-home');
 const logger = require('./logger').default;
 
 const ALGORITHM = 'aes-256-gcm';
@@ -12,7 +13,7 @@ const AUTH_TAG_LENGTH = 16;
 const SALT_LENGTH = 32;
 
 function getSaltPath() {
-  return path.join(os.homedir(), '.devcompass', '.encryption-salt');
+  return path.join(getDevCompassHome(), '.encryption-salt');
 }
 
 function getOrCreateSalt() {

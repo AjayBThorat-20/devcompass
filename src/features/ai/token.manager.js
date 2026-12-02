@@ -13,6 +13,11 @@ const LocalProvider = require('./providers/local.provider');
 // non-interactive environments never have to run `devcompass llm add
 // --token` just to get a key onto disk.
 const ENV_API_KEYS = { openai: 'OPENAI_API_KEY', anthropic: 'ANTHROPIC_API_KEY', google: 'GEMINI_API_KEY' };
+const DEFAULT_ENV_MODELS = {
+  openai: 'gpt-4o-mini',
+  anthropic: 'claude-sonnet-4-20250514',
+  google: 'gemini-2.5-flash'
+};
 
 class TokenManager {
   addProvider(provider, apiKey, model, baseUrl = null) {
@@ -27,12 +32,28 @@ class TokenManager {
     }
   }
 
+  _envConfigFor(providerName) {
+    if (providerName) {
+      const envVar = ENV_API_KEYS[providerName];
+      if (envVar && process.env[envVar]) {
+        return { id: null, provider: providerName, model: DEFAULT_ENV_MODELS[providerName], base_url: null, is_active: 1 };
+      }
+      return null;
+    }
+    for (const [name, envVar] of Object.entries(ENV_API_KEYS)) {
+      if (process.env[envVar]) {
+        return { id: null, provider: name, model: DEFAULT_ENV_MODELS[name], base_url: null, is_active: 1 };
+      }
+    }
+    return null;
+  }
+
   getProvider(providerName = null) {
     let config;
     if (providerName) {
-      config = aiDatabase.getProvider(providerName);
+      config = aiDatabase.getProvider(providerName) || this._envConfigFor(providerName);
     } else {
-      config = aiDatabase.getDefaultProvider();
+      config = aiDatabase.getDefaultProvider() || this._envConfigFor(null);
     }
 
     if (!config) {
