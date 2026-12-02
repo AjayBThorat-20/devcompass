@@ -46,7 +46,7 @@ src/features/          One directory per feature area:
   graph/                 Dependency graph generation/export/clustering
   alerts/, config/       Update tracking and user/CLI configuration
 src/dashboard/          Interactive graph/timeline HTML + client-side JS
-data/                  JSON reference data (license lists, alternatives, priorities)
+data/                  JSON reference data (license lists, alternatives, knip config)
 test/unit/             Unit tests (node:test)
 test/project*/         Fixture projects used by the manual test-*.sh scripts
 ```

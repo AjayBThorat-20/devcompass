@@ -20,7 +20,7 @@ bin/devcompass.js  →  src/cli/commands/*.cmd.js  →  src/features/<name>/  �
 - **`src/cli/commands/*.cmd.js`** — thin commander.js wiring only. Each file
   exports `function registerXCommand(program) { ... }`. Feature modules are
   `require`d *inside* the `.action()` handler (not at file top), so command
-  registration stays cheap even though there are 13 commands.
+  registration stays cheap even though there are 15 commands.
 - **`src/features/<name>/`** — one directory per feature (`analyze`, `fix`,
   `cve`, `history`, `graph`, `ai`, `config`, `backup`, `clean`, `security`,
   `quality`, `alerts`). This is where the actual logic lives. A `.cmd.js` file
@@ -44,17 +44,26 @@ bin/devcompass.js        CLI entrypoint, command registration, no-args→analyze
 src/cli/commands/*.cmd.js   commander definitions, one file per top-level command
 
 src/core/
+  config/project-config.js  project-level config loader (devcompass.config.json), ignore filters
+  graph/
+    index.js               zero-dependency package-lock.json v2/v3 graph builder
+    why.js                 breadth-first dependency path tracer
   models/issue.model.js     canonical Issue class + factory/validator
   services/
-    issue-collector.js        merges/dedupes raw collector output into Issue[]
-    health-calculator.js       HealthCalculator.calculate(issues) → 0-10 score
-    issue-ranker.js            priority scoring, top-N, grouping, safe/risky split
-    risk-classifier.js         classifies a fix as safe/moderate/risky
-    snapshot-manager.js        bridges core → features/history (the one core→feature dependency)
+    baseline.js            differential triage baseline storage (.devcompass-baseline.json)
+    policy-gate.js         CI policy evaluation (--fail-on, --fail-on-license, exit codes)
+    issue-collector.js      merges/dedupes raw collector output into Issue[]
+    health-calculator.js    HealthCalculator.calculate(issues) → asymptotic 0-10 score
+    issue-ranker.js         priority scoring, top-N, grouping, safe/risky split
+    risk-classifier.js      classifies a fix as safe/moderate/risky
+    snapshot-manager.js     bridges core → features/history (the one core→feature dependency)
   formatters/console-formatter.js   shared chalk-based console rendering
   utils/
-    severity.js                severity level constants + comparison helpers
-    errors.js                  DevCompassError hierarchy + handleError()
+    severity.js             severity level constants + comparison helpers
+    errors.js               DevCompassError hierarchy + handleError()
+
+src/index.js                public programmatic API entrypoint (exports analyze, why, etc.)
+schema/                     JSON schemas: config-v1.json, analysis-result-v1.json
 
 src/shared/
   utils/            logger, error-handler, backup-manager/-restorer, encryption,
@@ -102,18 +111,24 @@ end to end:
    same package, and maps everything to `core/models/issue.model.js` `Issue`
    instances via `createIssue()`.
 4. `collector.getAll()` → `core/services/health-calculator.js`
-   `HealthCalculator.calculate(issues)`: starts at `10.0`, subtracts
-   `severityPenalty × typePenalty` per issue (severity: CRITICAL 2.0 / HIGH
-   1.5 / MEDIUM 1.0 / LOW 0.5; type: security 1.2 / license 1.0 / quality 0.8
-   / outdated 0.5 / unused 0.3), clamps to `[0, 10]`.
-5. Cache the result (`shared/utils/analysis-cache.js`, 24h TTL, versioned
-   against the installed devcompass version) and render it — `renderers/`
-   picks default / `--deep` / `--json` output.
+   `HealthCalculator.calculate(issues)`: starts at `10.0`, uses an asymptotic
+   category penalty model where each category's penalty approaches a fixed cap
+   (`CATEGORY_CAPS`: security 5, license 1.5, quality 1.5, outdated 1.5,
+   unused 0.5) via `cap * (1 - Math.exp(-sum / cap))`. Double-weighting is
+   avoided by scoring solely by severity (CRITICAL 3.0, HIGH 2.0, MEDIUM 1.2,
+   LOW 0.3). Hard score ceilings ensure serious vulnerabilities cannot hide
+   behind a "Good" score: any CRITICAL vulnerability or CISA KEV finding caps
+   the score at 3.9; any HIGH caps the score at 5.9.
+5. Cache the result (`shared/utils/analysis-cache.js`, 24h TTL, stored under
+   `~/.devcompass/cache/` keyed by project path hash) and render it —
+   `renderers/` picks default / `--deep` / `--json` / `--format sarif` / `--format markdown`.
 6. Unless `--no-history`/silent, `core/services/snapshot-manager.js` →
    `features/history/snapshot-saver.js` persists a snapshot to
    `~/.devcompass/history.db` for later `history`/`compare`/`timeline` use.
-7. If `--ci`, compare `healthScore` against `--ci-threshold` (default 7.0) and
-   `process.exit(0|1)` — this is what CI gates check.
+7. If `--ci` or policy gates (`--fail-on`, `--fail-on-license`, `--baseline`,
+   or config `failOn`) are configured, `policy-gate.js` evaluates the issues
+   and sets `process.exitCode = result.exitCode` (0: pass, 1: policy/threshold
+   violation, 2: incomplete scan with `--fail-on-incomplete`, 3: internal error).
 
 Other features follow the same shape with less machinery: a command file
 dispatches on a subcommand, delegates to a `*.database.js` singleton for
@@ -245,8 +260,10 @@ template:
    inlined straight into a `<script>` tag.
 3. `inlineAllAssets()` inlines every file under `styles/*.css` and
    `scripts/*.js` into the HTML too, producing a single self-contained file
-   with no dependency beyond the D3 CDN script tag. `generateFallbackHTML()`
-   provides a minimal D3 force-graph if the template file is somehow missing.
+   with no external network dependency (D3 is vendored locally under
+   `src/dashboard/vendor/d3.v7.min.js` and inlined directly).
+   `generateFallbackHTML()` provides a minimal D3 force-graph if the template
+   file is somehow missing.
 
 Client-side JS load order (and rough responsibility split):
 `utils.js` (pure helpers) → `tooltip.js` → `stats.js` → `controls.js`
@@ -322,7 +339,7 @@ mode, which printed "not yet available" and has been removed along with
 4. Add `src/cli/commands/<name>.cmd.js`: `program.command(...)`, lazy-require
    the feature inside `.action()`, use the `parseIntOption` wrapper for any
    numeric flags.
-5. Register it in `bin/devcompass.js` alongside the other 13
+5. Register it in `bin/devcompass.js` alongside the other 15
    `require('../src/cli/commands/...')(program)` calls.
 6. Add a `test/unit/<behavior>.test.js` for the non-obvious logic, and update
    the README command reference + CHANGELOG for user-facing behavior (per the
