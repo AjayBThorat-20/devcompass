@@ -49,7 +49,10 @@ if (process.argv.length === 2) {
   (async () => {
     try {
       const { runAnalyze } = require('../src/features/analyze');
-      await runAnalyze({ mode: 'default' });
+      const result = await runAnalyze({ mode: 'default' });
+      if (result && result.exitCode !== undefined && result.exitCode !== 0) {
+        process.exitCode = result.exitCode;
+      }
     } catch (error) {
       console.error(chalk.red('\n❌ Error:'), error.message);
       logger.debug(error.stack);

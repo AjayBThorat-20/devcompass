@@ -60,6 +60,9 @@ async function runAnalyze(options = {}) {
     }
 
     const packageJson = fileCache.readJSON(packageJsonPath);
+    if (!packageJson || typeof packageJson !== 'object' || Array.isArray(packageJson)) {
+      throw new Error('package.json must contain a JSON object');
+    }
     const quiet = silent || mode === 'silent';
 
     // Validated before any network call, so a typo fails fast instead of
@@ -67,7 +70,7 @@ async function runAnalyze(options = {}) {
     const projectConfig = loadProjectConfig(projectPath);
     const effectiveFailOn = validateFailOn(failOn) || projectConfig.failOn.severity;
     const effectiveFailOnLicenses = failOnLicenses && failOnLicenses.length > 0 ? failOnLicenses : projectConfig.failOn.licenses;
-    const policyConfigured = !!effectiveFailOn || effectiveFailOnLicenses.length > 0;
+    const policyConfigured = !!effectiveFailOn || effectiveFailOnLicenses.length > 0 || !!failOnIncomplete;
 
     // Still skipped in silent runs (`fix`, `graph`), which only need the score.
     const wantsEcosystem = includeEcosystem && !quiet;
@@ -104,11 +107,17 @@ async function runAnalyze(options = {}) {
       collectorDef.addTo(collector, data);
     });
 
+    const directDependencies = new Set(Object.keys({ ...packageJson.dependencies, ...packageJson.devDependencies, ...packageJson.optionalDependencies }));
+    const directPackageIds = graph && !graph.incomplete
+      ? new Set(Array.from(graph.nodes.values()).filter(node => node.direct).map(node => node.id))
+      : null;
+
     // Show the version that is actually installed, never an advisory's
     // vulnerable range, for findings whose collector didn't report one.
     // node_modules first, then the lockfile — CI often runs before `npm ci`.
     const installed = await resolveInstalledVersions(projectPath, Object.fromEntries(collector.getPendingNames().map(n => [n, ''])));
     collector.setInstalledVersions({
+      ...graphFallbackVersions(graph),
       ...topLevelVersions(graph),
       ...Object.fromEntries(Object.values(installed).filter(v => v.version).map(v => [v.name, v.version]))
     });
@@ -189,7 +198,8 @@ async function runAnalyze(options = {}) {
         failOn: effectiveFailOn,
         failOnLicenses: effectiveFailOnLicenses,
         onlyDirect,
-        directDependencies: new Set(Object.keys({ ...packageJson.dependencies, ...packageJson.devDependencies, ...packageJson.optionalDependencies })),
+        directDependencies,
+        directPackageIds,
         packages,
         // A check that didn't run (offline) is as unknown as one that failed.
         incomplete: Object.values(incompleteById).some(Boolean) || skippedOffline.length > 0,
@@ -278,6 +288,17 @@ function topLevelVersions(graph) {
   return versions;
 }
 
+// name -> version for transitive-only lockfile entries (used only as a fallback
+// when a package has no top-level node_modules/<name> entry).
+function graphFallbackVersions(graph) {
+  if (!graph || graph.incomplete) return {};
+  const versions = {};
+  for (const node of graph.nodes.values()) {
+    if (!versions[node.name]) versions[node.name] = node.version;
+  }
+  return versions;
+}
+
 function describeMatch(match) {
   const reason = match.matchedBy === 'license'
     ? `${match.metadata?.license || 'unknown'} license`
@@ -289,7 +310,7 @@ function printPolicyResult(result, policy, skippedChecks) {
   const rules = [
     policy.failOn ? `--fail-on ${policy.failOn}` : null,
     policy.failOnLicenses.length > 0 ? `--fail-on-license ${policy.failOnLicenses.join(',')}` : null
-  ].filter(Boolean).join(', ');
+  ].filter(Boolean).join(', ') || '--fail-on-incomplete';
 
   if (result.exitCode === EXIT_CODES.INCOMPLETE) {
     console.error(`\n❌ Policy check incomplete (${rules}): the scan didn't finish${skippedChecks.length > 0 ? ` (offline: ${skippedChecks.join(', ')} skipped)` : ''}, and --fail-on-incomplete is set\n`);

@@ -3,6 +3,7 @@
 const semver = require('semver');
 const { createIssue } = require('../models/issue.model');
 const { getSeverityWeight } = require('../utils/severity');
+const SemverValidator = require('../../shared/utils/semver-validator');
 
 class IssueCollector {
   constructor() {
@@ -258,6 +259,36 @@ class IssueCollector {
   }
 
   mergeGroup(name, group) {
+    // When multiple distinct installed versions of the same package exist
+    // (e.g. direct qs@6.11.0 alongside nested qs@6.5.2), keep each version
+    // separate instead of collapsing both into one version. Unversioned entries
+    // (such as npm audit / ecosystem alerts) attach to the matching/primary group.
+    const distinctVersions = [...new Set(
+      group.map(e => e.version).filter(v => v && v !== 'unknown' && v !== '*')
+    )];
+    if (distinctVersions.length > 1) {
+      const primaryVersion = this.installedVersions?.[name] && distinctVersions.includes(this.installedVersions[name])
+        ? this.installedVersions[name]
+        : distinctVersions[0];
+      const byVersion = new Map(distinctVersions.map(v => [v, []]));
+      for (const entry of group) {
+        const ver = entry.version && entry.version !== 'unknown' && entry.version !== '*' ? entry.version : primaryVersion;
+        if (!byVersion.has(ver)) byVersion.set(ver, []);
+        byVersion.get(ver).push(entry);
+      }
+      const multiResults = [];
+      for (const subGroup of byVersion.values()) {
+        for (const result of this.mergeSingleVersionGroup(name, subGroup)) {
+          multiResults.push(result);
+        }
+      }
+      return multiResults;
+    }
+
+    return this.mergeSingleVersionGroup(name, group);
+  }
+
+  mergeSingleVersionGroup(name, group) {
     const resolvedVersion = this.resolveVersion(group);
 
     const byType = new Map();
@@ -443,11 +474,13 @@ class IssueCollector {
 
   mapOutdatedSeverity(pkg) {
     if (!pkg.current || !pkg.latest) return 'LOW';
-    const currMajor = parseInt(String(pkg.current).split('.')[0], 10);
-    const latestMajor = parseInt(String(pkg.latest).split('.')[0], 10);
-    if (isNaN(currMajor) || isNaN(latestMajor)) return 'LOW';
-    if (latestMajor > currMajor + 1) return 'HIGH';
-    if (latestMajor > currMajor) return 'MEDIUM';
+    const currVer = semver.coerce(String(pkg.current));
+    const latestVer = semver.coerce(String(pkg.latest));
+    if (!currVer || !latestVer) return 'LOW';
+    const updateType = pkg.updateType || SemverValidator.getUpdateType(currVer.version, latestVer.version);
+    if (updateType === 'major') {
+      return (semver.major(latestVer) > semver.major(currVer) + 1) ? 'HIGH' : 'MEDIUM';
+    }
     return 'LOW';
   }
 
@@ -457,10 +490,16 @@ class IssueCollector {
   }
 
   getOutdatedRisk(pkg) {
-    const currMajor = parseInt(String(pkg.current || '0').split('.')[0], 10);
-    const latestMajor = parseInt(String(pkg.latest || '0').split('.')[0], 10);
-    if (isNaN(currMajor) || isNaN(latestMajor)) return 'Version comparison unavailable';
-    return latestMajor > currMajor ? `Major version behind (${currMajor} → ${latestMajor})` : 'Minor updates available';
+    const currVer = semver.coerce(String(pkg.current || '0'));
+    const latestVer = semver.coerce(String(pkg.latest || '0'));
+    if (!currVer || !latestVer) return 'Version comparison unavailable';
+    const updateType = pkg.updateType || SemverValidator.getUpdateType(currVer.version, latestVer.version);
+    if (updateType === 'major') {
+      return semver.major(latestVer) > semver.major(currVer)
+        ? `Major version behind (${semver.major(currVer)} → ${semver.major(latestVer)})`
+        : `Breaking 0.x update (${currVer.version} → ${latestVer.version})`;
+    }
+    return 'Minor or patch updates available';
   }
 
   // Safe only within the caret range: same major for 1.x and up, but the

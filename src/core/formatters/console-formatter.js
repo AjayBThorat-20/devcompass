@@ -2,6 +2,7 @@
 
 const chalk = require('chalk');
 const { getSeverityIcon, getSeverityTerminalColor } = require('../utils/severity');
+const { HealthCalculator } = require('../services/health-calculator');
 
 class ConsoleFormatter {
   static header(title, subtitle = '') {
@@ -76,17 +77,11 @@ class ConsoleFormatter {
   }
 
   static getHealthColor(score) {
-    if (score >= 8) return 'green';
-    if (score >= 6) return 'yellow';
-    return 'red';
+    return HealthCalculator.getHealthColor(score);
   }
 
   static getHealthLabel(score) {
-    if (score >= 9) return 'Excellent';
-    if (score >= 8) return 'Good';
-    if (score >= 6) return 'Needs Attention';
-    if (score >= 4) return 'Poor';
-    return 'Critical';
+    return HealthCalculator.getHealthLabel(score);
   }
 
   static box(content, title = '') {

@@ -41,21 +41,7 @@ class OSVClient {
   // default (null -> 0), and "No summary available" for literally every
   // finding. Each unique id now gets hydrated via GET /v1/vulns/{id} (OSV's
   // documented pattern for batch responses) before parsing.
-  async batchQuery(packages, ecosystem = 'npm') {
-    if (!Array.isArray(packages) || packages.length === 0) return [];
-
-    // Split into chunks and merge, so one failing chunk doesn't take the
-    // whole scan's results with it. Hydration still happens once, over the
-    // union of ids, so the MAX_HYDRATE_IDS cap keeps its original meaning.
-    if (packages.length > BATCH_CHUNK_SIZE) {
-      const chunks = [];
-      for (let i = 0; i < packages.length; i += BATCH_CHUNK_SIZE) {
-        chunks.push(packages.slice(i, i + BATCH_CHUNK_SIZE));
-      }
-      const settled = await Promise.all(chunks.map(chunk => batchLimit(() => this.batchQuery(chunk, ecosystem))));
-      return settled.flat();
-    }
-
+  async _queryBatchChunk(packages, ecosystem) {
     try {
       const queries = packages.map(pkg => ({ package: { name: pkg.name, ecosystem }, version: pkg.version }));
       const response = await axios.post(`${OSV_API}/querybatch`, { queries }, {
@@ -63,26 +49,52 @@ class OSVClient {
         headers: { 'Content-Type': 'application/json' }
       });
 
-      const allIds = new Set();
-      (response.data.results || []).forEach(r => (r.vulns || []).forEach(v => v.id && allIds.add(v.id)));
-      // Bounded so a project with an unusually large number of distinct
-      // advisories (very stale lockfile, huge dependency tree) can't turn one
-      // `analyze` run into hundreds of individual HTTP calls. This result is
-      // cached for 24h per package either way, so the cap is paid at most
-      // once a day — ids past the cap just keep the minimal (unenriched) stub
-      // data rather than failing the scan.
-      const detailsById = await this.hydrateVulnDetails(Array.from(allIds).slice(0, MAX_HYDRATE_IDS));
+      const results = response.data?.results;
+      if (!Array.isArray(results)) {
+        throw new Error('Unexpected OSV batch response shape');
+      }
 
-      return response.data.results.map((result, index) => ({
-        package: packages[index].name,
-        version: packages[index].version,
-        vulnerabilities: (result.vulns || []).map(v => this.parseVulnerability(detailsById.get(v.id) || v)),
-        source: 'OSV'
+      return packages.map((pkg, index) => ({
+        package: pkg.name,
+        version: pkg.version,
+        vulns: (results[index]?.vulns || [])
       }));
     } catch (error) {
       logger.debug(chalk.red('❌ OSV batch query failed:'), error.message);
-      return packages.map(pkg => ({ package: pkg.name, version: pkg.version, vulnerabilities: [], error: error.message }));
+      return packages.map(pkg => ({ package: pkg.name, version: pkg.version, vulns: [], error: error.message }));
     }
+  }
+
+  async batchQuery(packages, ecosystem = 'npm') {
+    if (!Array.isArray(packages) || packages.length === 0) return [];
+
+    // Split into chunks for /querybatch POSTs so one failing chunk doesn't
+    // take the whole scan down, then hydrate the union of unique advisory IDs
+    // once at the top level so MAX_HYDRATE_IDS applies globally without
+    // duplicate GET /vulns/{id} requests across chunks.
+    const chunks = [];
+    for (let i = 0; i < packages.length; i += BATCH_CHUNK_SIZE) {
+      chunks.push(packages.slice(i, i + BATCH_CHUNK_SIZE));
+    }
+    const rawChunks = await Promise.all(
+      chunks.map(chunk => batchLimit(() => this._queryBatchChunk(chunk, ecosystem)))
+    );
+    const rawResults = rawChunks.flat();
+
+    const allIds = new Set();
+    rawResults.forEach(r => (r.vulns || []).forEach(v => v.id && allIds.add(v.id)));
+    const detailsById = allIds.size > 0
+      ? await this.hydrateVulnDetails(Array.from(allIds).slice(0, MAX_HYDRATE_IDS))
+      : new Map();
+
+    return rawResults.map(r => (r.error
+      ? { package: r.package, version: r.version, vulnerabilities: [], error: r.error }
+      : {
+        package: r.package,
+        version: r.version,
+        vulnerabilities: r.vulns.map(v => this.parseVulnerability(detailsById.get(v.id) || v)),
+        source: 'OSV'
+      }));
   }
 
   async hydrateVulnDetails(ids) {

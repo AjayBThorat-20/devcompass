@@ -86,6 +86,7 @@ function evaluatePolicy(issues, policy = {}) {
     failOnLicenses = [],
     onlyDirect = false,
     directDependencies = null,
+    directPackageIds = null,
     packages = null,
     incomplete = false,
     failOnIncomplete = false
@@ -93,10 +94,22 @@ function evaluatePolicy(issues, policy = {}) {
 
   const level = validateFailOn(failOn);
   const licenses = failOnLicenses || [];
-  if (!level && licenses.length === 0) return { matched: [], exitCode: EXIT_CODES.PASS };
+  if (!level && licenses.length === 0) {
+    if (incomplete && failOnIncomplete) return { matched: [], exitCode: EXIT_CODES.INCOMPLETE };
+    return { matched: [], exitCode: EXIT_CODES.PASS };
+  }
 
-  const isDirect = name => !directDependencies || directDependencies.has(name);
-  const inScope = issues.filter(issue => !onlyDirect || isDirect(issue.name));
+  // Prefer exact name@version matching against graph direct nodes when available,
+  // so a vulnerable nested copy (e.g. qs@6.5.2) is not treated as direct just
+  // because package.json declares a different version of `qs`.
+  const isDirect = issue => {
+    if (issue.metadata && typeof issue.metadata.direct === 'boolean') return issue.metadata.direct;
+    if (directPackageIds && issue.version && issue.version !== 'unknown') {
+      return directPackageIds.has(`${issue.name}@${issue.version}`);
+    }
+    return !directDependencies || directDependencies.has(issue.name);
+  };
+  const inScope = issues.filter(issue => !onlyDirect || isDirect(issue));
 
   const matched = inScope
     .filter(issue => matchesSeverityGate(issue, level))

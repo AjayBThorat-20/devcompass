@@ -58,11 +58,12 @@ function collapsePerPackage(vulns) {
     const severity = normalizeSeverity(vuln.severity);
     const rank = getSeverityWeight(severity);
     const installedVersion = vuln.packageVersion || vuln.version;
+    const key = `${pkgName}@${installedVersion || 'unknown'}`;
     const cvss = vuln.cvssScore || vuln.cvss || 0;
     const vulnFixVersion = resolveNearestFix(vuln.fixedVersions, installedVersion);
 
-    if (!byPackage.has(pkgName)) {
-      byPackage.set(pkgName, {
+    if (!byPackage.has(key)) {
+      byPackage.set(key, {
         package: pkgName,
         version: installedVersion,
         severity,
@@ -81,7 +82,7 @@ function collapsePerPackage(vulns) {
       continue;
     }
 
-    const existing = byPackage.get(pkgName);
+    const existing = byPackage.get(key);
     if (vuln.id) existing.ids.push(vuln.id);
     if (vuln.knownExploited) existing.knownExploited = true;
     if (typeof vuln.epssScore === 'number' && (existing.epssScore === null || vuln.epssScore > existing.epssScore)) {
