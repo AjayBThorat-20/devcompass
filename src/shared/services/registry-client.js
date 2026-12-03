@@ -1,6 +1,6 @@
 // src/shared/services/registry-client.js
 
-const https = require('https');
+const httpClient = require('../utils/http-client');
 const fs = require('fs');
 const path = require('path');
 const { RETRY } = require('../utils/constants');
@@ -63,31 +63,24 @@ function writeToDiskCache(packageName, data) {
   catch (error) { /* silent */ }
 }
 
-function httpsGet(url, retryCount = 0) {
-  return new Promise((resolve, reject) => {
-    const request = https.get(url, { timeout: REQUEST_TIMEOUT, headers: { 'Accept': 'application/json', 'User-Agent': 'devcompass-cli' } }, (response) => {
-      clearTimeout(hardDeadline);
-      if (response.statusCode === 429 || (response.statusCode >= 500 && response.statusCode < 600)) {
-        if (retryCount < MAX_RETRIES) { setTimeout(() => httpsGet(url, retryCount + 1).then(resolve).catch(reject), INITIAL_RETRY_DELAY * Math.pow(RETRY.BACKOFF_MULTIPLIER, retryCount)); return; }
-        reject(new Error(`HTTP ${response.statusCode}`)); return;
-      }
-      if (response.statusCode === 404) { resolve(null); return; }
-      if (response.statusCode !== 200) { reject(new Error(`HTTP ${response.statusCode}`)); return; }
-      let data = '';
-      response.on('data', chunk => data += chunk);
-      response.on('end', () => { try { resolve(JSON.parse(data)); } catch (e) { reject(new Error('Invalid JSON response')); } });
+async function fetchWithRetry(url, retryCount = 0) {
+  try {
+    const response = await httpClient.get(url, {
+      timeout: REQUEST_TIMEOUT,
+      headers: { 'Accept': 'application/json', 'User-Agent': 'devcompass-cli' },
+      validateStatus: (status) => status === 200 || status === 404
     });
-
-    // Node's `timeout` request option only aborts on socket *idle* time; a
-    // connection that never establishes (dropped SYN, filtered network) can
-    // hang well past it with no timeout/error event ever firing — the same
-    // class of hang that made `analyze` hang before. This is the one HTTP
-    // client that didn't get the hard-deadline fix applied elsewhere.
-    const hardDeadline = setTimeout(() => request.destroy(new Error('hard timeout')), REQUEST_TIMEOUT);
-
-    request.on('error', (error) => { clearTimeout(hardDeadline); if (retryCount < MAX_RETRIES) { setTimeout(() => httpsGet(url, retryCount + 1).then(resolve).catch(reject), INITIAL_RETRY_DELAY * Math.pow(RETRY.BACKOFF_MULTIPLIER, retryCount)); return; } reject(error); });
-    request.on('timeout', () => { clearTimeout(hardDeadline); request.destroy(); if (retryCount < MAX_RETRIES) { setTimeout(() => httpsGet(url, retryCount + 1).then(resolve).catch(reject), INITIAL_RETRY_DELAY * Math.pow(RETRY.BACKOFF_MULTIPLIER, retryCount)); return; } reject(new Error('Request timeout')); });
-  });
+    if (response.status === 404) return null;
+    return response.data;
+  } catch (error) {
+    const status = error.response?.status;
+    const isRetryable = status === 429 || !status || status >= 500;
+    if (isRetryable && retryCount < MAX_RETRIES) {
+      await new Promise(resolve => setTimeout(resolve, INITIAL_RETRY_DELAY * Math.pow(RETRY.BACKOFF_MULTIPLIER, retryCount)));
+      return fetchWithRetry(url, retryCount + 1);
+    }
+    throw error;
+  }
 }
 
 async function fetchPackage(packageName, useCache = true) {
@@ -96,7 +89,7 @@ async function fetchPackage(packageName, useCache = true) {
   if (useCache) { const cached = readFromDiskCache(packageName); if (cached) { memoryCache.set(packageName, cached); return cached; } }
   try {
     const encodedName = encodeURIComponent(packageName).replace('%40', '@');
-    const data = await httpsGet(`https://registry.npmjs.org/${encodedName}`);
+    const data = await fetchWithRetry(`https://registry.npmjs.org/${encodedName}`);
     if (data) { const minimized = minimizePackageData(data); memoryCache.set(packageName, minimized); writeToDiskCache(packageName, data); return minimized; }
     return data;
   } catch (error) { return null; }

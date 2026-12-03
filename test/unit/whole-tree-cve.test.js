@@ -5,7 +5,6 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const axios = require('axios');
 const osvClient = require('../../src/features/cve/osv.client');
 const cacheManager = require('../../src/features/cve/cache.manager');
 const vulnerabilityChecker = require('../../src/features/cve/vulnerability-checker');
@@ -58,11 +57,16 @@ test('without a usable graph (pnpm/yarn, no lockfile), it falls back to the dire
 // One request per 200 packages, so one slow or rejected chunk doesn't fail
 // every package in a large tree.
 test('osvClient.batchQuery() splits a large tree into chunks and merges the results', async () => {
-  const original = axios.post;
+  const originalFetch = globalThis.fetch;
   const sizes = [];
-  axios.post = async (url, body) => {
+  globalThis.fetch = async (url, init) => {
+    const body = JSON.parse(init.body);
     sizes.push(body.queries.length);
-    return { data: { results: body.queries.map(() => ({})) } };
+    return {
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify({ results: body.queries.map(() => ({})) })
+    };
   };
   try {
     const packages = Array.from({ length: 450 }, (_, i) => ({ name: `pkg-${i}`, version: '1.0.0' }));
@@ -71,6 +75,6 @@ test('osvClient.batchQuery() splits a large tree into chunks and merges the resu
     assert.equal(results.length, 450);
     assert.deepEqual(results.map(r => r.package), packages.map(p => p.name), 'results keep the input order');
   } finally {
-    axios.post = original;
+    globalThis.fetch = originalFetch;
   }
 });

@@ -7,7 +7,6 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const axios = require('axios');
 
 const { evaluatePolicy, EXIT_CODES } = require('../../src/core/services/policy-gate');
 const { createIssueCollector } = require('../../src/core/services/issue-collector');
@@ -71,19 +70,27 @@ test('partial OSV chunk failure flags incomplete: true while keeping findings fr
 });
 
 test('osvClient.batchQuery hydrates unique advisory IDs once across multiple chunks', async () => {
-  const origPost = axios.post;
-  const origGet = axios.get;
+  const origFetch = globalThis.fetch;
   const hydratedIds = [];
 
-  axios.post = async (url, body) => ({
-    data: {
-      results: body.queries.map((_, idx) => (idx === 0 ? { vulns: [{ id: 'GHSA-shared-1111' }] } : {}))
+  globalThis.fetch = async (url, init = {}) => {
+    if (String(url).includes('/querybatch')) {
+      const body = JSON.parse(init.body);
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({
+          results: body.queries.map((_, idx) => (idx === 0 ? { vulns: [{ id: 'GHSA-shared-1111' }] } : {}))
+        })
+      };
     }
-  });
-  axios.get = async (url) => {
-    const id = decodeURIComponent(url.split('/').pop());
+    const id = decodeURIComponent(String(url).split('/').pop());
     hydratedIds.push(id);
-    return { data: { id, summary: 'Shared advisory', severity: [] } };
+    return {
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify({ id, summary: 'Shared advisory', severity: [] })
+    };
   };
 
   try {
@@ -91,8 +98,7 @@ test('osvClient.batchQuery hydrates unique advisory IDs once across multiple chu
     await osvClient.batchQuery(packages);
     assert.deepEqual(hydratedIds, ['GHSA-shared-1111']);
   } finally {
-    axios.post = origPost;
-    axios.get = origGet;
+    globalThis.fetch = origFetch;
   }
 });
 

@@ -1,6 +1,6 @@
 // src/features/cve/nvd.client.js
 
-const axios = require('axios');
+const httpClient = require('../../shared/utils/http-client');
 const chalk = require('chalk');
 const { db } = require('./database');
 const { decrypt } = require('../../shared/utils/encryption');
@@ -59,7 +59,7 @@ class NVDClient {
 
     for (let attempt = 0; attempt <= retries; attempt++) {
       try {
-        const response = await axios.get(NVD_API, { params: { cveId }, headers: { apiKey }, timeout: 15000 });
+        const response = await httpClient.get(NVD_API, { params: { cveId }, headers: { apiKey }, timeout: 15000 });
         this.circuitBreaker.recordSuccess();
         if (response.data.vulnerabilities?.length > 0) {
           return this.parseCVE(response.data.vulnerabilities[0]);

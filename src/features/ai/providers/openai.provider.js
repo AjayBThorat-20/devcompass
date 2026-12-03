@@ -1,7 +1,7 @@
 // src/features/ai/providers/openai.provider.js
 
 const BaseProvider = require('./base.provider');
-const axios = require('axios');
+const httpClient = require('../../../shared/utils/http-client');
 
 class OpenAIProvider extends BaseProvider {
   constructor(config = {}) {
@@ -26,12 +26,12 @@ class OpenAIProvider extends BaseProvider {
   async sendPrompt(messages, options = {}) {
     const controller = this.createAbortController();
     try {
-      const response = await axios.post(`${this.baseURL}/chat/completions`, {
+      const response = await httpClient.post(`${this.baseURL}/chat/completions`, {
         model: options.model || this.model,
         messages,
         temperature: options.temperature ?? 0.7,
         max_tokens: options.maxTokens ?? 2000
-      }, { headers: this._getHeaders(), signal: controller.signal });
+      }, { headers: this._getHeaders(), timeout: options.timeout ?? 60000, signal: controller.signal });
       this.clearAbortController();
       const choice = response.data.choices?.[0];
       if (!choice) throw new Error('OpenAI response contained no choices (possibly filtered)');
@@ -52,14 +52,14 @@ class OpenAIProvider extends BaseProvider {
   async streamPrompt(messages, onChunk, options = {}) {
     const controller = this.createAbortController();
     try {
-      const response = await axios.post(`${this.baseURL}/chat/completions`, {
+      const response = await httpClient.post(`${this.baseURL}/chat/completions`, {
         model: options.model || this.model,
         messages,
         temperature: options.temperature ?? 0.7,
         max_tokens: options.maxTokens ?? 2000,
         stream: true,
         stream_options: { include_usage: true }
-      }, { headers: this._getHeaders(), responseType: 'stream', signal: controller.signal });
+      }, { headers: this._getHeaders(), timeout: options.timeout ?? 120000, responseType: 'stream', signal: controller.signal });
 
       let usage = { inputTokens: 0, outputTokens: 0, totalTokens: 0 };
       for await (const line of this.streamLines(response.data)) {

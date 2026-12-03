@@ -65,6 +65,8 @@ function close() {
 }
 
 process.on('exit', close);
+process.once('SIGINT', () => { close(); });
+process.once('SIGTERM', () => { close(); });
 
 const db = new Proxy({}, {
   get(_, prop) {

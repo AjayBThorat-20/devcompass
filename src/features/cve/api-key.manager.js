@@ -54,9 +54,9 @@ class APIKeyManager {
     const apiKey = this.getAPIKey(service);
     if (!apiKey) return { success: false, message: 'API key not found' };
     if (service === 'nvd') {
-      const axios = require('axios');
+      const httpClient = require('../../shared/utils/http-client');
       try {
-        const response = await axios.get('https://services.nvd.nist.gov/rest/json/cves/2.0?cveId=CVE-2021-44228', {
+        const response = await httpClient.get('https://services.nvd.nist.gov/rest/json/cves/2.0?cveId=CVE-2021-44228', {
           headers: { apiKey },
           timeout: 10000
         });

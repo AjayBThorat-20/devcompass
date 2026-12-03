@@ -1,7 +1,7 @@
 // src/features/ai/providers/local.provider.js
 
 const BaseProvider = require('./base.provider');
-const axios = require('axios');
+const httpClient = require('../../../shared/utils/http-client');
 
 class LocalProvider extends BaseProvider {
   constructor(config = {}) {
@@ -14,12 +14,12 @@ class LocalProvider extends BaseProvider {
     const controller = this.createAbortController();
     try {
       const prompt = messages.map(m => `${m.role}: ${m.content}`).join('\n\n');
-      const response = await axios.post(`${this.baseURL}/api/generate`, {
+      const response = await httpClient.post(`${this.baseURL}/api/generate`, {
         model: options.model || this.model,
         prompt,
         stream: false,
         options: { temperature: options.temperature ?? 0.7, num_predict: options.maxTokens ?? 2000 }
-      }, { headers: { 'Content-Type': 'application/json' }, signal: controller.signal });
+      }, { headers: { 'Content-Type': 'application/json' }, timeout: options.timeout ?? 60000, signal: controller.signal });
       this.clearAbortController();
       return { content: response.data.response, usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0 } };
     } catch (error) {
@@ -31,12 +31,12 @@ class LocalProvider extends BaseProvider {
     const controller = this.createAbortController();
     try {
       const prompt = messages.map(m => `${m.role}: ${m.content}`).join('\n\n');
-      const response = await axios.post(`${this.baseURL}/api/generate`, {
+      const response = await httpClient.post(`${this.baseURL}/api/generate`, {
         model: options.model || this.model,
         prompt,
         stream: true,
         options: { temperature: options.temperature ?? 0.7, num_predict: options.maxTokens ?? 2000 }
-      }, { headers: { 'Content-Type': 'application/json' }, responseType: 'stream', signal: controller.signal });
+      }, { headers: { 'Content-Type': 'application/json' }, timeout: options.timeout ?? 120000, responseType: 'stream', signal: controller.signal });
 
       for await (const line of this.streamLines(response.data)) {
         try { const parsed = JSON.parse(line); if (parsed.response) onChunk(parsed.response); } catch (e) { /* skip */ }

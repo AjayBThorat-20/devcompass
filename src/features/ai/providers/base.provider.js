@@ -49,7 +49,12 @@ class BaseProvider {
     const decoder = new StringDecoder('utf8');
     let buffer = '';
     for await (const chunk of stream) {
-      buffer += typeof chunk === 'string' ? chunk : decoder.write(chunk);
+      if (typeof chunk === 'string') {
+        buffer += chunk;
+      } else {
+        const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+        buffer += decoder.write(buf);
+      }
       const lines = buffer.split(/\r?\n/);
       buffer = lines.pop() ?? '';
       for (const line of lines) {
@@ -71,7 +76,7 @@ class BaseProvider {
   // http/https here — the local Ollama provider legitimately needs
   // http://localhost, so this can't also block private/loopback hosts.
   // It exists to stop a stored config value like "file:///etc/passwd" or
-  // "gopher://..." from ever reaching axios, not to fully sandbox the request.
+  // "gopher://..." from ever reaching fetch, not to fully sandbox the request.
   resolveBaseURL(configured, fallback) {
     if (!configured) return fallback;
     let parsed;

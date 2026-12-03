@@ -39,6 +39,8 @@ function close() {
 }
 
 process.on('exit', close);
+process.once('SIGINT', () => { close(); });
+process.once('SIGTERM', () => { close(); });
 
 module.exports = {
   getDatabase,

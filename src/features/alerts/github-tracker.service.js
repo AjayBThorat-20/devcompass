@@ -1,6 +1,6 @@
 // src/features/alerts/github-tracker.service.js
 
-const https = require('https');
+const httpClient = require('../../shared/utils/http-client');
 const path = require('path');
 const fs = require('fs');
 const GitHubTokenManager = require('../config/github-token.manager');
@@ -16,96 +16,74 @@ try {
   TRACKED_REPOS = {};
 }
 
-function makeGitHubRequest(requestPath, params = {}) {
-  return new Promise((resolve, reject) => {
-    let token = null;
-    try {
-      const tokenManager = new GitHubTokenManager();
-      token = tokenManager.getToken();
-    } catch (error) {
-      logger.debug('Could not read GitHub token:', error.message);
-    }
+async function makeGitHubRequest(requestPath, params = {}) {
+  let token = null;
+  try {
+    const tokenManager = new GitHubTokenManager();
+    token = tokenManager.getToken();
+  } catch (error) {
+    logger.debug('Could not read GitHub token:', error.message);
+  }
 
-    const queryString = Object.entries(params)
-      .map(([key, val]) => `${key}=${encodeURIComponent(val)}`)
-      .join('&');
+  const deadlineController = new AbortController();
+  const hardDeadline = setTimeout(() => deadlineController.abort(new Error('GitHub API request timeout')), 10000);
 
-    let settled = false;
-    let currentReq = null;
+  try {
+    let currentUrl = `https://api.github.com${requestPath}`;
+    let currentParams = params;
 
-    // req.setTimeout only aborts on socket *idle* time; a connection that
-    // never establishes (dropped SYN, filtered network) can hang well past it
-    // with no timeout/error event ever firing. Force a hard deadline on top —
-    // same fix already applied to the npm registry / package-metadata clients.
-    // One deadline covers the whole logical request (including redirects), not
-    // just a single hop, so a chain of slow redirects can't multiply the wait.
-    const hardDeadline = setTimeout(() => {
-      if (currentReq) currentReq.destroy(new Error('hard timeout'));
-    }, 10000);
-
-    function finish(fn, value) {
-      if (settled) return;
-      settled = true;
-      clearTimeout(hardDeadline);
-      fn(value);
-    }
-
-    function send(hostname, reqPath, redirectCount) {
-      const options = {
-        hostname,
-        path: reqPath,
-        method: 'GET',
-        headers: {
-          'User-Agent': 'DevCompass-CLI',
-          'Accept': 'application/vnd.github.v3+json'
-        }
+    for (let redirectCount = 0; redirectCount <= 3; redirectCount++) {
+      const targetUrl = new URL(currentUrl);
+      const headers = {
+        'User-Agent': 'DevCompass-CLI',
+        'Accept': 'application/vnd.github.v3+json'
       };
-
       // Only send the token to the real GitHub API host — a redirect must
       // never carry it off to whatever host the Location header names.
-      if (token && hostname === 'api.github.com') options.headers['Authorization'] = `Bearer ${token}`;
+      if (token && targetUrl.hostname === 'api.github.com') {
+        headers['Authorization'] = `Bearer ${token}`;
+      }
 
-      const req = https.request(options, (res) => {
-        res.on('error', (error) => { finish(reject, new Error(`Network error: ${error.message}`)); });
-
-        if ([301, 302, 307, 308].includes(res.statusCode) && res.headers.location && redirectCount < 3) {
-          res.resume();
-          try {
-            const next = new URL(res.headers.location, `https://${hostname}`);
-            send(next.hostname, `${next.pathname}${next.search}`, redirectCount + 1);
-          } catch (error) {
-            finish(reject, new Error('Failed to follow GitHub redirect'));
-          }
-          return;
-        }
-
-        let data = '';
-        res.on('data', chunk => { data += chunk; });
-        res.on('end', () => {
-          if (res.statusCode === 200) {
-            try {
-              finish(resolve, JSON.parse(data));
-            } catch (error) {
-              finish(reject, new Error('Failed to parse GitHub response'));
-            }
-          } else if (res.statusCode === 403 || res.statusCode === 429) {
-            finish(reject, new Error('GitHub rate limit exceeded'));
-          } else if (res.statusCode === 404) {
-            finish(reject, new Error('Repository not found'));
-          } else {
-            finish(reject, new Error(`GitHub API returned ${res.statusCode}`));
-          }
-        });
+      const response = await httpClient.get(currentUrl, {
+        params: currentParams,
+        headers,
+        timeout: 0,
+        signal: deadlineController.signal,
+        redirect: 'manual',
+        responseType: 'text',
+        validateStatus: () => true
       });
+      currentParams = undefined;
 
-      currentReq = req;
-      req.on('error', (error) => { finish(reject, new Error(`Network error: ${error.message}`)); });
-      req.setTimeout(10000, () => { req.destroy(); finish(reject, new Error('GitHub API request timeout')); });
-      req.end();
+      if ([301, 302, 307, 308].includes(response.status) && redirectCount < 3) {
+        const location = response.headers?.get?.('location') || response.headers?.location;
+        if (location) {
+          try {
+            currentUrl = new URL(location, targetUrl).toString();
+            continue;
+          } catch {
+            throw new Error('Failed to follow GitHub redirect');
+          }
+        }
+      }
+
+      if (response.status === 200) {
+        try { return JSON.parse(response.data || ''); } catch { throw new Error('Failed to parse GitHub response'); }
+      }
+      if (response.status === 403 || response.status === 429) throw new Error('GitHub rate limit exceeded');
+      if (response.status === 404) throw new Error('Repository not found');
+      throw new Error(`GitHub API returned ${response.status}`);
     }
 
-    send('api.github.com', `${requestPath}?${queryString}`, 0);
-  });
+    throw new Error('GitHub API redirect limit exceeded');
+  } catch (error) {
+    if (error.name === 'CanceledError' || error.code === 'ERR_CANCELED') {
+      throw new Error('GitHub API request timeout');
+    }
+    throw error;
+  } finally {
+    clearTimeout(hardDeadline);
+  }
 }
 
 async function fetchGitHubIssues(packageName) {

@@ -176,5 +176,7 @@ class AIDatabase {
 
 const instance = new AIDatabase();
 process.on('exit', () => instance.close());
+process.once('SIGINT', () => { instance.close(); });
+process.once('SIGTERM', () => { instance.close(); });
 
 module.exports = instance;

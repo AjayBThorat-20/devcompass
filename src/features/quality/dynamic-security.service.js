@@ -2,7 +2,7 @@
 
 const path = require('path');
 const fs = require('fs');
-const axios = require('axios');
+const httpClient = require('../../shared/utils/http-client');
 const { runNpm } = require('../../shared/utils/run-npm');
 const logger = require('../../shared/utils/logger').default;
 
@@ -41,7 +41,7 @@ const downloadCountCache = new Map();
 // Cached per process; a project only ever has a handful of candidates.
 function fetchDownloadsLastMonth(packageName) {
   if (downloadCountCache.has(packageName)) return downloadCountCache.get(packageName);
-  const promise = axios.get(`https://api.npmjs.org/downloads/point/last-month/${encodeURIComponent(packageName)}`, {
+  const promise = httpClient.get(`https://api.npmjs.org/downloads/point/last-month/${encodeURIComponent(packageName)}`, {
     timeout: 5000,
     validateStatus: status => status === 200 || status === 404
   })

@@ -1,7 +1,7 @@
 // src/features/ai/providers/google.provider.js
 
 const BaseProvider = require('./base.provider');
-const axios = require('axios');
+const httpClient = require('../../../shared/utils/http-client');
 
 class GoogleProvider extends BaseProvider {
   constructor(config = {}) {
@@ -49,10 +49,10 @@ class GoogleProvider extends BaseProvider {
   async sendPrompt(messages, options = {}) {
     const controller = this.createAbortController();
     try {
-      const response = await axios.post(
+      const response = await httpClient.post(
         `${this.baseURL}/models/${this.model}:generateContent`,
         this._buildRequestPayload(messages, options),
-        { headers: this._getHeaders(), signal: controller.signal }
+        { headers: this._getHeaders(), timeout: options.timeout ?? 60000, signal: controller.signal }
       );
       this.clearAbortController();
       const candidate = response.data.candidates?.[0];
@@ -69,10 +69,10 @@ class GoogleProvider extends BaseProvider {
   async streamPrompt(messages, onChunk, options = {}) {
     const controller = this.createAbortController();
     try {
-      const response = await axios.post(
+      const response = await httpClient.post(
         `${this.baseURL}/models/${this.model}:streamGenerateContent?alt=sse`,
         this._buildRequestPayload(messages, options),
-        { headers: this._getHeaders(), responseType: 'stream', signal: controller.signal }
+        { headers: this._getHeaders(), timeout: options.timeout ?? 120000, responseType: 'stream', signal: controller.signal }
       );
 
       let usage = { inputTokens: 0, outputTokens: 0, totalTokens: 0 };
@@ -95,7 +95,7 @@ class GoogleProvider extends BaseProvider {
   }
 
   estimateCost(inputTokens, outputTokens) {
-    const pricing = this.pricing[this.model] || this.pricing['gemini-2.0-flash-exp'];
+    const pricing = this.pricing[this.model] || this.pricing['gemini-2.5-flash'];
     return (inputTokens * pricing.input) + (outputTokens * pricing.output);
   }
 }

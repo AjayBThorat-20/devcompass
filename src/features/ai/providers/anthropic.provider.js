@@ -1,7 +1,7 @@
 // src/features/ai/providers/anthropic.provider.js
 
 const BaseProvider = require('./base.provider');
-const axios = require('axios');
+const httpClient = require('../../../shared/utils/http-client');
 
 class AnthropicProvider extends BaseProvider {
   constructor(config = {}) {
@@ -50,7 +50,11 @@ class AnthropicProvider extends BaseProvider {
       };
       if (system) body.system = system;
 
-      const response = await axios.post(`${this.baseURL}/messages`, body, { headers: this._getHeaders(), signal: controller.signal });
+      const response = await httpClient.post(`${this.baseURL}/messages`, body, {
+        headers: this._getHeaders(),
+        timeout: options.timeout ?? 60000,
+        signal: controller.signal
+      });
       this.clearAbortController();
       const block = response.data.content?.find(b => b.type === 'text');
       if (!block) throw new Error('Anthropic response contained no text content');
@@ -78,7 +82,12 @@ class AnthropicProvider extends BaseProvider {
       };
       if (system) body.system = system;
 
-      const response = await axios.post(`${this.baseURL}/messages`, body, { headers: this._getHeaders(), responseType: 'stream', signal: controller.signal });
+      const response = await httpClient.post(`${this.baseURL}/messages`, body, {
+        headers: this._getHeaders(),
+        timeout: options.timeout ?? 120000,
+        responseType: 'stream',
+        signal: controller.signal
+      });
 
       let usage = { inputTokens: 0, outputTokens: 0, totalTokens: 0 };
       for await (const line of this.streamLines(response.data)) {

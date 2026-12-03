@@ -1,6 +1,6 @@
 // src/features/cve/osv.client.js
 
-const axios = require('axios');
+const httpClient = require('../../shared/utils/http-client');
 const chalk = require('chalk');
 const pLimit = require('p-limit');
 const logger = require('../../shared/utils/logger').default;
@@ -19,7 +19,7 @@ const batchLimit = pLimit(4);
 class OSVClient {
   async queryPackage(packageName, version, ecosystem = 'npm') {
     try {
-      const response = await axios.post(`${OSV_API}/query`, {
+      const response = await httpClient.post(`${OSV_API}/query`, {
         package: { name: packageName, ecosystem },
         version
       }, { timeout: 10000, headers: { 'Content-Type': 'application/json' } });
@@ -44,7 +44,7 @@ class OSVClient {
   async _queryBatchChunk(packages, ecosystem) {
     try {
       const queries = packages.map(pkg => ({ package: { name: pkg.name, ecosystem }, version: pkg.version }));
-      const response = await axios.post(`${OSV_API}/querybatch`, { queries }, {
+      const response = await httpClient.post(`${OSV_API}/querybatch`, { queries }, {
         timeout: 30000,
         headers: { 'Content-Type': 'application/json' }
       });
@@ -101,7 +101,7 @@ class OSVClient {
     const details = new Map();
     await Promise.all(ids.map(id => hydrateLimit(async () => {
       try {
-        const response = await axios.get(`${OSV_API}/vulns/${encodeURIComponent(id)}`, { timeout: 10000 });
+        const response = await httpClient.get(`${OSV_API}/vulns/${encodeURIComponent(id)}`, { timeout: 10000 });
         details.set(id, response.data);
       } catch (error) {
         logger.debug(chalk.red(`❌ OSV detail fetch failed for ${id}:`), error.message);

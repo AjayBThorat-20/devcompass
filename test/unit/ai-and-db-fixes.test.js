@@ -10,7 +10,6 @@ const { Readable } = require('stream');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const axios = require('axios');
 
 const BaseProvider = require('../../src/features/ai/providers/base.provider');
 const AnthropicProvider = require('../../src/features/ai/providers/anthropic.provider');
@@ -42,11 +41,15 @@ test('AnthropicProvider extracts system message to top-level system and preserve
   const provider = new AnthropicProvider({ model: 'claude-sonnet-4-20250514' });
   provider._getDecryptedKey = () => 'sk-ant-test';
 
-  const origPost = axios.post;
+  const origFetch = globalThis.fetch;
   let capturedBody = null;
-  axios.post = async (url, body) => {
-    capturedBody = body;
-    return { data: { content: [{ type: 'text', text: 'OK' }], usage: { input_tokens: 5, output_tokens: 1 } } };
+  globalThis.fetch = async (url, init) => {
+    capturedBody = JSON.parse(init.body);
+    return {
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify({ content: [{ type: 'text', text: 'OK' }], usage: { input_tokens: 5, output_tokens: 1 } })
+    };
   };
 
   try {
@@ -62,7 +65,7 @@ test('AnthropicProvider extracts system message to top-level system and preserve
     assert.deepEqual(capturedBody.messages, [{ role: 'user', content: 'Hi' }]);
     assert.equal(capturedBody.temperature, 0);
   } finally {
-    axios.post = origPost;
+    globalThis.fetch = origFetch;
   }
 });
 
@@ -70,10 +73,10 @@ test('OpenAIProvider sends stream_options.include_usage and preserves temperatur
   const provider = new OpenAIProvider({ model: 'gpt-4o-mini' });
   provider._getDecryptedKey = () => 'sk-openai-test';
 
-  const origPost = axios.post;
+  const origFetch = globalThis.fetch;
   let capturedBody = null;
-  axios.post = async (url, body) => {
-    capturedBody = body;
+  globalThis.fetch = async (url, init) => {
+    capturedBody = JSON.parse(init.body);
     const sse = [
       'data: {"choices":[{"delta":{"content":"Hi"}}]}\n\n',
       'data: {"choices":[{"delta":{"content":" "}}]}\n\n',
@@ -81,7 +84,7 @@ test('OpenAIProvider sends stream_options.include_usage and preserves temperatur
       'data: {"choices":[],"usage":{"prompt_tokens":10,"completion_tokens":3,"total_tokens":13}}\n\n',
       'data: [DONE]\n\n'
     ];
-    return { data: Readable.from(sse.map(s => Buffer.from(s))) };
+    return { ok: true, status: 200, body: Readable.from(sse.map(s => Buffer.from(s))) };
   };
 
   try {
@@ -92,7 +95,7 @@ test('OpenAIProvider sends stream_options.include_usage and preserves temperatur
     assert.equal(received.join(''), 'Hi there');
     assert.deepEqual(usage, { inputTokens: 10, outputTokens: 3, totalTokens: 13 });
   } finally {
-    axios.post = origPost;
+    globalThis.fetch = origFetch;
   }
 });
 
@@ -100,19 +103,21 @@ test('GoogleProvider sends x-goog-api-key header (not URL ?key=), systemInstruct
   const provider = new GoogleProvider({ model: 'gemini-2.5-flash' });
   provider._getDecryptedKey = () => 'gm-secret-key';
 
-  const origPost = axios.post;
+  const origFetch = globalThis.fetch;
   let capturedUrl = null;
   let capturedBody = null;
   let capturedHeaders = null;
-  axios.post = async (url, body, config) => {
+  globalThis.fetch = async (url, init) => {
     capturedUrl = url;
-    capturedBody = body;
-    capturedHeaders = config.headers;
+    capturedBody = JSON.parse(init.body);
+    capturedHeaders = init.headers;
     return {
-      data: {
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify({
         candidates: [{ content: { parts: [{ text: 'Done' }] } }],
         usageMetadata: { promptTokenCount: 4, candidatesTokenCount: 2, totalTokenCount: 6 }
-      }
+      })
     };
   };
 
@@ -130,24 +135,24 @@ test('GoogleProvider sends x-goog-api-key header (not URL ?key=), systemInstruct
     assert.deepEqual(capturedBody.contents, [{ role: 'user', parts: [{ text: 'Hello' }] }]);
     assert.equal(capturedBody.generationConfig.temperature, 0);
   } finally {
-    axios.post = origPost;
+    globalThis.fetch = origFetch;
   }
 });
 
 test('LocalProvider preserves temperature: 0', async () => {
   const provider = new LocalProvider({ model: 'llama3.2' });
-  const origPost = axios.post;
+  const origFetch = globalThis.fetch;
   let capturedBody = null;
-  axios.post = async (url, body) => {
-    capturedBody = body;
-    return { data: { response: 'OK' } };
+  globalThis.fetch = async (url, init) => {
+    capturedBody = JSON.parse(init.body);
+    return { ok: true, status: 200, text: async () => JSON.stringify({ response: 'OK' }) };
   };
 
   try {
     await provider.sendPrompt([{ role: 'user', content: 'Hi' }], { temperature: 0 });
     assert.equal(capturedBody.options.temperature, 0);
   } finally {
-    axios.post = origPost;
+    globalThis.fetch = origFetch;
   }
 });
 

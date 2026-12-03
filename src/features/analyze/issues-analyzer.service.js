@@ -1,7 +1,7 @@
 // src/features/analyze/issues-analyzer.service.js
 
 const spawn = require('cross-spawn');
-const https = require('https');
+const httpClient = require('../../shared/utils/http-client');
 const fs = require('fs');
 const path = require('path');
 const logger = require('../../shared/utils/logger').default;
@@ -154,33 +154,13 @@ class IssuesAnalyzer {
   // package document — fetched once here and reused, instead of each status
   // check independently re-requesting the identical URL.
   async getRegistryMetadata(packageName) {
-    return new Promise((resolve) => {
+    try {
       const url = `https://registry.npmjs.org/${encodeURIComponent(packageName)}`;
-
-      // Node's `timeout` request option only aborts on socket *idle* time; a
-      // connection that never establishes (dropped SYN, slow/filtered network)
-      // can sit well past it with no error/timeout event ever firing. An
-      // explicit hard-deadline abort guarantees the request is actually torn
-      // down — not just ignored — so no dangling socket keeps the process
-      // alive after the caller has moved on.
-      const hardDeadline = setTimeout(() => req.destroy(new Error('hard timeout')), this.timeout);
-      const finish = (result) => { clearTimeout(hardDeadline); resolve(result); };
-
-      const req = https.get(url, { timeout: this.timeout }, (res) => {
-        let data = '';
-        res.on('data', chunk => { data += chunk; });
-        res.on('end', () => {
-          try {
-            finish(JSON.parse(data));
-          } catch (e) {
-            finish(null);
-          }
-        });
-      });
-
-      req.on('error', () => finish(null));
-      req.on('timeout', () => { req.destroy(); finish(null); });
-    });
+      const response = await httpClient.get(url, { timeout: this.timeout });
+      return response.data;
+    } catch (error) {
+      return null;
+    }
   }
 
   getDeprecationStatus(packageName, pkg) {
