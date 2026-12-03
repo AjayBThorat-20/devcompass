@@ -32,7 +32,7 @@ async function saveSnapshot(data) {
 
     const analysisData = {
       dependencies: data.issues.map(i => i.name),
-      healthScore: data.metadata?.healthScore || 0
+      healthScore: data.healthScore ?? data.metadata?.healthScore ?? 0
     };
 
     const result = snapshotSaver.saveSnapshot(analysisData, graphData);

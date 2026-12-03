@@ -19,7 +19,7 @@ class DependencyClusterer {
   clusterByEcosystem() {
     const ecosystems = {
       react: { name: 'React Ecosystem', icon: '⚛️', color: '#61dafb', keywords: ['react', 'redux', 'recoil', 'mobx', 'next', 'gatsby', '@babel/preset-react', 'react-router', 'react-dom'] },
-      vue: { name: 'Vue Ecosystem', icon: '💚', color: '#42b883', keywords: ['vue', 'vuex', 'nuxt', 'vite', '@vue'] },
+      vue: { name: 'Vue Ecosystem', icon: '💚', color: '#42b883', keywords: ['vue', 'vuex', 'nuxt', '@vue'] },
       angular: { name: 'Angular Ecosystem', icon: '🅰️', color: '#dd0031', keywords: ['@angular', 'angular', 'ng-', 'rxjs'] },
       testing: { name: 'Testing Tools', icon: '🧪', color: '#99424f', keywords: ['jest', 'mocha', 'chai', 'sinon', 'enzyme', '@testing-library', 'cypress', 'playwright', 'vitest', 'karma', 'jasmine'] },
       build: { name: 'Build & Bundle', icon: '🔧', color: '#f59e0b', keywords: ['webpack', 'rollup', 'parcel', 'esbuild', 'vite', 'babel', '@babel', 'swc', 'turbopack'] },
@@ -135,7 +135,7 @@ class DependencyClusterer {
         outdated: cluster.nodes.filter(n => n.isOutdated).length,
         healthy: cluster.nodes.filter(n => !n.isOutdated && !n.hasVulnerability && !n.isVulnerable && !n.isDeprecated).length
       };
-      let healthColor = cluster.color;
+      let healthColor;
       if (stats.vulnerable > 0 || stats.deprecated > 0) healthColor = '#ef4444';
       else if (stats.outdated > 0) healthColor = '#f59e0b';
       else healthColor = '#10b981';

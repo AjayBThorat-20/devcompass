@@ -56,15 +56,17 @@ class SemverValidator {
   }
 
   static isPrerelease(version) {
-    const v = this.coerce(version);
-    if (!v) return false;
-    const prerelease = semver.prerelease(v);
-    return Boolean(prerelease && prerelease.length > 0);
+    if (!version || typeof version !== 'string') return false;
+    const parsed = semver.parse(version.trim()) || this.coerce(version);
+    if (!parsed) return false;
+    return Array.isArray(parsed.prerelease) && parsed.prerelease.length > 0;
   }
 
   static maxSatisfying(versions, range) {
     if (!Array.isArray(versions)) return null;
-    const validVersions = versions.map(v => this.coerce(v)).filter(v => v !== null);
+    const validVersions = versions
+      .map(v => (typeof v === 'string' && semver.parse(v.trim())) || this.coerce(v))
+      .filter(v => v !== null);
     if (validVersions.length === 0) return null;
     try {
       return semver.maxSatisfying(validVersions, range);

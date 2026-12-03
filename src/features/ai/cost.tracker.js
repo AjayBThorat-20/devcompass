@@ -27,7 +27,7 @@ class CostTracker {
   formatStats(stats, providers) {
     return stats.map(s => {
       const provider = providers.find(p => p.id === s.provider_id);
-      return { provider: provider?.provider || 'Unknown', model: provider?.model || 'Unknown', requests: s.request_count, tokens: s.total_tokens, cost: s.total_cost.toFixed(4) };
+      return { provider: provider?.provider || 'Unknown', model: provider?.model || 'Unknown', requests: s.request_count, tokens: s.total_tokens, cost: (s.total_cost || 0).toFixed(4) };
     });
   }
 }
