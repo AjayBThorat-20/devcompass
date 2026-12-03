@@ -41,7 +41,7 @@ const COLLECTORS = [
     // it; --fail-on-license still works offline, from the lockfile.
     needsNetwork: true,
     defaultEnabled: true,
-    run: (ctx) => collectLicenseData(ctx.projectPath, ctx.packageJson),
+    run: (ctx) => collectLicenseData(ctx.projectPath, ctx.packageJson, ctx.graph),
     addTo: (collector, data) => collector.addLicenseIssues(data),
     incompleteMessage: 'License results below may be incomplete.'
   },
@@ -59,7 +59,7 @@ const COLLECTORS = [
     label: 'Security',
     needsNetwork: true,
     defaultEnabled: true,
-    run: (ctx) => collectSecurityData(ctx.projectPath, ctx.packageJson),
+    run: (ctx) => collectSecurityData(ctx.projectPath, ctx.packageJson, ctx.graph),
     addTo: (collector, data) => collector.addSecurityIssues(data),
     incompleteMessage: 'Vulnerability/supply-chain warnings below may be missing entries — this is not a confirmed clean scan.'
   },

@@ -7,10 +7,10 @@ class ProcessManager {
   }
 
   setupCleanup() {
-    const cleanup = async () => { await this.killAll(); process.exit(0); };
+    const cleanup = () => { this.killAll().catch(() => {}); };
     process.once('SIGINT', cleanup);
     process.once('SIGTERM', cleanup);
-    process.once('exit', () => { this.killAll(); });
+    process.once('exit', () => { this.killAll().catch(() => {}); });
   }
 
   register(childProcess) {

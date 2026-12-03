@@ -15,6 +15,8 @@ const { version } = require('../../../../package.json');
 const RULE_DESCRIPTIONS = {
   vuln: { name: 'Vulnerable dependency', text: 'A dependency has a known vulnerability.' },
   typosquat: { name: 'Possible typosquat', text: 'A dependency name is suspiciously close to a popular package.' },
+  'suspicious-script': { name: 'Suspicious install script', text: 'A dependency lifecycle script contains high-risk shell, download, or obfuscated execution patterns.' },
+  'unpinned-source': { name: 'Unencrypted or unauthenticated dependency source', text: 'A dependency uses unencrypted http:// or unauthenticated git:// transport.' },
   license: { name: 'License risk', text: 'A dependency uses a license flagged as risky.' },
   quality: { name: 'Package quality', text: 'A dependency is deprecated, abandoned or stale.' },
   outdated: { name: 'Outdated dependency', text: 'A dependency has a newer version available.' },
@@ -184,7 +186,9 @@ function buildRules(issues) {
     shortDescription: { text: rule.text },
     defaultConfiguration: { level: SEVERITY_TO_LEVEL[maxSeverity] || 'warning' },
     properties: {
-      tags: rule.id === 'vuln' || rule.id === 'typosquat' ? ['security', 'dependencies'] : ['dependencies'],
+      tags: rule.id === 'vuln' || rule.id === 'typosquat' || rule.id === 'suspicious-script' || rule.id === 'unpinned-source'
+        ? ['security', 'dependencies']
+        : ['dependencies'],
       'security-severity': maxScore.toFixed(1)
     }
   }));
@@ -227,8 +231,20 @@ function buildResult(issue, resolveLocation) {
   };
 }
 
-function renderSarifOutput(issues, metadata = {}) {
+function renderSarifOutput(issues, metadata = {}, context = {}) {
   const resolveLocation = createLocationResolver(metadata?.projectPath || null);
+  const ignoredFindings = context?.ignoredFindings || [];
+  const ruleSourceIssues = ignoredFindings.length > 0
+    ? [...issues, ...ignoredFindings.map(item => item.issue).filter(Boolean)]
+    : issues;
+  const activeResults = issues.map(issue => buildResult(issue, resolveLocation));
+  const suppressedResults = ignoredFindings
+    .filter(item => item?.issue && item?.entry)
+    .map(({ issue, entry }) => ({
+      ...buildResult(issue, resolveLocation),
+      suppressions: [{ kind: 'external', justification: entry.reason }]
+    }));
+
   const sarif = {
     version: '2.1.0',
     $schema: 'https://json.schemastore.org/sarif-2.1.0.json',
@@ -238,10 +254,10 @@ function renderSarifOutput(issues, metadata = {}) {
           name: 'DevCompass',
           version,
           informationUri: 'https://devcompass.ajaythorat.com',
-          rules: buildRules(issues)
+          rules: buildRules(ruleSourceIssues)
         }
       },
-      results: issues.map(issue => buildResult(issue, resolveLocation))
+      results: [...activeResults, ...suppressedResults]
     }]
   };
   console.log(JSON.stringify(sarif, null, 2));

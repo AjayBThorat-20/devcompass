@@ -11,10 +11,12 @@ const fileCache = require('../../shared/utils/file-cache');
 const { resolveEnabledCollectors } = require('./collectors');
 const { resolveInstalledVersions } = require('../alerts/version-resolver.service');
 const { loadDependencyGraph, listInstallScripts } = require('../../core/graph');
+const { loadWorkspacePackages, mergeRootAndWorkspaceDeps } = require('../../core/graph/workspaces');
 const { loadProjectConfig, applyIgnores, matchesIgnoreEntry, isIgnoreExpired } = require('../../core/config/project-config');
 const { evaluatePolicy, validateFailOn, EXIT_CODES } = require('../../core/services/policy-gate');
 const { loadBaseline, applyBaseline, BASELINE_FILENAME } = require('../../core/services/baseline');
 const { enrichIssuesWithGraphContext } = require('../../core/services/issue-context');
+const { enrichInstallScripts } = require('../security/script-scanner');
 const logger = require('../../shared/utils/logger').default;
 
 const { renderDefaultOutput } = require('./renderers/default.renderer');
@@ -91,7 +93,10 @@ async function runAnalyze(options = {}) {
       logger.debug('Dependency graph failed to build:', error.message);
     }
 
-    const ctx = { projectPath, packageJson, graph };
+    const workspacePackages = loadWorkspacePackages(projectPath, packageJson);
+    const collectorPackageJson = mergeRootAndWorkspaceDeps(packageJson, workspacePackages);
+
+    const ctx = { projectPath, packageJson: collectorPackageJson, graph };
     const wantedCollectors = resolveEnabledCollectors({ checksConfig: projectConfig.checks, includeEcosystem: wantsEcosystem });
     const activeCollectors = resolveEnabledCollectors({ checksConfig: projectConfig.checks, includeEcosystem: wantsEcosystem, offline });
     const skippedOffline = wantedCollectors.filter(c => !activeCollectors.includes(c)).map(c => c.id);
@@ -109,7 +114,7 @@ async function runAnalyze(options = {}) {
       collectorDef.addTo(collector, data);
     });
 
-    const directDependencies = new Set(Object.keys({ ...packageJson.dependencies, ...packageJson.devDependencies, ...packageJson.optionalDependencies }));
+    const directDependencies = new Set(Object.keys({ ...collectorPackageJson.dependencies, ...collectorPackageJson.devDependencies, ...collectorPackageJson.optionalDependencies }));
     const directPackageIds = graph && !graph.incomplete
       ? new Set(Array.from(graph.nodes.values()).filter(node => node.direct).map(node => node.id))
       : null;
@@ -128,15 +133,26 @@ async function runAnalyze(options = {}) {
     // hidden from the printed list. An expired one puts its finding back, so
     // accepted risks get reviewed again instead of staying hidden forever.
     const { kept: allIssues, ignored: ignoredIssues, expired: expiredIgnores } = applyIgnores(collector.getAll(), projectConfig);
-    enrichIssuesWithGraphContext(allIssues, { graph, packageJson });
+    enrichIssuesWithGraphContext(allIssues, { graph, packageJson: collectorPackageJson });
     if (expiredIgnores.length > 0 && !quiet) {
       console.error(`\n⚠️  ${expiredIgnores.length} ignore(s) in devcompass.config.json have expired — their finding(s) are back in this report.\n`);
     }
 
+    const expiringWindowMs = 14 * 24 * 60 * 60 * 1000;
+    const nowMs = Date.now();
+    const expiringIgnores = ignoredIssues.filter(({ entry }) => {
+      if (!entry.expires) return false;
+      const expMs = new Date(entry.expires).getTime();
+      return Number.isFinite(expMs) && expMs >= nowMs && expMs - nowMs <= expiringWindowMs;
+    });
+    if (expiringIgnores.length > 0 && !quiet) {
+      console.error(`\n⏳ ${expiringIgnores.length} ignore(s) in devcompass.config.json expire within 14 days.\n`);
+    }
+
     const healthScore = HealthCalculator.calculate(allIssues);
     const totalDependencies = Object.keys({
-      ...(packageJson.dependencies || {}),
-      ...(packageJson.devDependencies || {})
+      ...(collectorPackageJson.dependencies || {}),
+      ...(collectorPackageJson.devDependencies || {})
     }).length;
 
     // One generic "scan incomplete" announcement per collector, driven by
@@ -165,9 +181,11 @@ async function runAnalyze(options = {}) {
       scanIncomplete: incompleteById,
       healthScore,
       totalDependencies,
-      // Informational only, never scored (see listInstallScripts).
-      installScripts: listInstallScripts(graph),
+      // Informational only, never scored (see listInstallScripts + inspect script risks).
+      installScripts: enrichInstallScripts(projectPath, listInstallScripts(graph), graph),
+      ...(workspacePackages.length > 0 ? { workspaces: workspacePackages.map(w => w.name) } : {}),
       ignoredCount: ignoredIssues.length,
+      ...(expiringIgnores.length > 0 ? { expiringIgnoresCount: expiringIgnores.length } : {}),
       skippedChecks: skippedOffline
     };
 
@@ -222,8 +240,8 @@ async function runAnalyze(options = {}) {
       metadata,
       healthScore,
       dependencies: Object.keys({
-        ...(packageJson.dependencies || {}),
-        ...(packageJson.devDependencies || {})
+        ...(collectorPackageJson.dependencies || {}),
+        ...(collectorPackageJson.devDependencies || {})
       }).map(name => ({ name })),
       projectName: metadata.projectName,
       version: metadata.projectVersion
@@ -233,11 +251,11 @@ async function runAnalyze(options = {}) {
       if (outputFormat === 'json') {
         renderJSONOutput(allIssues, metadata);
       } else if (outputFormat === 'sarif') {
-        renderSarifOutput(allIssues, metadata);
+        renderSarifOutput(allIssues, metadata, { ignoredFindings: ignoredIssues });
       } else if (outputFormat === 'markdown') {
         renderMarkdownOutput(allIssues, metadata);
       } else if (outputFormat === 'cyclonedx') {
-        renderCycloneDxOutput(allIssues, metadata, { graph, packageJson });
+        renderCycloneDxOutput(allIssues, metadata, { graph, packageJson: collectorPackageJson, ignoredFindings: ignoredIssues });
       } else if (mode === 'deep') {
         renderDeepOutput(allIssues, metadata);
       } else {

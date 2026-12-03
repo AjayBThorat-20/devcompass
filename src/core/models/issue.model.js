@@ -19,6 +19,8 @@ const TYPE_ICONS = { security: '🔴', license: '⚖️', quality: '📦', outda
 function buildRuleId({ type, source, metadata }) {
   if (type === 'security') {
     if (source === 'Typosquat') return 'typosquat';
+    if (source === 'ScriptScanner') return 'suspicious-script';
+    if (source === 'ManifestSource') return 'unpinned-source';
     return 'vuln';
   }
   if (type === 'outdated') return metadata?.updateType ? `outdated/${metadata.updateType}` : 'outdated';

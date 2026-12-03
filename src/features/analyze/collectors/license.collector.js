@@ -5,7 +5,7 @@ const path = require('path');
 const dynamicLicense = require('../../quality/dynamic-license.service');
 const logger = require('../../../shared/utils/logger').default;
 
-async function collectLicenseData(projectPath, packageJson = null) {
+async function collectLicenseData(projectPath, packageJson = null, graph = null) {
   try {
     if (!packageJson) {
       const packageJsonPath = path.join(projectPath, 'package.json');
@@ -15,11 +15,21 @@ async function collectLicenseData(projectPath, packageJson = null) {
 
     const dependencies = {
       ...(packageJson.dependencies || {}),
+      ...(packageJson.optionalDependencies || {}),
       ...(packageJson.devDependencies || {})
     };
 
     const entries = Object.entries(dependencies);
     if (entries.length === 0) return [];
+
+    const graphLicenseByName = new Map();
+    if (graph && !graph.incomplete && graph.nodes instanceof Map) {
+      for (const node of graph.nodes.values()) {
+        if (node.name && node.license && !graphLicenseByName.has(node.name)) {
+          graphLicenseByName.set(node.name, { version: node.version, license: node.license });
+        }
+      }
+    }
 
     const projectLicense = packageJson.license || 'MIT';
     const localAnalyses = [];
@@ -27,10 +37,14 @@ async function collectLicenseData(projectPath, packageJson = null) {
 
     for (const [name, declaredVersion] of entries) {
       const local = readInstalledMetadata(projectPath, name, declaredVersion);
-      if (local.license) {
+      const fromGraph = !local.license ? graphLicenseByName.get(name) : null;
+      const resolvedLicense = local.license || fromGraph?.license || null;
+      const resolvedVersion = (local.license ? local.version : fromGraph?.version) || local.version;
+
+      if (resolvedLicense) {
         const analysis = dynamicLicense.analyzePackageData(
-          { name, version: local.version, license: local.license },
-          local.version
+          { name, version: resolvedVersion, license: resolvedLicense },
+          resolvedVersion
         );
         if (analysis) localAnalyses.push(analysis);
       } else {

@@ -5,15 +5,19 @@ const fs = require('fs');
 const path = require('path');
 const logger = require('../../../shared/utils/logger').default;
 
-async function collectSecurityData(projectPath, packageJson = null) {
+async function collectSecurityData(projectPath, packageJson = null, graph = null) {
   try {
     if (!packageJson) {
       const packageJsonPath = path.join(projectPath, 'package.json');
       if (!fs.existsSync(packageJsonPath)) return [];
       packageJson = JSON.parse(fs.readFileSync(packageJsonPath, 'utf8'));
     }
-    const dependencies = { ...(packageJson.dependencies || {}), ...(packageJson.devDependencies || {}) };
-    const result = await analyzeSupplyChain(projectPath, dependencies);
+    const dependencies = {
+      ...(packageJson.dependencies || {}),
+      ...(packageJson.optionalDependencies || {}),
+      ...(packageJson.devDependencies || {})
+    };
+    const result = await analyzeSupplyChain(projectPath, dependencies, { graph, packageJson });
     const warnings = result.warnings || [];
     if (result.incomplete) {
       warnings.incomplete = true;

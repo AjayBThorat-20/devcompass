@@ -46,7 +46,10 @@ function renderDeepOutput(issues, metadata) {
 
   if (metadata.installScripts && metadata.installScripts.length > 0) {
     ConsoleFormatter.section('ℹ️  Packages that run code during install', metadata.installScripts.length);
-    metadata.installScripts.forEach(s => console.log(`   ${s.package}@${s.version}${s.direct ? '' : chalk.gray(' (transitive)')}`));
+    metadata.installScripts.forEach(s => {
+      const warnTag = s.suspicious ? ' ' + chalk.bgRed.white(` SUSPICIOUS: ${(s.indicators || []).join(', ')} `) : '';
+      console.log(`   ${s.package}@${s.version}${s.direct ? '' : chalk.gray(' (transitive)')}${warnTag}`);
+    });
     console.log(chalk.gray('\n   Not a vulnerability by itself — but where a compromised release would run its code.'));
     console.log('');
   }

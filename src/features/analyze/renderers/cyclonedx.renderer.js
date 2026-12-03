@@ -25,7 +25,7 @@ function formatLicenseEntry(licenseStr) {
   return [{ license: { id: trimmed } }];
 }
 
-function buildCycloneDxBom(issues = [], metadata = {}, { graph = null, packageJson = {} } = {}) {
+function buildCycloneDxBom(issues = [], metadata = {}, { graph = null, packageJson = {}, ignoredFindings = [] } = {}) {
   const projectName = metadata.projectName || packageJson.name || 'unknown';
   const projectVersion = metadata.projectVersion || packageJson.version || '1.0.0';
   const rootRef = toNpmPurl(projectName, projectVersion);
@@ -101,8 +101,8 @@ function buildCycloneDxBom(issues = [], metadata = {}, { graph = null, packageJs
   }
 
   const vulnerabilities = [];
-  for (const issue of issues || []) {
-    if (issue.type !== 'security' || issue.ruleId === 'typosquat') continue;
+  const pushIssueVulns = (issue, vexAnalysis = null) => {
+    if (!issue || issue.type !== 'security' || issue.ruleId === 'typosquat') return;
     const targetRef = refByNodeId.get(`${issue.name}@${issue.version}`) || toNpmPurl(issue.name, issue.version);
     const ids = Array.isArray(issue.advisoryIds) && issue.advisoryIds.length > 0
       ? issue.advisoryIds
@@ -118,7 +118,20 @@ function buildCycloneDxBom(issues = [], metadata = {}, { graph = null, packageJs
         }],
         description: issue.message || '',
         ...(issue.fix ? { recommendation: issue.fix } : {}),
+        ...(vexAnalysis ? { analysis: vexAnalysis } : {}),
         affects: [{ ref: targetRef }]
+      });
+    }
+  };
+
+  for (const issue of issues || []) {
+    pushIssueVulns(issue);
+  }
+  for (const item of ignoredFindings || []) {
+    if (item?.issue && item?.entry) {
+      pushIssueVulns(item.issue, {
+        state: 'not_affected',
+        detail: item.entry.reason
       });
     }
   }

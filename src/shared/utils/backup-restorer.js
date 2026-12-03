@@ -41,7 +41,11 @@ class BackupRestorer {
 
       const filesRestored = [];
       for (const [filename, filepath] of Object.entries(backupInfo.files)) {
-        const targetPath = path.join(this.projectPath, filename);
+        if (!filename || filename === '.' || filename === '..' || filename.includes('/') || filename.includes('\\')) continue;
+        const targetPath = path.resolve(this.projectPath, filename);
+        const rel = path.relative(this.projectPath, targetPath);
+        if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) continue;
+        if (!fs.statSync(filepath).isFile()) continue;
         fs.copyFileSync(filepath, targetPath);
         filesRestored.push(filename);
       }

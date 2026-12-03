@@ -1,6 +1,7 @@
 // src/features/security/supply-chain.analyzer.js
 
 const dynamicSecurity = require('../quality/dynamic-security.service');
+const { scanInstallScripts, scanManifestSources } = require('./script-scanner');
 const logger = require('../../shared/utils/logger').default;
 
 const TRUSTED_PACKAGES = new Set([
@@ -26,14 +27,27 @@ function isNonBreakingFix(fixAvailable) {
   return typeof fixAvailable === 'object' && fixAvailable !== null && fixAvailable.isSemVerMajor === false;
 }
 
-async function analyzeSupplyChain(projectPath, dependencies = {}) {
+async function analyzeSupplyChain(projectPath, dependencies = {}, options = {}) {
   const packages = Object.keys(dependencies || {});
-  const emptyResult = { warnings: [], total: 0, summary: { typosquatting: 0, vulnerabilities: 0 } };
+  const { graph = null, packageJson = null } = options;
+  const manifestSourceWarnings = scanManifestSources(packageJson || { dependencies });
+  const installScriptWarnings = scanInstallScripts(projectPath, graph, dependencies);
+  const localWarnings = [...manifestSourceWarnings, ...installScriptWarnings];
+  const emptyResult = {
+    warnings: localWarnings,
+    total: localWarnings.length,
+    summary: {
+      typosquatting: 0,
+      vulnerabilities: 0,
+      suspiciousScripts: installScriptWarnings.length,
+      unpinnedSources: manifestSourceWarnings.length
+    }
+  };
 
   if (packages.length === 0) return emptyResult;
 
   try {
-    const warnings = [];
+    const warnings = [...localWarnings];
 
     // A one-character name match is only reported when npm's download
     // counts back it up (see checkTyposquattingRisk). Install scripts are
@@ -91,6 +105,8 @@ async function analyzeSupplyChain(projectPath, dependencies = {}) {
       summary: {
         typosquatting: warnings.filter(w => w.type === 'typosquatting').length,
         vulnerabilities: auditResult.summary?.total || 0,
+        suspiciousScripts: installScriptWarnings.length,
+        unpinnedSources: manifestSourceWarnings.length,
         critical: auditResult.summary?.critical || 0,
         high: auditResult.summary?.high || 0
       },

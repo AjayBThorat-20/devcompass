@@ -98,7 +98,7 @@ class HistoryDatabase {
 
 const instance = new HistoryDatabase();
 process.on('exit', () => instance.close());
-process.on('SIGINT', () => { instance.close(); process.exit(0); });
-process.on('SIGTERM', () => { instance.close(); process.exit(0); });
+process.once('SIGINT', () => { instance.close(); });
+process.once('SIGTERM', () => { instance.close(); });
 
 module.exports = instance;

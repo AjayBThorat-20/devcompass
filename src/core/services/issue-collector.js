@@ -123,6 +123,36 @@ class IssueCollector {
           source: 'NpmAudit',
           metadata: { url: w.url, range: w.range }
         });
+      } else if (w.type === 'suspicious-script') {
+        this.pending.push({
+          name: w.package,
+          version: w.version,
+          type: 'security',
+          severity: this.mapCVESeverity(w.severity),
+          confidence: 'medium',
+          score: w.severity === 'critical' ? 9 : 7,
+          message: w.description || 'Suspicious package install script',
+          risk: w.risk,
+          fix: w.fix || 'Inspect install script before running npm install',
+          safeFix: false,
+          source: 'ScriptScanner',
+          metadata: { hook: w.hook, indicators: w.indicators || [], command: w.command }
+        });
+      } else if (w.type === 'unpinned-source') {
+        this.pending.push({
+          name: w.package,
+          version: w.version,
+          type: 'security',
+          severity: this.mapCVESeverity(w.severity),
+          confidence: 'high',
+          score: 7.5,
+          message: w.description || 'Unencrypted or unauthenticated dependency source',
+          risk: w.risk,
+          fix: w.fix || 'Use a pinned npm registry version or https:// tarball',
+          safeFix: false,
+          source: 'ManifestSource',
+          metadata: { sourceUrl: w.version }
+        });
       }
     });
   }
@@ -292,17 +322,21 @@ class IssueCollector {
     const resolvedVersion = this.resolveVersion(group);
 
     const byType = new Map();
+    const NON_CVE_SECURITY_SOURCES = new Set(['Typosquat', 'ScriptScanner', 'ManifestSource']);
     for (const entry of group) {
-      if (!byType.has(entry.type)) byType.set(entry.type, []);
-      byType.get(entry.type).push(entry);
+      const bucket = entry.type === 'security' && NON_CVE_SECURITY_SOURCES.has(entry.source)
+        ? `security:${entry.source}`
+        : entry.type;
+      if (!byType.has(bucket)) byType.set(bucket, []);
+      byType.get(bucket).push(entry);
     }
 
     const results = [];
 
-    for (const [type, entries] of byType.entries()) {
+    for (const [bucket, entries] of byType.entries()) {
       if (entries.length === 1) {
         results.push(this.finalizeEntry({ ...entries[0], version: entries[0].version || resolvedVersion }));
-      } else if (type === 'security') {
+      } else if (bucket === 'security') {
         results.push(this.mergeSecurityEntries(name, resolvedVersion, entries));
       } else {
         results.push(this.mergeDuplicateEntries(name, resolvedVersion, entries));
