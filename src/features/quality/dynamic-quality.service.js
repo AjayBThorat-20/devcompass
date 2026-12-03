@@ -56,9 +56,9 @@ function analyzePackageData(packageData, installedVersion = null) {
   }
 }
 
-async function analyzeBatch(packages) {
+async function analyzeBatch(packages, { useCache = true } = {}) {
   const packageNames = packages.map(p => p.name);
-  const packageDataMap = await registryClient.fetchBatch(packageNames);
+  const packageDataMap = await registryClient.fetchBatch(packageNames, useCache);
   const results = [];
   for (const pkg of packages) {
     const data = packageDataMap.get(pkg.name);

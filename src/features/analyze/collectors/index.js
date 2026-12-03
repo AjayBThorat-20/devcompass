@@ -30,7 +30,7 @@ const COLLECTORS = [
     label: 'CVE',
     needsNetwork: true,
     defaultEnabled: true,
-    run: (ctx) => collectCVEData(ctx.projectPath, ctx.packageJson, ctx.graph),
+    run: (ctx) => collectCVEData(ctx.projectPath, ctx.packageJson, ctx.graph, { useCache: ctx.useCache !== false }),
     addTo: (collector, data) => collector.addCVEIssues(data),
     incompleteMessage: 'Vulnerability results below may be missing entries — this is not a confirmed clean scan.'
   },
@@ -41,7 +41,7 @@ const COLLECTORS = [
     // it; --fail-on-license still works offline, from the lockfile.
     needsNetwork: true,
     defaultEnabled: true,
-    run: (ctx) => collectLicenseData(ctx.projectPath, ctx.packageJson, ctx.graph),
+    run: (ctx) => collectLicenseData(ctx.projectPath, ctx.packageJson, ctx.graph, { useCache: ctx.useCache !== false }),
     addTo: (collector, data) => collector.addLicenseIssues(data),
     incompleteMessage: 'License results below may be incomplete.'
   },
@@ -50,7 +50,7 @@ const COLLECTORS = [
     label: 'Quality',
     needsNetwork: true,
     defaultEnabled: true,
-    run: (ctx) => collectQualityData(ctx.projectPath, ctx.packageJson),
+    run: (ctx) => collectQualityData(ctx.projectPath, ctx.packageJson, { useCache: ctx.useCache !== false }),
     addTo: (collector, data) => collector.addQualityIssues(data),
     incompleteMessage: 'Quality results below may be incomplete.'
   },
@@ -68,7 +68,7 @@ const COLLECTORS = [
     label: 'Outdated',
     needsNetwork: true,
     defaultEnabled: true,
-    run: (ctx) => collectOutdatedData(ctx.projectPath, ctx.packageJson),
+    run: (ctx) => collectOutdatedData(ctx.projectPath, ctx.packageJson, { useCache: ctx.useCache !== false }),
     addTo: (collector, data) => collector.addOutdatedIssues(data),
     incompleteMessage: 'This is not a confirmation that all packages are up to date.'
   },

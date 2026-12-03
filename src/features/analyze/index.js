@@ -25,14 +25,16 @@ const { renderJSONOutput } = require('./renderers/json.renderer');
 const { renderSarifOutput } = require('./renderers/sarif.renderer');
 const { renderMarkdownOutput } = require('./renderers/markdown.renderer');
 const { renderCycloneDxOutput } = require('./renderers/cyclonedx.renderer');
+const { renderSpdxOutput } = require('./renderers/spdx.renderer');
 
 async function runAnalyze(options = {}) {
   const {
     mode = 'default',
     projectPath = process.cwd(),
     json = false,
-    format = null, // 'json' | 'sarif' | 'markdown' | null (console)
+    format = null, // 'json' | 'sarif' | 'markdown' | 'cyclonedx' | 'sbom' | 'spdx' | null (console)
     saveHistory = true,
+    noCache = false,
     ci = false,
     silent = false,
     ciThreshold = 7.0,
@@ -96,7 +98,7 @@ async function runAnalyze(options = {}) {
     const workspacePackages = loadWorkspacePackages(projectPath, packageJson);
     const collectorPackageJson = mergeRootAndWorkspaceDeps(packageJson, workspacePackages);
 
-    const ctx = { projectPath, packageJson: collectorPackageJson, graph };
+    const ctx = { projectPath, packageJson: collectorPackageJson, graph, useCache: !noCache };
     const wantedCollectors = resolveEnabledCollectors({ checksConfig: projectConfig.checks, includeEcosystem: wantsEcosystem });
     const activeCollectors = resolveEnabledCollectors({ checksConfig: projectConfig.checks, includeEcosystem: wantsEcosystem, offline });
     const skippedOffline = wantedCollectors.filter(c => !activeCollectors.includes(c)).map(c => c.id);
@@ -235,17 +237,19 @@ async function runAnalyze(options = {}) {
       };
     }
 
-    saveAnalysisCache({
-      issues: allIssues,
-      metadata,
-      healthScore,
-      dependencies: Object.keys({
-        ...(collectorPackageJson.dependencies || {}),
-        ...(collectorPackageJson.devDependencies || {})
-      }).map(name => ({ name })),
-      projectName: metadata.projectName,
-      version: metadata.projectVersion
-    }, projectPath);
+    if (!noCache) {
+      saveAnalysisCache({
+        issues: allIssues,
+        metadata,
+        healthScore,
+        dependencies: Object.keys({
+          ...(collectorPackageJson.dependencies || {}),
+          ...(collectorPackageJson.devDependencies || {})
+        }).map(name => ({ name })),
+        projectName: metadata.projectName,
+        version: metadata.projectVersion
+      }, projectPath);
+    }
 
     if (!silent && mode !== 'silent') {
       if (outputFormat === 'json') {
@@ -254,8 +258,10 @@ async function runAnalyze(options = {}) {
         renderSarifOutput(allIssues, metadata, { ignoredFindings: ignoredIssues });
       } else if (outputFormat === 'markdown') {
         renderMarkdownOutput(allIssues, metadata);
-      } else if (outputFormat === 'cyclonedx') {
+      } else if (outputFormat === 'cyclonedx' || outputFormat === 'sbom') {
         renderCycloneDxOutput(allIssues, metadata, { graph, packageJson: collectorPackageJson, ignoredFindings: ignoredIssues });
+      } else if (outputFormat === 'spdx') {
+        renderSpdxOutput(allIssues, metadata, { graph, packageJson: collectorPackageJson });
       } else if (mode === 'deep') {
         renderDeepOutput(allIssues, metadata);
       } else {

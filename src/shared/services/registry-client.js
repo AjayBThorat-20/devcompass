@@ -90,7 +90,14 @@ async function fetchPackage(packageName, useCache = true) {
   try {
     const encodedName = encodeURIComponent(packageName).replace('%40', '@');
     const data = await fetchWithRetry(`https://registry.npmjs.org/${encodedName}`);
-    if (data) { const minimized = minimizePackageData(data); memoryCache.set(packageName, minimized); writeToDiskCache(packageName, data); return minimized; }
+    if (data) {
+      const minimized = minimizePackageData(data);
+      if (useCache) {
+        memoryCache.set(packageName, minimized);
+        writeToDiskCache(packageName, data);
+      }
+      return minimized;
+    }
     return data;
   } catch (error) { return null; }
 }

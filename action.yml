@@ -28,6 +28,9 @@ inputs:
   sarif:
     description: Upload results to GitHub code scanning
     default: 'true'
+  pr-comment:
+    description: Post or update a sticky PR summary comment (requires pull-requests write permission)
+    default: 'false'
 runs:
   using: composite
   steps:
@@ -41,23 +44,32 @@ runs:
         INPUT_FAIL_ON_INCOMPLETE: ${{ inputs.fail-on-incomplete }}
         INPUT_BASELINE: ${{ inputs.baseline }}
         INPUT_VERSION: ${{ inputs.version }}
+        INPUT_PR_COMMENT: ${{ inputs.pr-comment }}
       run: |
         set +e
-        ARGS=(analyze --path "$INPUT_PATH" --fail-on "$INPUT_FAIL_ON" --format sarif)
+        COMMON_ARGS=(analyze --path "$INPUT_PATH" --fail-on "$INPUT_FAIL_ON")
         if [ -n "$INPUT_FAIL_ON_LICENSE" ]; then
-          ARGS+=(--fail-on-license "$INPUT_FAIL_ON_LICENSE")
+          COMMON_ARGS+=(--fail-on-license "$INPUT_FAIL_ON_LICENSE")
         fi
         if [ "$INPUT_ONLY_DIRECT" = "true" ]; then
-          ARGS+=(--only-direct)
+          COMMON_ARGS+=(--only-direct)
         fi
         if [ "$INPUT_FAIL_ON_INCOMPLETE" = "true" ]; then
-          ARGS+=(--fail-on-incomplete)
+          COMMON_ARGS+=(--fail-on-incomplete)
         fi
         if [ "$INPUT_BASELINE" = "true" ]; then
-          ARGS+=(--baseline)
+          COMMON_ARGS+=(--baseline)
         fi
-        npx --yes --quiet "devcompass@${INPUT_VERSION}" "${ARGS[@]}" > devcompass.sarif
-        echo "exit-code=$?" >> "$GITHUB_OUTPUT"
+        npx --yes --quiet "devcompass@${INPUT_VERSION}" "${COMMON_ARGS[@]}" --format sarif > devcompass.sarif
+        EXIT_CODE=$?
+        echo "exit-code=$EXIT_CODE" >> "$GITHUB_OUTPUT"
+
+        if [ "$INPUT_PR_COMMENT" = "true" ] || [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+          npx --yes --quiet "devcompass@${INPUT_VERSION}" "${COMMON_ARGS[@]}" --format markdown --no-history > devcompass-summary.md || true
+          if [ -s devcompass-summary.md ] && [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+            cat devcompass-summary.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+        fi
     - if: inputs.sarif == 'true' && hashFiles('devcompass.sarif') != ''
       name: Verify non-empty SARIF output
       id: sarif-check
@@ -70,9 +82,28 @@ runs:
           echo "has-sarif=false" >> "$GITHUB_OUTPUT"
         fi
     - if: inputs.sarif == 'true' && steps.sarif-check.outputs.has-sarif == 'true'
-      uses: github/codeql-action/upload-sarif@v3
+      uses: github/codeql-action/upload-sarif@v4
       with:
         sarif_file: devcompass.sarif
+    - if: inputs.pr-comment == 'true' && github.event_name == 'pull_request' && hashFiles('devcompass-summary.md') != ''
+      uses: actions/github-script@v7
+      with:
+        script: |
+          const fs = require('fs');
+          if (!fs.existsSync('devcompass-summary.md')) return;
+          const summary = fs.readFileSync('devcompass-summary.md', 'utf8').trim();
+          if (!summary || !context.payload.pull_request) return;
+          const marker = '<!-- devcompass-pr-comment -->';
+          const body = `${marker}\n${summary}`;
+          const { owner, repo } = context.repo;
+          const issue_number = context.payload.pull_request.number;
+          const comments = await github.paginate(github.rest.issues.listComments, { owner, repo, issue_number, per_page: 100 });
+          const existing = comments.find(c => typeof c.body === 'string' && c.body.includes(marker));
+          if (existing) {
+            await github.rest.issues.updateComment({ owner, repo, comment_id: existing.id, body });
+          } else {
+            await github.rest.issues.createComment({ owner, repo, issue_number, body });
+          }
     - if: steps.scan.outputs.exit-code != '0'
       shell: bash
       env:

@@ -20,11 +20,11 @@ function resolveNearestFix(fixedVersions, installedVersion) {
   return pool[0].version;
 }
 
-async function collectCVEData(projectPath, packageJson = null, graph = null) {
+async function collectCVEData(projectPath, packageJson = null, graph = null, { useCache = true } = {}) {
   try {
     // AR-01: with a lockfile graph, this checks every installed
     // name@version in the tree, not just the direct dependencies.
-    const result = await vulnerabilityChecker.checkProject(projectPath, packageJson, { graph });
+    const result = await vulnerabilityChecker.checkProject(projectPath, packageJson, { graph, useCache });
     const rawVulns = result.vulnerabilities || [];
 
     const issues = rawVulns.length === 0 ? [] : collapsePerPackage(rawVulns);

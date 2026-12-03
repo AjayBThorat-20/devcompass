@@ -17,7 +17,7 @@ function isComparableRange(range) {
   return semver.validRange(range) !== null;
 }
 
-async function collectOutdatedData(projectPath, packageJson = null) {
+async function collectOutdatedData(projectPath, packageJson = null, { useCache = true } = {}) {
   const packageJsonPath = path.join(projectPath, 'package.json');
   try {
     if (!packageJson) {
@@ -33,7 +33,7 @@ async function collectOutdatedData(projectPath, packageJson = null) {
     // rather than npm-check-updates (6.3 MB, and its own network stack) —
     // "is there a newer version" only needs dist-tags.latest plus semver,
     // and this client already has the 24h disk cache and retry/backoff.
-    const registryData = await registryClient.fetchBatch(names);
+    const registryData = await registryClient.fetchBatch(names, useCache);
 
     if (registryData.size === 0) {
       // Asked about packages and heard nothing back: a network/registry

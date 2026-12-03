@@ -2,7 +2,7 @@ export type Severity = 'CRITICAL' | 'HIGH' | 'MEDIUM' | 'LOW';
 export type Confidence = 'high' | 'medium' | 'low';
 export type IssueType = 'security' | 'license' | 'quality' | 'outdated' | 'unused';
 export type FailOnLevel = 'critical' | 'high' | 'medium' | 'low' | 'kev';
-export type OutputFormat = 'console' | 'json' | 'sarif' | 'markdown' | 'cyclonedx';
+export type OutputFormat = 'console' | 'json' | 'sarif' | 'markdown' | 'cyclonedx' | 'sbom' | 'spdx';
 
 export interface Issue {
   id: string;
@@ -28,6 +28,7 @@ export interface AnalyzeOptions {
   json?: boolean;
   format?: OutputFormat | null;
   saveHistory?: boolean;
+  noCache?: boolean;
   ci?: boolean;
   silent?: boolean;
   ciThreshold?: number;

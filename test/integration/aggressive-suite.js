@@ -268,6 +268,16 @@ async function main() {
     assert(parsed.components.some(c => String(c.purl).startsWith('pkg:npm/')));
   });
 
+  test('Format: SPDX 2.3 SBOM output and --no-cache behave cleanly', () => {
+    const p1 = ensureSimpleProject(TEST_HOME);
+    const spdxRes = runCLI(['analyze', '-p', p1, '--format', 'spdx', '--offline', '--no-history', '--no-cache']);
+    assert.strictEqual(spdxRes.code, 0);
+    const spdx = JSON.parse(spdxRes.stdout);
+    assert.strictEqual(spdx.spdxVersion, 'SPDX-2.3');
+    assert.strictEqual(spdx.dataLicense, 'CC0-1.0');
+    assert(spdx.packages.some(p => p.externalRefs?.[0]?.referenceLocator?.startsWith('pkg:npm/')));
+  });
+
   test('Format: Markdown output contains header, health score and table structure', () => {
     const p1 = ensureSimpleProject(TEST_HOME);
     const res = runCLI(['analyze', '-p', p1, '--format', 'markdown', '--offline']);

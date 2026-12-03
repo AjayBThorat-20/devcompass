@@ -95,7 +95,7 @@ function analyzePackageData(packageData, installedVersion = null) {
   }
 }
 
-async function analyzeBatch(packages) {
+async function analyzeBatch(packages, { useCache = true } = {}) {
   if (!Array.isArray(packages)) return [];
 
   const packageArray = packages.map(p => (typeof p === 'string' ? { name: p } : p)).filter(p => p && p.name);
@@ -103,7 +103,7 @@ async function analyzeBatch(packages) {
 
   if (packageNames.length === 0) return [];
 
-  const packageDataMap = await registryClient.fetchBatch(packageNames);
+  const packageDataMap = await registryClient.fetchBatch(packageNames, useCache);
   const results = [];
 
   for (const pkg of packageArray) {

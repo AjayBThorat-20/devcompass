@@ -5,7 +5,7 @@ const path = require('path');
 const dynamicLicense = require('../../quality/dynamic-license.service');
 const logger = require('../../../shared/utils/logger').default;
 
-async function collectLicenseData(projectPath, packageJson = null, graph = null) {
+async function collectLicenseData(projectPath, packageJson = null, graph = null, { useCache = true } = {}) {
   try {
     if (!packageJson) {
       const packageJsonPath = path.join(projectPath, 'package.json');
@@ -54,7 +54,7 @@ async function collectLicenseData(projectPath, packageJson = null, graph = null)
 
     let remoteAnalyses = [];
     if (needRegistry.length > 0) {
-      remoteAnalyses = await dynamicLicense.analyzeBatch(needRegistry);
+      remoteAnalyses = await dynamicLicense.analyzeBatch(needRegistry, { useCache });
     }
 
     const allAnalyses = [...localAnalyses, ...remoteAnalyses];
