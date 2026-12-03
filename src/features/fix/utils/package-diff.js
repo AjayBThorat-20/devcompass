@@ -38,7 +38,21 @@ function buildDiffEntries(actions, projectPath) {
   const indirect = [];
 
   for (const action of actions) {
-    if (!['update', 'remove', 'replace'].includes(action.action)) continue;
+    if (!['update', 'remove', 'replace', 'override'].includes(action.action)) continue;
+
+    if (action.action === 'override') {
+      const existingOverride = pkgJson?.overrides && typeof pkgJson.overrides === 'object'
+        ? pkgJson.overrides[action.package]
+        : null;
+      const targetSpec = `>=${action.targetVersion}`;
+      entries.push({
+        field: 'overrides',
+        package: action.package,
+        removed: existingOverride ? `"${action.package}": "${existingOverride}"` : null,
+        added: `"${action.package}": "${targetSpec}"`
+      });
+      continue;
+    }
 
     // Packages flagged as vulnerable/unused can be transitive (not listed
     // directly in package.json) — those get fixed via npm install/uninstall

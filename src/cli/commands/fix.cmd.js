@@ -10,6 +10,7 @@ module.exports = function registerFixCommand(program) {
     .option('-p, --path <path>', 'Project path', process.cwd())
     .option('--all', 'Apply all fixes including risky ones (never removes a package — see --remove-unused)')
     .option('--remove-unused', 'Also uninstall packages flagged as unused. Detection is a heuristic (dynamic requires, CLI-only deps, framework conventions), so confirm nothing imports them first')
+    .option('--overrides', 'Pin patched versions in package.json "overrides" for vulnerable transitive dependencies')
     .option('-y, --yes', 'Skip confirmation prompt', false)
     .option('--dry-run', 'Show what would be fixed without making changes')
     .option('--dry', 'Alias for --dry-run')
@@ -38,6 +39,7 @@ module.exports = function registerFixCommand(program) {
           dryRun: options.dryRun || options.dry || options.preview,
           preview: options.preview,
           removeUnused: !!options.removeUnused,
+          includeOverrides: !!options.overrides,
           verbose: options.verbose,
           migrateSyntax: options.migrateSyntax,
           verify: !!options.verify,

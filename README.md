@@ -72,6 +72,7 @@ A project-level `devcompass.config.json` can set the same `failOn` policy, plus 
 ```bash
 devcompass fix --dry-run      # preview every change
 devcompass fix                # apply safe fixes (package.json is backed up first)
+devcompass fix --overrides    # pin patched versions in package.json "overrides" for transitive CVEs
 devcompass fix --verify       # run tests after fixing and auto-roll back if they fail
 devcompass fix --all          # include riskier fixes — still never removes a package
 devcompass fix --remove-unused  # also uninstall packages flagged unused (heuristic — check first)

@@ -57,6 +57,23 @@ class NPMExecutor {
     }
   }
 
+  executeOverride(packageName, version) {
+    try {
+      const safePackageName = sanitizePackageName(packageName);
+      const cleanVer = String(version || '').replace(/^>=/, '');
+      const safeVersion = sanitizeVersion(cleanVer);
+      const pkgPath = path.join(this.projectPath, 'package.json');
+      const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
+      pkg.overrides = pkg.overrides && typeof pkg.overrides === 'object' ? { ...pkg.overrides } : {};
+      pkg.overrides[safePackageName] = `>=${safeVersion}`;
+      fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + '\n', 'utf8');
+      runNpm(['install'], { cwd: this.projectPath, timeout: 60000 });
+      return { success: true, package: packageName, version: `>=${safeVersion}` };
+    } catch (error) {
+      return { success: false, package: packageName, error: error.message };
+    }
+  }
+
   getInstalledVersion(packageName) {
     // Uses Node's own module resolution (walks up node_modules the same way
     // require() does) instead of only checking the flat top-level path, so

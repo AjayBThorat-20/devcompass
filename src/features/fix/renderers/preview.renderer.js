@@ -7,17 +7,17 @@ const { buildDiffEntries } = require('../utils/package-diff');
 const { selectActions } = require('../planners/fix.planner');
 const { version } = require('../../../../package.json');
 
-function renderFixPreview(plan, mode = 'safe', projectPath = process.cwd(), { removeUnused = false } = {}) {
+function renderFixPreview(plan, mode = 'safe', projectPath = process.cwd(), { removeUnused = false, includeOverrides = false } = {}) {
   ConsoleFormatter.header(`DevCompass Fix v${version}`);
 
   // Same selector the executor uses, so the preview can't promise something
   // different from what runs.
-  const actions = selectActions(plan, mode, { removeUnused }).filter(action => action.action !== 'review');
+  const actions = selectActions(plan, mode, { removeUnused, includeOverrides }).filter(action => action.action !== 'review');
   // 'review' items (a vulnerable transitive package, a vulnerability with no
   // fixed version to pin to, a typosquat match...) are never executed in any
   // mode, so they're listed on their own rather than as "skipped".
   const needsReview = [...plan.safe, ...plan.moderate, ...plan.risky].filter(action => action.action === 'review');
-  const skipped = getSkippedActions(plan, mode, { removeUnused }).filter(action => action.action !== 'review');
+  const skipped = getSkippedActions(plan, mode, { removeUnused, includeOverrides }).filter(action => action.action !== 'review');
   const heldBackRemovals = removeUnused ? 0 : skipped.filter(a => a.action === 'remove').length;
   const line = '━'.repeat(60);
 
@@ -43,6 +43,7 @@ function renderFixPreview(plan, mode = 'safe', projectPath = process.cwd(), { re
     actions.forEach((action, index) => {
       console.log(chalk.cyan(`${index + 1}. ${action.package}`));
       if (action.action === 'update') console.log(chalk.gray(`   ${action.currentVersion} → ${action.targetVersion}`));
+      else if (action.action === 'override') console.log(chalk.gray(`   Pin transitive override → >=${action.targetVersion}`));
       else if (action.action === 'remove') console.log(chalk.gray('   Remove unused dependency'));
       else if (action.action === 'replace') console.log(chalk.gray(`   Replace with ${action.metadata?.alternative?.replacement || action.metadata?.alternative}`));
       console.log(chalk.gray(`   Reason: ${action.message}`));
@@ -143,7 +144,7 @@ function renderConfirmation() {
 // What this mode won't touch: the buckets it doesn't cover, plus any
 // removals being held back for lack of --remove-unused (including in
 // --all mode, which otherwise covers every bucket).
-function getSkippedActions(plan, mode, { removeUnused = false } = {}) {
+function getSkippedActions(plan, mode, { removeUnused = false, includeOverrides = false } = {}) {
   let skipped;
   if (mode === 'safe') skipped = [...plan.moderate, ...plan.risky];
   else if (mode === 'moderate') skipped = [...plan.risky];
@@ -154,6 +155,10 @@ function getSkippedActions(plan, mode, { removeUnused = false } = {}) {
     const heldBackRemovals = [...plan.safe, ...plan.moderate, ...plan.risky]
       .filter(a => a.action === 'remove' && !alreadySkipped.has(a.id));
     skipped = [...skipped, ...heldBackRemovals];
+  }
+
+  if (includeOverrides) {
+    skipped = skipped.filter(a => a.action !== 'override');
   }
 
   return skipped;

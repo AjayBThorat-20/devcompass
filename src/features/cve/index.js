@@ -1,6 +1,7 @@
 // src/features/cve/index.js
 
 const chalk = require('chalk');
+const DateParser = require('../../shared/utils/date-parser');
 const apiKeyManager = require('./api-key.manager');
 const cacheManager = require('./cache.manager');
 const encryption = require('../../shared/utils/encryption');
@@ -53,7 +54,7 @@ async function handleKeyCommand(options) {
     }
     keys.forEach(key => {
       const status = key.is_active ? chalk.green('Active') : chalk.gray('Inactive');
-      console.log(`${key.service.padEnd(15)}${status.padEnd(20)}${chalk.gray(new Date(key.updated_at).toLocaleDateString())}`);
+      console.log(`${key.service.padEnd(15)}${status.padEnd(20)}${chalk.gray(DateParser.parseSqliteDate(key.updated_at).toLocaleDateString())}`);
     });
     console.log('');
     return;

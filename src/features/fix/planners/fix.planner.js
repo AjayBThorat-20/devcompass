@@ -4,11 +4,12 @@ const semver = require('semver');
 const { categorizeFixes } = require('../../../core/services/risk-classifier');
 
 class FixPlanner {
-  constructor(issues, { directDependencies = null, removeUnused = false } = {}) {
+  constructor(issues, { directDependencies = null, removeUnused = false, includeOverrides = false } = {}) {
     this.issues = issues;
     // Set of names declared in package.json; null means "unknown" (treat all as direct).
     this.directDependencies = directDependencies;
     this.removeUnused = removeUnused;
+    this.includeOverrides = includeOverrides;
   }
 
   isDirect(name) {
@@ -89,7 +90,11 @@ class FixPlanner {
       // No concrete version to move to (npm audit's "Run npm audit fix", or
       // an advisory with no fixed release yet) — installing @latest instead
       // could cross a major version, even in safe mode.
-      if (issue.metadata?.transitive || !targetVersion) return 'review';
+      if (issue.metadata?.transitive) {
+        if (this.includeOverrides && issue.type === 'security' && targetVersion) return 'override';
+        return 'review';
+      }
+      if (!targetVersion) return 'review';
       return 'update';
     }
     if (issue.type === 'quality' || issue.type === 'license') {
@@ -120,38 +125,50 @@ function createFixPlan(issues, options = {}) {
 // Removing a package is always an explicit choice: unused detection is a
 // heuristic, so removals need `--remove-unused`, whatever the mode — `--all`
 // on its own never uninstalls anything.
-function selectActions(plan, mode = 'safe', { removeUnused = false } = {}) {
+function selectActions(plan, mode = 'safe', { removeUnused = false, includeOverrides = false } = {}) {
   let actions;
   if (mode === 'safe') actions = [...plan.safe];
   else if (mode === 'moderate') actions = [...plan.safe, ...plan.moderate];
   else if (mode === 'all') actions = [...plan.safe, ...plan.moderate, ...plan.risky];
   else return [];
 
-  if (!removeUnused) return collapseUpdates(actions.filter(action => action.action !== 'remove'));
+  if (!removeUnused) actions = actions.filter(action => action.action !== 'remove');
+  else {
+    // With the flag, removals are in regardless of mode — otherwise
+    // `fix --remove-unused` on its own would silently do nothing, since
+    // unused findings are always classified risky.
+    const removals = [...plan.safe, ...plan.moderate, ...plan.risky].filter(a => a.action === 'remove');
+    const seenRemovals = new Set(actions.map(a => a.id));
+    actions = [...actions, ...removals.filter(a => !seenRemovals.has(a.id))];
+  }
 
-  // With the flag, removals are in regardless of mode — otherwise
-  // `fix --remove-unused` on its own would silently do nothing, since
-  // unused findings are always classified risky.
-  const removals = [...plan.safe, ...plan.moderate, ...plan.risky].filter(a => a.action === 'remove');
-  const seen = new Set(actions.map(a => a.id));
-  return collapseUpdates([...actions, ...removals.filter(a => !seen.has(a.id))]);
+  if (!includeOverrides) {
+    actions = actions.filter(action => action.action !== 'override');
+  } else {
+    const overrides = [...plan.safe, ...plan.moderate, ...plan.risky].filter(a => a.action === 'override');
+    const seenOverrides = new Set(actions.map(a => a.id));
+    actions = [...actions, ...overrides.filter(a => !seenOverrides.has(a.id))];
+  }
+
+  return collapseUpdates(actions);
 }
 
-// A package can have both a security fix and an outdated update selected
-// (minimist 1.2.5 -> 1.2.6 and -> 1.2.8): install the highest one once,
-// instead of installing twice. Both were already allowed by the mode.
+// A package can have multiple security/outdated findings selected
+// (minimist 1.2.5 -> 1.2.6 and -> 1.2.8): keep the highest target once,
+// instead of installing or pinning twice. Both were already allowed by the mode.
 function collapseUpdates(actions) {
   const best = new Map();
   for (const action of actions) {
-    if (action.action !== 'update') continue;
-    const current = best.get(action.package);
+    if (action.action !== 'update' && action.action !== 'override') continue;
+    const key = `${action.action}:${action.package}`;
+    const current = best.get(key);
     const nextVer = semver.valid(action.targetVersion) || semver.coerce(action.targetVersion);
     const currVer = current ? (semver.valid(current.targetVersion) || semver.coerce(current.targetVersion)) : null;
     if (!current || (nextVer && currVer && semver.gt(nextVer, currVer))) {
-      best.set(action.package, action);
+      best.set(key, action);
     }
   }
-  return actions.filter(action => action.action !== 'update' || best.get(action.package) === action);
+  return actions.filter(action => (action.action !== 'update' && action.action !== 'override') || best.get(`${action.action}:${action.package}`) === action);
 }
 
 module.exports = { FixPlanner, createFixPlan, selectActions };

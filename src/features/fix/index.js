@@ -30,6 +30,7 @@ async function runFix(options = {}) {
     // Removing a package is always an explicit choice, even with --all:
     // unused detection is a heuristic.
     removeUnused = false,
+    includeOverrides = false,
     migrateSyntax: migrateSyntaxEnabled = false,
     verify = false,
     testCmd = null,
@@ -62,11 +63,11 @@ async function runFix(options = {}) {
     // vulnerable transitive one becomes a review item instead.
     const pkg = JSON.parse(fs.readFileSync(path.join(projectPath, 'package.json'), 'utf8'));
     const directDependencies = new Set(Object.keys({ ...pkg.dependencies, ...pkg.devDependencies, ...pkg.optionalDependencies }));
-    const plan = createFixPlan(issues, { directDependencies, removeUnused });
-    renderFixPreview(plan, mode, projectPath, { removeUnused });
+    const plan = createFixPlan(issues, { directDependencies, removeUnused, includeOverrides });
+    renderFixPreview(plan, mode, projectPath, { removeUnused, includeOverrides });
 
     // Review items are listed in the preview but never executed.
-    const actions = selectActions(plan, mode, { removeUnused }).filter(action => action.action !== 'review');
+    const actions = selectActions(plan, mode, { removeUnused, includeOverrides }).filter(action => action.action !== 'review');
 
     if (dryRun || preview) {
       console.log(chalk.yellow('⚠️  No changes were applied (dry run mode)\n'));

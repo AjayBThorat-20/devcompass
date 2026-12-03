@@ -43,6 +43,7 @@ class FixExecutor {
 
     try {
       if (action.action === 'update') return await this.executeUpdate(action);
+      if (action.action === 'override') return await this.executeOverride(action);
       if (action.action === 'remove') return await this.executeRemove(action);
       if (action.action === 'replace') return await this.executeReplace(action);
       return { success: false, skipped: true, action: action.action, package: action.package, error: 'Requires manual review' };
@@ -54,6 +55,11 @@ class FixExecutor {
   async executeUpdate(action) {
     const result = this.npmExecutor.executeUpdate(action.package, action.targetVersion);
     return { ...result, action: 'update', from: action.currentVersion, to: action.targetVersion };
+  }
+
+  async executeOverride(action) {
+    const result = this.npmExecutor.executeOverride(action.package, action.targetVersion);
+    return { ...result, action: 'override', from: action.currentVersion, to: `>=${action.targetVersion}` };
   }
 
   async executeRemove(action) {

@@ -107,7 +107,7 @@ export interface BaselineFile {
 export function analyze(options?: AnalyzeOptions): Promise<AnalyzeResult>;
 export function createFixPlan(
   issues: Issue[],
-  options?: { directDependencies?: Set<string> | null; removeUnused?: boolean }
+  options?: { directDependencies?: Set<string> | null; removeUnused?: boolean; includeOverrides?: boolean }
 ): {
   safe: Array<Record<string, unknown>>;
   moderate: Array<Record<string, unknown>>;
