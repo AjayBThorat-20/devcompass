@@ -1,6 +1,7 @@
 // src/features/ai/llm.command.js
 
 const chalk = require('chalk');
+const DateParser = require('../../shared/utils/date-parser');
 const tokenManager = require('./token.manager');
 const aiDatabase = require('./ai.database');
 const costTracker = require('./cost.tracker');
@@ -44,7 +45,7 @@ function listProviders() {
       console.log(`   Model: ${p.model}`);
       console.log(`   API Key: ${p.apiKey}`);
       if (p.baseUrl) console.log(`   Base URL: ${p.baseUrl}`);
-      console.log(`   Added: ${new Date(p.createdAt).toLocaleDateString()}`);
+      console.log(`   Added: ${DateParser.parseSqliteDate(p.createdAt).toLocaleDateString()}`);
       console.log();
     });
   } catch (error) {

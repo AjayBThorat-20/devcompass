@@ -15,7 +15,8 @@ DevCompass is a complement to `npm audit` and Dependabot for teams that also wan
 
 ## Limitations
 
-- Whole-tree OSV analysis, `devcompass why`, and `devcompass graph` support `package-lock.json` (v2/v3 including workspaces), `pnpm-lock.yaml`, `yarn.lock`, and text `bun.lock`. Binary `bun.lockb` and npm lockfileVersion 1 fall back to direct dependencies.
+- Whole-tree OSV analysis, `devcompass why`, and `devcompass graph` support `package-lock.json` (v2/v3 including workspaces), `pnpm-lock.yaml`, `yarn.lock`, and text `bun.lock`. Monorepo workspaces (`package.json` `workspaces` and `pnpm-workspace.yaml`) aggregate member dependencies automatically. Binary `bun.lockb` and npm lockfileVersion 1 fall back to direct dependencies.
+- Supply-chain inspection also checks `preinstall`/`install`/`postinstall`/`prepare` lifecycle scripts statically for risky shell/base64/credential patterns and flags `http://`/`git://` dependency URLs.
 - `npm audit` (HIGH and CRITICAL findings) and `devcompass fix` apply to npm projects only.
 - Unused-dependency and typosquat detection are heuristics (static-import analysis and name-similarity checks) — check before acting on them, especially before removing a package.
 - Ecosystem/predictive checks (off by default) call GitHub's API, limited to 60 requests/hour without `GITHUB_TOKEN`.

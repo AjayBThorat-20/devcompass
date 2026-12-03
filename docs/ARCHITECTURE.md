@@ -48,6 +48,7 @@ src/core/
   graph/
     index.js               dependency graph loader (package-lock.json v2/v3 + workspaces, delegates yarn/pnpm/bun)
     lockfiles.js           zero-dependency parsers for yarn.lock, pnpm-lock.yaml, bun.lock
+    workspaces.js          npm/yarn workspaces & pnpm-workspace.yaml member discovery
     why.js                 breadth-first dependency path tracer
   models/issue.model.js     canonical Issue class + factory/validator
   services/
@@ -78,9 +79,10 @@ src/features/<name>/
   index.js | <name>.command.js   the ONLY file a .cmd.js ever imports
   *.database.js                  better-sqlite3 schema + queries (singleton), where applicable
   *-loader.js / *-saver.js / *.service.js   business logic on top of the DB
-  collectors/ | renderers/       analyze-specific: data gathering vs. output formatting
+  collectors/ | renderers/       analyze-specific: data gathering vs. output formatting (console/json/sarif/markdown/cyclonedx)
   migrations/ | utils/           fix-specific: registry.js/usage-scanner.js/ai-migrator.js
                                   (--migrate-syntax codemods), package-diff.js
+src/features/security/           supply-chain.analyzer.js & script-scanner.js (install hook & unpinned URL checks)
 
 src/dashboard/            static HTML/CSS/JS template for `graph`/`timeline` output
   index.html                 template with {{GRAPH_DATA}} / {{CLUSTERING_CODE}} placeholders

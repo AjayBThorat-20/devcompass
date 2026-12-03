@@ -48,7 +48,7 @@ npx devcompass analyze
 | License risk | Installed package metadata | GPL/AGPL-family licenses flagged |
 | Unused dependencies | knip | Heuristic: never removed automatically |
 | Outdated packages | npm registry | Patch, minor and major |
-| Typosquatting | Name similarity + download-count popularity vs. popular packages | Heuristic: review only |
+| Typosquatting & scripts | Name similarity + install-script (`curl\|sh`, base64/network eval, `http://`/`git://`) static inspection | Heuristic: review only |
 
 ## AI features (optional)
 
@@ -92,7 +92,7 @@ devcompass backup list        # find the backup to restore if you need to roll b
 
 ## Limitations
 
-- Whole-tree OSV analysis, `devcompass why`, and `devcompass graph` support `package-lock.json` (v2/v3 including workspaces), `pnpm-lock.yaml`, `yarn.lock`, and text `bun.lock`. Binary `bun.lockb` and npm v1 lockfiles report `incomplete` and fall back to direct dependencies.
+- Whole-tree OSV analysis, `devcompass why`, and `devcompass graph` support `package-lock.json` (v2/v3 including workspaces), `pnpm-lock.yaml`, `yarn.lock`, and text `bun.lock`. Monorepo workspaces (`package.json` `workspaces` and `pnpm-workspace.yaml`) aggregate member dependencies automatically. Binary `bun.lockb` and npm v1 lockfiles report `incomplete` and fall back to direct dependencies.
 - `npm audit` (HIGH and CRITICAL findings) and automated `devcompass fix` apply to npm projects only.
 - Unused-dependency and typosquat detection are heuristics (static-import analysis and name-similarity checks) — check before acting on them, especially before removing a package.
 - Package names and versions are sent to OSV, the npm registry and GitHub. Source code is never uploaded. AI features are optional and off by default.

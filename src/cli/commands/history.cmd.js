@@ -5,7 +5,7 @@ const parseIntOption = (value) => parseInt(value, 10);
 
 module.exports = function registerHistoryCommand(program) {
   program
-    .command('history <subcommand>')
+    .command('history <subcommand> [id]')
     .description('Manage analysis history and snapshots')
     .option('--limit <number>', 'Limit number of results', parseIntOption, 30)
     .option('--project <name>', 'Filter by project name')
@@ -15,8 +15,8 @@ module.exports = function registerHistoryCommand(program) {
     .option('--to <date>', 'End date')
     .option('--month <month>', 'Specific month (MM-YYYY)')
     .option('--year <year>', 'Specific year (YYYY)')
-    .action(async (subcommand, options) => {
+    .action(async (subcommand, id, options) => {
       const historyCommand = require('../../features/history/history.command');
-      await historyCommand({ ...options, _: ['history', subcommand] });
+      await historyCommand({ ...options, _: ['history', subcommand, ...(id ? [id] : [])] });
     });
 };

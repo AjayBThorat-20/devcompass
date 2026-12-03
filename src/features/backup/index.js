@@ -116,7 +116,10 @@ async function restoreBackup(backupRestorer, projectPath, options) {
 
 async function cleanBackups(backupManager, options) {
   console.log(chalk.bold.cyan('\n🧹 DevCompass Backup Cleanup\n'));
-  const { keep = 5, force = false } = options;
+  const keep = Number.isInteger(options.keep) && options.keep >= 0
+    ? options.keep
+    : (Number.isFinite(parseInt(options.keep, 10)) && parseInt(options.keep, 10) >= 0 ? parseInt(options.keep, 10) : 5);
+  const force = !!options.force;
   const backups = await backupManager.listBackups();
 
   if (backups.length === 0) { console.log(chalk.gray('No backups to clean.\n')); return; }
