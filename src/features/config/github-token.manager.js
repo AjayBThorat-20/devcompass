@@ -26,7 +26,7 @@ class GitHubTokenManager {
         if (token) {
           this.saveToken(token);
           fs.unlinkSync(this.legacyTokenFile);
-          console.log('✓ Migrated GitHub token to encrypted database');
+          console.log('✓ Migrated GitHub token to local config database');
         }
       }
     } catch (error) {

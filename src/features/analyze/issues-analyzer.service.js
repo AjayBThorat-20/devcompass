@@ -1,13 +1,42 @@
 // src/features/analyze/issues-analyzer.service.js
 
-const { exec } = require('child_process');
-const { promisify } = require('util');
+const spawn = require('cross-spawn');
 const https = require('https');
 const fs = require('fs');
 const path = require('path');
 const logger = require('../../shared/utils/logger').default;
 
-const execAsync = promisify(exec);
+function runNpmAuditAsync(cwd, timeoutMs) {
+  return new Promise((resolve, reject) => {
+    const child = spawn('npm', ['audit', '--json'], { cwd, windowsHide: true });
+    let stdout = '';
+    let stderr = '';
+    let settled = false;
+    const finish = (err, out) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (err) reject(err);
+      else resolve(out);
+    };
+    const timer = setTimeout(() => {
+      child.kill();
+      finish(new Error('npm audit timed out'));
+    }, timeoutMs);
+    child.stdout?.on('data', chunk => { stdout += chunk; });
+    child.stderr?.on('data', chunk => { stderr += chunk; });
+    child.on('error', err => finish(err));
+    child.on('close', code => {
+      if (code === 0) finish(null, stdout);
+      else {
+        const err = new Error(`npm audit exited with code ${code}`);
+        err.stdout = stdout;
+        err.stderr = stderr;
+        finish(err);
+      }
+    });
+  });
+}
 
 class IssuesAnalyzer {
   constructor(options = {}) {
@@ -60,12 +89,7 @@ class IssuesAnalyzer {
     let audit = { vulnerabilities: {}, advisories: {} };
     let failed = false;
     try {
-      const { stdout } = await execAsync('npm audit --json', {
-        cwd: projectPath,
-        encoding: 'utf-8',
-        timeout: this.timeout,
-        maxBuffer: 10 * 1024 * 1024
-      });
+      const stdout = await runNpmAuditAsync(projectPath, this.timeout);
       audit = JSON.parse(stdout);
     } catch (error) {
       // npm audit exits non-zero when it finds vulnerabilities — the JSON is still on stdout

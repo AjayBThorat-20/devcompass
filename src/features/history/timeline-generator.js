@@ -1,6 +1,7 @@
 // src/features/history/timeline-generator.js
 
 const loader = require('./snapshot-loader');
+const { parseSqliteDate } = require('../../shared/utils/date-parser');
 
 class TimelineGenerator {
   generateTimeline(projectName = null, days = 30) {
@@ -16,7 +17,7 @@ class TimelineGenerator {
     }
 
     const timelineData = snapshots.map(s => {
-      const timestamp = new Date(s.timestamp);
+      const timestamp = parseSqliteDate(s.timestamp);
       return {
         timestamp,
         // Derived from the parsed Date rather than string-split on s.timestamp, since

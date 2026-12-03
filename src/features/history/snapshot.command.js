@@ -5,6 +5,7 @@ const snapshotLoader = require('./snapshot-loader');
 const snapshotSaver = require('./snapshot-saver');
 const path = require('path');
 const fs = require('fs');
+const DateParser = require('../../shared/utils/date-parser');
 const logger = require('../../shared/utils/logger').default;
 
 async function saveSnapshot(options = {}) {
@@ -33,7 +34,7 @@ async function listSnapshots(options = {}) {
         chalk.gray(String(snapshot.project_version || 'N/A').substring(0, 10).padEnd(12)) +
         healthColor((snapshot.health_score || 0).toFixed(1).padEnd(10)) +
         chalk.gray(String(snapshot.total_dependencies || 0).padEnd(8)) +
-        chalk.dim(new Date(snapshot.timestamp).toLocaleString())
+        chalk.dim(DateParser.parseSqliteDate(snapshot.timestamp).toLocaleString())
       );
     });
 
@@ -58,7 +59,7 @@ async function viewSnapshot(snapshotId, options = {}) {
       const recent = snapshotLoader.listSnapshots(null, 5);
       if (recent?.length) {
         console.log(chalk.bold('Recent snapshots:'));
-        recent.forEach(s => console.log(chalk.gray(`   #${s.id} - ${s.project_name} (${new Date(s.timestamp).toLocaleDateString()})`)));
+        recent.forEach(s => console.log(chalk.gray(`   #${s.id} - ${s.project_name} (${DateParser.parseSqliteDate(s.timestamp).toLocaleDateString()})`)));
       }
       process.exit(1);
     }
@@ -69,7 +70,7 @@ async function viewSnapshot(snapshotId, options = {}) {
     console.log(chalk.bold('Project Information:'));
     console.log(chalk.gray(`  Name: ${snapshot.project_name || 'Unknown'}`));
     console.log(chalk.gray(`  Version: ${snapshot.project_version || 'Unknown'}`));
-    console.log(chalk.gray(`  Date: ${new Date(snapshot.timestamp).toLocaleString()}\n`));
+    console.log(chalk.gray(`  Date: ${DateParser.parseSqliteDate(snapshot.timestamp).toLocaleString()}\n`));
 
     console.log(chalk.bold('Health Metrics:'));
     const healthScore = snapshot.health_score || 0;

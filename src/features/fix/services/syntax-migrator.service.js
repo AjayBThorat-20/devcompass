@@ -1,16 +1,13 @@
 // src/features/fix/services/syntax-migrator.service.js
 
 const fs = require('fs');
-const semver = require('semver');
+const SemverValidator = require('../../../shared/utils/semver-validator');
 const { findBuiltInTransform } = require('../migrations/registry');
 const { findPackageUsages } = require('../migrations/usage-scanner');
 const { migrateWithAI } = require('../migrations/ai-migrator');
 
 function isMajorBump(currentVersion, targetVersion) {
-  const current = semver.coerce(currentVersion);
-  const target = semver.coerce(targetVersion);
-  if (!current || !target) return false;
-  return semver.major(target) > semver.major(current);
+  return SemverValidator.getUpdateType(currentVersion, targetVersion) === 'major';
 }
 
 // For every 'update' action that crosses a major version boundary, finds

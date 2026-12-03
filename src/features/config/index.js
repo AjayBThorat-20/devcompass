@@ -12,7 +12,7 @@ async function config(options) {
     if (token) {
       const masked = maskToken(token);
       console.log(chalk.green('✓'), 'GitHub token configured:', chalk.dim(masked));
-      console.log(chalk.dim('  Stored encrypted in: ~/.devcompass/config.db'));
+      console.log(chalk.dim('  Stored locally (obfuscated) in: ~/.devcompass/config.db'));
     } else {
       console.log(chalk.yellow('⚠'), 'No GitHub token configured');
       GitHubTokenManager.showTokenInstructions();

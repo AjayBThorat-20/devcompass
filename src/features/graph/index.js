@@ -8,7 +8,7 @@ const GraphGenerator = require('./graph.generator');
 const GraphExporter = require('./graph.exporter');
 const OutputManager = require('../../shared/utils/output-manager');
 const { printGitignoreTipIfNeeded } = require('../../shared/utils/output-manager');
-const { getCachePath: getAnalysisCachePath } = require('../../shared/utils/analysis-cache');
+const { loadAnalysisCache } = require('../../shared/utils/analysis-cache');
 const logger = require('../../shared/utils/logger').default;
 
 async function graphCommand(options = {}) {
@@ -68,19 +68,15 @@ async function graphCommand(options = {}) {
     const generator = new GraphGenerator(projectPath);
     let analysisResults = null;
 
-    const cacheFile = getAnalysisCachePath(projectPath);
-    if (fs.existsSync(cacheFile)) {
-      try {
-        const { runAnalyze } = require('../analyze');
-        analysisResults = await runAnalyze({ projectPath, silent: true, mode: 'silent', saveHistory: false });
-        if (analysisResults) generator.setAnalysisResults(analysisResults);
-      } catch (error) {
-        logger.debug(chalk.dim(`[DEBUG] Analysis enrichment skipped: ${error.message}`));
-      }
+    const includeDevDeps = !!options.dev;
+    const cachedAnalysis = loadAnalysisCache(projectPath);
+    if (cachedAnalysis?.issues) {
+      analysisResults = cachedAnalysis;
+      generator.setAnalysisResults(analysisResults);
     }
 
     spinner.text = 'Building dependency graph...';
-    const graphData = await generator.generate({ maxDepth: depth !== Infinity ? parseInt(depth) : Infinity, filter, enrichWithIssues: false });
+    const graphData = await generator.generate({ maxDepth: depth !== Infinity ? parseInt(depth) : Infinity, includeDevDeps, filter, enrichWithIssues: false });
 
     if (!graphData?.nodes?.length) {
       spinner.fail('No dependencies found');
@@ -116,7 +112,8 @@ async function graphCommand(options = {}) {
 
       if (result.format === 'HTML' && shouldOpen) {
         try {
-          const open = require('open');
+          const openMod = require('open');
+          const open = typeof openMod === 'function' ? openMod : openMod.default;
           await open(path.resolve(result.path));
         } catch (error) {
           console.log(chalk.yellow('\n⚠️  Could not open browser automatically'));

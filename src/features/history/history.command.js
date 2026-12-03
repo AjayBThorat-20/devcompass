@@ -4,6 +4,7 @@ const chalk = require('chalk');
 const ora = require('ora');
 const loader = require('./snapshot-loader');
 const DateParser = require('../../shared/utils/date-parser');
+const { parseSqliteDate } = DateParser;
 
 async function historyCommand(options) {
   const subcommand = options._[1];
@@ -76,7 +77,7 @@ function displayGroupedSnapshots(snapshots) {
   console.log('\n' + chalk.bold('📊 Snapshot History (Grouped by Month)\n'));
   const grouped = {};
   snapshots.forEach(s => {
-    const date = new Date(s.timestamp);
+    const date = parseSqliteDate(s.timestamp);
     const key = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
     if (!grouped[key]) grouped[key] = [];
     grouped[key].push(s);
@@ -93,7 +94,7 @@ function displayGroupedSnapshots(snapshots) {
 
     monthData.forEach(s => {
       const healthColor = s.health_score >= 7 ? chalk.green : s.health_score >= 5 ? chalk.yellow : chalk.red;
-      const date = new Date(s.timestamp);
+      const date = parseSqliteDate(s.timestamp);
       const timeStr = date.toLocaleString('en-US', { day: '2-digit', hour: '2-digit', minute: '2-digit' });
       console.log(`  ${chalk.cyan('#' + String(s.id).padEnd(4))} ${timeStr.padEnd(16)} Deps: ${String(s.total_dependencies).padStart(3)} Health: ${healthColor(s.health_score.toFixed(1))}`);
     });
@@ -217,7 +218,7 @@ function showHelp() {
 }
 
 function formatDate(dateString) {
-  return new Date(dateString).toLocaleString('en-US', { year: 'numeric', month: 'short', day: '2-digit', hour: '2-digit', minute: '2-digit' });
+  return parseSqliteDate(dateString).toLocaleString('en-US', { year: 'numeric', month: 'short', day: '2-digit', hour: '2-digit', minute: '2-digit' });
 }
 
 module.exports = historyCommand;

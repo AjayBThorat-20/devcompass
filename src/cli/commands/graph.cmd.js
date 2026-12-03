@@ -17,8 +17,9 @@ module.exports = function registerGraphCommand(program) {
     .option('-l, --layout <type>', 'Layout: tree, force, radial, conflict, analytics', 'tree')
     .option('-d, --depth <number>', 'Maximum depth to traverse', parseIntOption, Infinity)
     .option('--filter <filter>', 'Filter: all, vulnerable, outdated, unused', 'all')
+    .option('--dev', 'Include devDependencies in the graph', false)
     .option('-w, --width <number>', 'Graph width in pixels', parseIntOption, 1200)
-    .option('-h, --height <number>', 'Graph height in pixels', parseIntOption, 800)
+    .option('-H, --height <number>', 'Graph height in pixels', parseIntOption, 800)
     .option('--open', 'Open in browser (HTML only)', false)
     .action(async (options) => {
       const graphCommand = require('../../features/graph');

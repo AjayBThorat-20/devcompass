@@ -17,7 +17,7 @@ class SnapshotSaver {
       `).run(
         metadata.projectName || 'unknown',
         metadata.projectVersion || '1.0.0',
-        process.cwd(),
+        metadata.projectPath || process.cwd(),
         graphData.nodes?.length || 0,
         metadata.totalDependencies || 0,
         analysisData.healthScore ?? this.calculateOverallHealth(graphData.nodes),

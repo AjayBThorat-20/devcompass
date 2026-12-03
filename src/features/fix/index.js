@@ -14,6 +14,7 @@ const { renderMigrationSummary } = require('./renderers/migration.renderer');
 const { migrateSyntax } = require('./services/syntax-migrator.service');
 const { FixSessionManager, restoreLatestSession } = require('./services/fix-session.service');
 const { runAnalyze } = require('../analyze');
+const { detectPackageManager } = require('../../core/graph');
 const processManager = require('../../shared/utils/process-manager');
 const logger = require('../../shared/utils/logger').default;
 
@@ -31,8 +32,15 @@ async function runFix(options = {}) {
   } = options;
 
   try {
-const analysisResult = await runAnalyze({ projectPath, mode: 'silent', silent: true, json: false, saveHistory: false });
-const beforeScore = analysisResult.healthScore;
+    if (!dryRun && !preview) {
+      const pm = detectPackageManager(projectPath);
+      if (pm && pm !== 'npm') {
+        throw new Error(`Project uses ${pm} (${pm} lockfile detected). Automatic \`devcompass fix\` only supports npm projects right now — run \`${pm}\` manually.`);
+      }
+    }
+
+    const analysisResult = await runAnalyze({ projectPath, mode: 'silent', silent: true, json: false, saveHistory: false });
+    const beforeScore = analysisResult.healthScore;
     const issues = analysisResult.issues;
 
     if (!issues || issues.length === 0) {
@@ -51,11 +59,7 @@ const beforeScore = analysisResult.healthScore;
     const actions = selectActions(plan, mode, { removeUnused }).filter(action => action.action !== 'review');
 
     if (dryRun || preview) {
-      console.log('\n🔍 Preview mode enabled\n');
-
-      const BatchReporter = require('../../shared/utils/batch-reporter');
-      const reporter = new BatchReporter(projectPath);
-      reporter.renderPreview({ operations: actions.map(a => ({ package: a.package || 'unknown', type: a.action, from: a.currentVersion || null, to: a.targetVersion || null })) });
+      console.log(chalk.yellow('⚠️  No changes were applied (dry run mode)\n'));
       return;
     }
 
@@ -74,11 +78,7 @@ const beforeScore = analysisResult.healthScore;
     if (backupResult.success) {
       console.log(`✔ Backup saved: ${backupResult.path}\n`);
     } else {
-      console.error('⚠️  Backup failed:', backupResult.error);
-      if (!skipConfirm) {
-        const cont = await confirmFix();
-        if (!cont) { console.log('\n❌ Fix cancelled\n'); return; }
-      }
+      throw new Error(`Backup failed (${backupResult.error}); aborting fix to avoid unrecoverable package.json changes`);
     }
 
     // Snapshotted *before* npm install/uninstall runs, so a --migrate-syntax
@@ -127,6 +127,8 @@ const beforeScore = analysisResult.healthScore;
           renderMigrationSummary(migrationResult, projectPath, null);
           fs.rmSync(fixSession.sessionDir, { recursive: true, force: true });
         }
+      } else {
+        fs.rmSync(fixSession.sessionDir, { recursive: true, force: true });
       }
     }
 

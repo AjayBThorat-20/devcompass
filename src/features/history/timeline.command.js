@@ -30,7 +30,13 @@ async function timelineCommand(options) {
       fs.writeFileSync(path.resolve(outputPath), html, 'utf8');
       console.log(chalk.green(`✓ Saved to: ${path.resolve(outputPath)}`));
       if (options.open || options.o) {
-        console.log(chalk.cyan(`📂 Open: xdg-open ${path.resolve(outputPath)}\n`));
+        try {
+          const openMod = require('open');
+          const open = typeof openMod === 'function' ? openMod : openMod.default;
+          await open(path.resolve(outputPath));
+        } catch (error) {
+          console.log(chalk.cyan(`📂 Open manually: ${path.resolve(outputPath)}\n`));
+        }
       }
     }
   } catch (error) {
@@ -111,7 +117,7 @@ function createTimelineHTML(timeline, chartData) {
   </div>
   <div class="tooltip" id="tooltip"></div>
   <script>
-    const timelineData = ${JSON.stringify(data)};
+    const timelineData = ${JSON.stringify(data).replace(/</g, '\\u003c').replace(/>/g, '\\u003e')};
     const margin = {top:20,right:30,bottom:50,left:60}, width = 1100 - margin.left - margin.right, height = 350 - margin.top - margin.bottom;
     timelineData.forEach(d => { d.timestamp = new Date(d.timestamp); });
     createChart('#healthSvg', d => d.healthScore, 'Health Score', '#3b82f6', [0,10]);

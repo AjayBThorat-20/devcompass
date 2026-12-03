@@ -100,7 +100,7 @@ class FixPlanner {
 
   extractTargetVersion(fixText) {
     if (!fixText) return null;
-    const match = fixText.match(/(\d+\.\d+\.\d+)/);
+    const match = fixText.match(/(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)/);
     return match ? match[1] : null;
   }
 
@@ -145,7 +145,11 @@ function collapseUpdates(actions) {
   for (const action of actions) {
     if (action.action !== 'update') continue;
     const current = best.get(action.package);
-    if (!current || semver.gt(semver.coerce(action.targetVersion), semver.coerce(current.targetVersion))) best.set(action.package, action);
+    const nextVer = semver.valid(action.targetVersion) || semver.coerce(action.targetVersion);
+    const currVer = current ? (semver.valid(current.targetVersion) || semver.coerce(current.targetVersion)) : null;
+    if (!current || (nextVer && currVer && semver.gt(nextVer, currVer))) {
+      best.set(action.package, action);
+    }
   }
   return actions.filter(action => action.action !== 'update' || best.get(action.package) === action);
 }

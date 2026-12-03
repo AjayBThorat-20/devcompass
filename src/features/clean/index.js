@@ -5,6 +5,7 @@ const fs = require('fs');
 const OutputManager = require('../../shared/utils/output-manager');
 const { clearAllAnalysisCaches } = require('../../shared/utils/analysis-cache');
 const { clearCache: clearRegistryCache, getCacheStats: getRegistryCacheStats } = require('../../shared/services/registry-client');
+const cveCacheManager = require('../cve/cache.manager');
 
 async function cleanCommand(options = {}) {
   const {
@@ -94,8 +95,9 @@ async function cleanCommand(options = {}) {
     const statsBefore = getRegistryCacheStats();
     const analysisCleared = clearAllAnalysisCaches();
     clearRegistryCache();
-    if (analysisCleared > 0 || statsBefore.diskCount > 0) {
-      console.log(chalk.green(`✓ Cleared ${analysisCleared} analysis cache file(s) and ${statsBefore.diskCount} registry cache file(s) from ~/.devcompass/cache`));
+    const cveCleared = cveCacheManager.clearAll();
+    if (analysisCleared > 0 || statsBefore.diskCount > 0 || cveCleared > 0) {
+      console.log(chalk.green(`✓ Cleared ${analysisCleared} analysis cache file(s), ${statsBefore.diskCount} registry cache file(s), and ${cveCleared} CVE DB cache row(s)`));
       cleaned++;
     }
   }

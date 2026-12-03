@@ -102,8 +102,15 @@ function restoreSession(projectPath, sessionId) {
   const failed = [];
   for (const relativePath of metadata.files || []) {
     try {
-      const source = path.join(sessionDir, relativePath);
-      const target = path.join(projectPath, relativePath);
+      if (typeof relativePath !== 'string' || !relativePath) continue;
+      const source = path.resolve(sessionDir, relativePath);
+      const target = path.resolve(projectPath, relativePath);
+      const relSource = path.relative(sessionDir, source);
+      const relTarget = path.relative(projectPath, target);
+      if (relSource.startsWith('..') || path.isAbsolute(relSource) || relTarget.startsWith('..') || path.isAbsolute(relTarget)) {
+        failed.push({ file: relativePath, error: 'Refused unsafe path outside project directory' });
+        continue;
+      }
       fs.mkdirSync(path.dirname(target), { recursive: true });
       fs.copyFileSync(source, target);
       restored.push(relativePath);

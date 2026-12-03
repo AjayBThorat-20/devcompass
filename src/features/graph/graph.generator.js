@@ -2,6 +2,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const { resolveInLockfile } = require('../../core/graph');
 const logger = require('../../shared/utils/logger').default;
 
 const MAX_GRAPH_NODES = 500;
@@ -56,7 +57,7 @@ class GraphGenerator {
     const ancestorPath = new Set([rootNode.id]);
     this.nodesById.set(rootNode.id, rootNode);
 
-    this.buildTree(rootNode, deps, nodes, links, ancestorPath, 0, maxDepth, 0);
+    this.buildTree(rootNode, deps, nodes, links, ancestorPath, 0, maxDepth, 0, '');
 
     if (this.analysisResults) this.enrichNodesWithAnalysisSinglePass(nodes);
 
@@ -86,12 +87,19 @@ class GraphGenerator {
     };
   }
 
-  buildTree(parent, deps, nodes, links, ancestorPath, currentDepth, maxDepth, stackDepth) {
+  buildTree(parent, deps, nodes, links, ancestorPath, currentDepth, maxDepth, stackDepth, parentLockKey = '') {
     if (currentDepth >= maxDepth || stackDepth >= MAX_STACK_DEPTH) return;
     if (!deps || typeof deps !== 'object') return;
 
     for (const [name, versionRange] of Object.entries(deps)) {
-      const nodeId = `${name}@${versionRange}`;
+      const resolvedKey = this.packageLock?.packages
+        ? resolveInLockfile(this.packageLock.packages, parentLockKey, name)
+        : null;
+      const lockEntry = resolvedKey
+        ? this.packageLock.packages[resolvedKey]
+        : this.getLockEntry(name);
+      const installedVersion = lockEntry?.version || this.getInstalledVersion(name);
+      const nodeId = `${name}@${installedVersion || versionRange}`;
 
       if (ancestorPath.has(nodeId)) {
         links.push({ source: parent.id, target: nodeId, type: 'circular', depth: currentDepth + 1 });
@@ -106,7 +114,7 @@ class GraphGenerator {
       const node = {
         id: nodeId,
         name,
-        version: this.getInstalledVersion(name) || versionRange,
+        version: installedVersion || versionRange,
         versionRange,
         type: 'dependency',
         depth: currentDepth + 1,
@@ -123,11 +131,10 @@ class GraphGenerator {
       this.nodesById.set(nodeId, node);
       links.push({ source: parent.id, target: nodeId, type: 'normal', depth: currentDepth + 1 });
 
-      const lockEntry = this.getLockEntry(name);
       const declaredDeps = this.getLockEntryDeclaredDeps(lockEntry);
       if (declaredDeps) {
         ancestorPath.add(nodeId);
-        this.buildTree(node, declaredDeps, nodes, links, ancestorPath, currentDepth + 1, maxDepth, stackDepth + 1);
+        this.buildTree(node, declaredDeps, nodes, links, ancestorPath, currentDepth + 1, maxDepth, stackDepth + 1, resolvedKey || '');
         ancestorPath.delete(nodeId);
       }
     }
@@ -139,16 +146,25 @@ class GraphGenerator {
     if (!Array.isArray(issues) || issues.length === 0) return;
 
     const issuesByName = new Map();
+    const issuesById = new Map();
     issues.forEach(issue => {
       if (!issue?.name) return;
       if (!issuesByName.has(issue.name)) issuesByName.set(issue.name, []);
       issuesByName.get(issue.name).push(issue);
+      if (issue.version && issue.version !== 'unknown') {
+        const key = `${issue.name}@${issue.version}`;
+        if (!issuesById.has(key)) issuesById.set(key, []);
+        issuesById.get(key).push(issue);
+      }
     });
 
     nodes.forEach(node => {
       if (node.type === 'root') return;
-      const nodeIssues = issuesByName.get(node.name);
-      if (!nodeIssues) return;
+      const versioned = issuesById.get(`${node.name}@${node.version}`);
+      const allForName = issuesByName.get(node.name) || [];
+      const hasDistinctVersions = new Set(allForName.map(i => i.version).filter(v => v && v !== 'unknown')).size > 1;
+      const nodeIssues = versioned || (hasDistinctVersions ? [] : allForName);
+      if (!nodeIssues || nodeIssues.length === 0) return;
 
       nodeIssues.forEach(issue => {
         const severity = (issue.severity || 'medium').toLowerCase();

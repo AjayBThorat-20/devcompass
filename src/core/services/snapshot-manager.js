@@ -24,6 +24,7 @@ async function saveSnapshot(data) {
       metadata: {
         projectName: data.metadata?.projectName || 'unknown',
         projectVersion: data.metadata?.projectVersion || '1.0.0',
+        projectPath: data.metadata?.projectPath || process.cwd(),
         totalDependencies: data.metadata?.totalDependencies ?? data.issues.length,
         generatedAt: new Date().toISOString()
       }

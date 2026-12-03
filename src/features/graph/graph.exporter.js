@@ -2,7 +2,17 @@
 
 const fs = require('fs');
 const path = require('path');
+const { version } = require('../../../package.json');
 const logger = require('../../shared/utils/logger').default;
+
+function safeInlineJson(value) {
+  return JSON.stringify(value, null, 2)
+    .replace(/</g, '\\u003c')
+    .replace(/>/g, '\\u003e')
+    .replace(/&/g, '\\u0026')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029');
+}
 
 class GraphExporter {
   constructor(graphData, options = {}) {
@@ -40,13 +50,16 @@ class GraphExporter {
         metadata: { ...this.graphData.metadata, projectName: this.options.projectName, projectVersion: this.options.projectVersion, defaultLayout: this.options.layout, defaultFilter: this.options.filter, generatedAt: new Date().toISOString() }
       };
 
-      html = html.replace('{{GRAPH_DATA}}', JSON.stringify(enrichedData, null, 2));
+      const serializedGraph = safeInlineJson(enrichedData);
+      html = html.replace('{{GRAPH_DATA}}', () => serializedGraph);
 
       let clusteringCode = '';
       if (fs.existsSync(clusteringPath)) {
         clusteringCode = fs.readFileSync(clusteringPath, 'utf8').replace(/if \(typeof module !== 'undefined' && module\.exports\) \{[\s\S]*?\}/g, '');
       }
-      html = html.replace('{{CLUSTERING_CODE}}', clusteringCode);
+      html = html.replace('{{CLUSTERING_CODE}}', () => clusteringCode);
+      html = html.replace(/DevCompass Dashboard v[\d.]+/g, () => `DevCompass Dashboard v${version}`);
+      html = html.replace(/<span class="version-badge">v[\d.]+<\/span>/g, () => `<span class="version-badge">v${version}</span>`);
       html = this.inlineAllAssets(html);
       return html;
     } catch (error) {
@@ -127,7 +140,7 @@ class GraphExporter {
   </div>
   <div class="tooltip" id="tooltip"></div>
   <script>
-    const graphData = ${JSON.stringify({ nodes, links })};
+    const graphData = ${safeInlineJson({ nodes, links })};
     const svg = d3.select("#graph");
     const width = window.innerWidth, height = window.innerHeight;
     const g = svg.append("g");
@@ -139,13 +152,14 @@ class GraphExporter {
       .force("center", d3.forceCenter(width/2, height/2))
       .force("collision", d3.forceCollide().radius(20));
     const link = g.append("g").selectAll("line").data(graphData.links).join("line").attr("class", "link");
+    const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
     const node = g.append("g").selectAll("g").data(graphData.nodes).join("g").attr("class", "node")
       .call(d3.drag().on("start", e => { if (!e.active) simulation.alphaTarget(0.3).restart(); e.subject.fx = e.subject.x; e.subject.fy = e.subject.y; })
         .on("drag", e => { e.subject.fx = e.x; e.subject.fy = e.y; })
         .on("end", e => { if (!e.active) simulation.alphaTarget(0); e.subject.fx = null; e.subject.fy = null; }))
       .on("mouseover", (ev, d) => {
         const t = document.getElementById('tooltip');
-        t.innerHTML = \`<div style="color:#60a5fa;font-weight:600">\${d.name || d.id}</div><div>Version: \${d.version || 'N/A'}</div><div>Health: \${d.healthScore || 8}/10</div>\`;
+        t.innerHTML = \`<div style="color:#60a5fa;font-weight:600">\${esc(d.name || d.id)}</div><div>Version: \${esc(d.version || 'N/A')}</div><div>Health: \${esc(d.healthScore || 8)}/10</div>\`;
         t.style.left = (ev.pageX + 10) + 'px'; t.style.top = (ev.pageY + 10) + 'px'; t.classList.add('visible');
       })
       .on("mouseout", () => document.getElementById('tooltip').classList.remove('visible'));

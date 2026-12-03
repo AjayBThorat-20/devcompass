@@ -51,6 +51,17 @@ class DateParser {
     if (date.getDate() !== d || date.getMonth() !== m) throw new Error(`Invalid date: ${input}`);
     return { start: new Date(y, m, d, 0, 0, 0, 0).toISOString(), end: new Date(y, m, d, 23, 59, 59, 999).toISOString(), description: input, type: 'date' };
   }
+
+  /**
+   * Parses SQLite CURRENT_TIMESTAMP strings ("YYYY-MM-DD HH:MM:SS" in UTC) without
+   * letting JavaScript reinterpret them in the host local timezone.
+   */
+  static parseSqliteDate(ts) {
+    if (typeof ts === 'string' && /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(ts)) {
+      return new Date(ts.replace(' ', 'T') + 'Z');
+    }
+    return new Date(ts);
+  }
 }
 
 module.exports = DateParser;

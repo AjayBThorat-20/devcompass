@@ -2,6 +2,24 @@
 
 const loader = require('./snapshot-loader');
 
+function indexPackagesByName(packages) {
+  const byName = new Map();
+  for (const pkg of packages || []) {
+    if (!pkg?.name) continue;
+    if (!byName.has(pkg.name)) {
+      byName.set(pkg.name, { ...pkg });
+      continue;
+    }
+    const existing = byName.get(pkg.name);
+    existing.health_score = Math.min(existing.health_score ?? 10, pkg.health_score ?? 10);
+    existing.isVulnerable = Boolean(existing.isVulnerable || pkg.isVulnerable);
+    existing.isDeprecated = Boolean(existing.isDeprecated || pkg.isDeprecated);
+    existing.isOutdated = Boolean(existing.isOutdated || pkg.isOutdated);
+    existing.isUnused = Boolean(existing.isUnused || pkg.isUnused);
+  }
+  return byName;
+}
+
 class SnapshotComparator {
   // Accepts already-loaded snapshots (preloadedSnapshot1/2) to avoid re-fetching
   // from the DB when the caller already validated their existence — falls back
@@ -11,8 +29,8 @@ class SnapshotComparator {
     const snapshot1 = preloadedSnapshot1 || loader.getSnapshot(snapshotId1);
     const snapshot2 = preloadedSnapshot2 || loader.getSnapshot(snapshotId2);
 
-    const packages1 = new Map(snapshot1.packages.map(p => [p.name, p]));
-    const packages2 = new Map(snapshot2.packages.map(p => [p.name, p]));
+    const packages1 = indexPackagesByName(snapshot1.packages);
+    const packages2 = indexPackagesByName(snapshot2.packages);
 
     const added = [], removed = [], updated = [], unchanged = [];
 
