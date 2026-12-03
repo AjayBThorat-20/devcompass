@@ -63,23 +63,22 @@ src/core/
   formatters/console-formatter.js   shared chalk-based console rendering
   utils/
     severity.js             severity level constants + comparison helpers
-    errors.js               DevCompassError hierarchy + handleError()
 
 src/index.js                public programmatic API entrypoint (exports analyze, why, etc.)
 types/index.d.ts            TypeScript declarations for the public API
 schema/                     JSON schemas: config-v1.json, analysis-result-v1.json
 
 src/shared/
-  utils/            logger, error-handler, backup-manager/-restorer, encryption,
-                     output-manager, analysis-cache, file-cache, rate-limiter,
-                     semver-validator, process-manager, temp-cleaner, constants, ...
+  utils/            http-client (built-in fetch), logger, backup-manager/-restorer,
+                     encryption, output-manager, analysis-cache, file-cache,
+                     rate-limiter, semver-validator, process-manager, constants, ...
   services/registry-client.js   npm registry HTTP client (LRU + disk cache, retry/backoff)
 
 src/features/<name>/
   index.js | <name>.command.js   the ONLY file a .cmd.js ever imports
   *.database.js                  better-sqlite3 schema + queries (singleton), where applicable
   *-loader.js / *-saver.js / *.service.js   business logic on top of the DB
-  collectors/ | renderers/       analyze-specific: data gathering vs. output formatting (console/json/sarif/markdown/cyclonedx)
+  collectors/ | renderers/       analyze-specific: data gathering vs. output formatting (console/json/sarif/markdown/cyclonedx/sbom/spdx)
   migrations/ | utils/           fix-specific: registry.js/usage-scanner.js/ai-migrator.js
                                   (--migrate-syntax codemods), package-diff.js
 src/features/security/           supply-chain.analyzer.js & script-scanner.js (install hook & unpinned URL checks)

@@ -7,19 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Versions before 4.0.0: see [docs/archive/CHANGELOG-1.x-3.x.md](docs/archive/CHANGELOG-1.x-3.x.md).
 
-## [Unreleased]
+## [5.0.0] - 2026-12-03
 
-Implements the correctness fixes and highest-value changes from a full
-review of v4.1.8. See [MIGRATION.md](MIGRATION.md) for the breaking changes.
+Implements the correctness fixes, architecture updates, and competitive enhancements over v4.1.8. See [MIGRATION.md](MIGRATION.md) for the breaking changes.
 
 ### Added
 
 - `--fail-on <severity>` and `--fail-on-license <licenses>` policy gates for `analyze`, with documented exit codes (0 pass, 1 policy violation, 2 incomplete scan with `--fail-on-incomplete`, 3 crash). `--only-direct` excludes transitive findings from the gate.
-- `--format sarif`, `--format markdown`, and `--format cyclonedx` output for `analyze`, alongside the existing console/`--json` output. SARIF includes manifest/lockfile line resolution, `security-severity` scores, `partialFingerprints`, and `suppressions` for accepted risks; Markdown adds scope/path context and `overrides` snippets for PR comments; CycloneDX emits a v1.5 SBOM with PURLs, dependency edges, and VEX `analysis` entries for ignored vulnerabilities.
-- Monorepo workspace aggregation (`src/core/graph/workspaces.js`) across `package.json` `workspaces` and `pnpm-workspace.yaml`, plus static supply-chain script/source inspection (`src/features/security/script-scanner.js`) flagging suspicious lifecycle hooks (`curl | sh`, inline base64/network `eval`, credential exfiltration) and `http://`/`git://` dependencies.
+- `--format sarif`, `--format markdown`, `--format cyclonedx` (`--format sbom` alias), and `--format spdx` output for `analyze`, alongside the existing console/`--json` output. SARIF includes manifest/lockfile line resolution, `security-severity` scores, `partialFingerprints`, and `suppressions` for accepted risks; Markdown adds scope/path context and `overrides` snippets for PR comments; CycloneDX emits a v1.5 SBOM with PURLs, dependency edges, and VEX `analysis` entries; SPDX emits an SPDX v2.3 JSON SBOM.
+- `analyze --no-cache`: bypasses reading and writing `~/.devcompass/cache` (`analysis-cache.json`, registry cache, and `vulnerability_cache` lookups).
+- Monorepo workspace aggregation (`src/core/graph/workspaces.js`) across `package.json` `workspaces` and `pnpm-workspace.yaml`, plus static supply-chain script/source inspection (`src/features/security/script-scanner.js`) and npm registry signals (recent maintainer/publisher handoffs, unpacked tarball size jumps, and `dist.attestations` provenance tracking).
 - `devcompass baseline save` / `baseline show`, and `analyze --baseline`: only findings missing from a committed `.devcompass-baseline.json` can fail a `--fail-on` gate, so an existing project can adopt a strict gate without fixing everything on day one.
 - `devcompass.config.json`: a project-level config file (`failOn`, `ignore` with required `reason` and optional `expires`, per-check `checks.<id>.enabled`). Documented on the site with no code reading it before now.
-- `action.yml`: an official GitHub Action (`uses: AjayBThorat-20/devcompass@v5`).
+- `action.yml`: an official GitHub Action (`uses: AjayBThorat-20/devcompass@v5`) with `upload-sarif@v4` and optional sticky `pull_request` summary comments (`pr-comment: 'true'`).
 - A public programmatic API (`require('devcompass')`): `analyze`, `createFixPlan`, `loadProjectConfig`, `applyIgnores`, `evaluatePolicy`, `saveBaseline`/`loadBaseline`/`applyBaseline`, `HealthCalculator`. These signatures are now part of the semver promise.
 - `analyze --json`'s output now carries a `schemaVersion` (currently `1`), with the shape published at `schema/analysis-result-v1.json` — a CI pipeline parsing it can now detect a future incompatible change instead of silently breaking on it.
 - `analyze --offline`: skips every collector that needs the network (OSV, npm audit, the npm registry, GitHub), running only the checks that work from what's already on disk (license, unused).
@@ -29,9 +29,10 @@ review of v4.1.8. See [MIGRATION.md](MIGRATION.md) for the breaking changes.
 - `devcompass why <package>`: shows every path from the project root to an installed package, so a vulnerable/outdated transitive dependency like `qs` nested under `express` is traceable back to what pulled it in.
 - `devcompass clean` now has a `-p, --path <path>` option, matching every other command — previously it could only ever operate on the current directory.
 - TypeScript declarations (`types/index.d.ts`) matching the public programmatic API (`require('devcompass')`), plus `"types"` in `package.json` `exports`.
-- `fix --verify` (with optional `--test-cmd`): runs tests after applying fixes and automatically restores `package.json`, `package-lock.json`, and codemod-modified source files on failure; `fix --overrides` pins patched versions for vulnerable transitive dependencies in `package.json`'s `"overrides"`; built-in codemods now also cover `rimraf`, `glob`, and `mkdirp` `.sync()` major upgrades alongside `uuid`.
-- The coverage floor is raised from 40% to 60% (`c8 --lines 60`, ~68%+ actual coverage), and the self-contained aggressive fuzz/contract suite (`npm run test:aggressive`) now runs in both CI and `test/integration/test-complete-suite.sh`.
-- Multi-lockfile and monorepo dependency graphs (`src/core/graph/index.js` + `lockfiles.js`), supporting npm workspaces, `pnpm-lock.yaml` (v5-v9), `yarn.lock` (Classic v1 & Berry), and text `bun.lock` (JSONC) in addition to single-project `package-lock.json`, plus issue reachability/scope enrichment (`direct`, `devOnly`, `optional`, `unused`, `via` chains, and `overrideSuggestion`). Binary `bun.lockb` and npm lockfileVersion 1 still report `incomplete` gracefully.
+- `fix --verify` (with optional `--test-cmd`): runs tests after applying fixes and automatically restores `package.json`, lockfiles, and codemod-modified source files on failure; `fix --overrides` pins patched versions for vulnerable transitive dependencies in manifest `overrides`/`resolutions`; automated `devcompass fix` now supports `pnpm`, `yarn`, and `bun` in addition to `npm`; built-in codemods cover `uuid`, `rimraf`, `glob`, `mkdirp`, `chalk`, `node-fetch`, and `express`.
+- Zero-dependency lint check (`npm run lint` via `scripts/lint.js`) wired into CI, coverage floor raised to `--lines 75` (~82%+ actual line coverage), and `npm run test:aggressive` integrated into CI and `test/integration/test-complete-suite.sh`.
+- Replaced `axios` and raw `https.get` across all network clients with Node 20+ built-in `fetch` (`src/shared/utils/http-client.js`) using `AbortSignal.timeout`, reducing dependencies (zero `axios`), and standardized `SIGINT`/`SIGTERM`/exit WAL checkpoint handlers across all 4 SQLite databases.
+- Multi-lockfile and monorepo dependency graphs (`src/core/graph/index.js` + `lockfiles.js`), supporting npm workspaces, `pnpm-lock.yaml` (v5-v9), `yarn.lock` (Classic v1 & Berry), and text `bun.lock` (JSONC) in addition to single-project `package-lock.json`, plus issue reachability/scope enrichment (`direct`, `devOnly`, `buildOnly`, `optional`, `unused`, `via` chains, and `overrideSuggestion`). Binary `bun.lockb` and npm lockfileVersion 1 still report `incomplete` gracefully.
 
 ### Changed
 

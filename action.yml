@@ -23,8 +23,8 @@ inputs:
     description: Ignore findings already accepted in .devcompass-baseline.json
     default: 'false'
   version:
-    description: DevCompass npm version or dist-tag to run (e.g. 4, 4.1.8, latest)
-    default: '4'
+    description: DevCompass npm version or dist-tag to run (e.g. 5, 5.0.0, latest)
+    default: '5'
   sarif:
     description: Upload results to GitHub code scanning
     default: 'true'

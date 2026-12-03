@@ -58,12 +58,12 @@ npx devcompass analyze
 
 ```yaml
 - run: npx devcompass analyze --fail-on high --format sarif > devcompass.sarif
-- uses: github/codeql-action/upload-sarif@v3
+- uses: github/codeql-action/upload-sarif@v4
   with:
     sarif_file: devcompass.sarif
 ```
 
-`--fail-on <critical|high|medium|low|kev>` exits 1 when a finding at or above that severity exists — the recommended way to gate CI, since it targets a specific kind of finding rather than an aggregate score. Add `--fail-on-license <SPDX-ids>` (e.g. `GPL-3.0,AGPL-3.0`) to fail on restricted licenses, or `--baseline` (after `devcompass baseline save`) so an existing project can adopt a gate without fixing every pre-existing finding first. `--format <sarif|markdown|json|cyclonedx>` (or the `--json` shorthand) provides CI-ready output for GitHub security alerts, PR summaries, or CycloneDX 1.5 SBOM export; `--offline` runs local-only checks; `--ci --threshold <score>` (the older health-score gate) still works too. Or use the official [`action.yml`](action.yml): `uses: AjayBThorat-20/devcompass@v5` with `fail-on: high`.
+`--fail-on <critical|high|medium|low|kev>` exits 1 when a finding at or above that severity exists — the recommended way to gate CI, since it targets a specific kind of finding rather than an aggregate score. Add `--fail-on-license <SPDX-ids>` (e.g. `GPL-3.0,AGPL-3.0`) to fail on restricted licenses, or `--baseline` (after `devcompass baseline save`) so an existing project can adopt a gate without fixing every pre-existing finding first. `--format <sarif|markdown|json|cyclonedx|sbom|spdx>` (or `--json`) provides CI-ready output for GitHub security alerts, PR summaries, or CycloneDX 1.5 / SPDX 2.3 SBOM export; `--no-cache` bypasses `~/.devcompass/cache`; `--offline` runs local-only checks; `--ci --threshold <score>` (the older health-score gate) still works too. Or use the official [`action.yml`](action.yml): `uses: AjayBThorat-20/devcompass@v5` with `fail-on: high` (and `pr-comment: 'true'` for sticky PR comments).
 
 A project-level `devcompass.config.json` can set the same `failOn` policy, plus an `ignore` list (each entry needs a `reason`) and per-check toggles — see the [docs](https://devcompass.ajaythorat.com) for the schema.
 
@@ -94,7 +94,7 @@ devcompass backup list        # find the backup to restore if you need to roll b
 ## Limitations
 
 - Whole-tree OSV analysis, `devcompass why`, and `devcompass graph` support `package-lock.json` (v2/v3 including workspaces), `pnpm-lock.yaml`, `yarn.lock`, and text `bun.lock`. Monorepo workspaces (`package.json` `workspaces` and `pnpm-workspace.yaml`) aggregate member dependencies automatically. Binary `bun.lockb` and npm v1 lockfiles report `incomplete` and fall back to direct dependencies.
-- `npm audit` (HIGH and CRITICAL findings) and automated `devcompass fix` apply to npm projects only.
+- `npm audit` (HIGH and CRITICAL findings) applies to npm projects only; automated `devcompass fix` supports `npm`, `pnpm`, `yarn`, and `bun`.
 - Unused-dependency and typosquat detection are heuristics (static-import analysis and name-similarity checks) — check before acting on them, especially before removing a package.
 - Package names and versions are sent to OSV, the npm registry and GitHub. Source code is never uploaded. AI features are optional and off by default.
 - API keys/tokens saved via `devcompass config`/`devcompass cve key` are stored locally, obfuscated, not strongly encrypted — prefer environment variables (`GITHUB_TOKEN`, `OPENAI_API_KEY`, etc.), especially in CI.
@@ -103,7 +103,7 @@ devcompass backup list        # find the backup to restore if you need to roll b
 
 Full flag reference for every command, configuration, and FAQ: https://devcompass.ajaythorat.com
 
-Version history: [CHANGELOG.md](CHANGELOG.md). Breaking-change notes (there haven't been any yet): [MIGRATION.md](MIGRATION.md).
+Version history: [CHANGELOG.md](CHANGELOG.md). Breaking-change notes (v5.0.0): [MIGRATION.md](MIGRATION.md).
 
 ## Contributing
 

@@ -1,6 +1,6 @@
 {
   "name": "devcompass",
-  "version": "4.1.8",
+  "version": "5.0.0",
   "description": "CLI that checks npm dependencies for vulnerabilities, license risks, unused and outdated packages, with a CI gate.",
   "bin": {
     "devcompass": "bin/devcompass.js"
@@ -27,7 +27,7 @@
   "scripts": {
     "test": "node --test test/unit/*.test.js",
     "lint": "node scripts/lint.js",
-    "test:coverage": "c8 --all --src src --include \"src/**\" --exclude \"src/dashboard/**\" --reporter=text --reporter=lcov --check-coverage --lines 60 node --test test/unit/*.test.js",
+    "test:coverage": "c8 --all --src src --include \"src/**\" --exclude \"src/dashboard/**\" --reporter=text --reporter=lcov --check-coverage --lines 75 node --test test/unit/*.test.js",
     "test:aggressive": "node test/integration/aggressive-suite.js",
     "test:integration": "bash test/integration/test-complete-suite.sh",
     "prepublishOnly": "npm test"

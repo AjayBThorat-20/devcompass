@@ -1,11 +1,11 @@
 # Migration Guide
 
-Every release through 4.1.8 was additive or a bug fix — no breaking change
-until the [Unreleased] entry below, the first real one. See
+Every release through 4.1.8 was additive or a bug fix — breaking changes
+landing in `5.0.0` are documented below. See
 [CONTRIBUTING.md](CONTRIBUTING.md#versioning-policy) for what qualifies as a
 breaking (major-version) change.
 
-## Unreleased
+## 5.0.0
 
 - **`analyze --ai` and `--ai-provider` are gone.** These only ever returned a
   fixed template sentence — no model was ever called. Use
