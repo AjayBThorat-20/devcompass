@@ -1,6 +1,6 @@
 // src/features/ai/conversation.manager.js
 
-const { v4: uuidv4 } = require('uuid');
+const { randomUUID } = require('crypto');
 const aiDatabase = require('./ai.database');
 
 class ConversationManager {
@@ -18,7 +18,7 @@ class ConversationManager {
   releaseLock(sessionId) { this.sessionLocks.delete(sessionId); }
 
   startSession() {
-    this.currentSession = uuidv4();
+    this.currentSession = randomUUID();
     if (!this.memoryStore.has(this.currentSession)) this.memoryStore.set(this.currentSession, []);
     return this.currentSession;
   }

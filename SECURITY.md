@@ -20,3 +20,7 @@ You'll get a reply within 5 working days. Once a fix is released, we publish an 
 - Code execution, path traversal or command injection through a scanned project's files
 - Leaking stored API keys or tokens
 - DevCompass changing files beyond what a command documents
+
+## Credential storage note
+
+Tokens saved locally via CLI commands are stored obfuscated under `~/.devcompass/` (or `$DEVCOMPASS_HOME`), not strongly encrypted with an external secret store. Prefer environment variables (`GITHUB_TOKEN`, `NVD_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GOOGLE_API_KEY`) on shared hosts and in CI.

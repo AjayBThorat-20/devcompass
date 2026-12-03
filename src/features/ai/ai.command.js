@@ -2,7 +2,7 @@
 
 const chalk = require('chalk');
 const path = require('path');
-const { v4: uuidv4 } = require('uuid');
+const { randomUUID } = require('crypto');
 
 const tokenManager = require('./token.manager');
 const conversationManager = require('./conversation.manager');
@@ -83,7 +83,7 @@ async function askQuestion(question, projectPath = process.cwd(), options = {}) 
     const resolvedPath = path.resolve(options.projectPath || projectPath || process.cwd());
     const context = options.context || await contextBuilder.buildContext(resolvedPath);
 
-    const conversationId = options.conversationId || uuidv4();
+    const conversationId = options.conversationId || randomUUID();
     // Prior turns for this conversationId, read *before* the current question is
     // appended below — this is what actually gives multi-turn chat memory. It
     // only has anything in it when the caller (startChat) reuses the same
@@ -209,7 +209,7 @@ async function startChat(projectPath = process.cwd(), options = {}) {
     console.log(chalk.cyan('\n💬 DevCompass AI Chat\n'));
     console.log(chalk.gray('Type your questions. Type "exit" or press Ctrl+C to exit.\n'));
 
-    const chatOptions = { ...options, conversationId: options.conversationId || uuidv4() };
+    const chatOptions = { ...options, conversationId: options.conversationId || randomUUID() };
 
     const askLoop = () => {
       rl.question(chalk.green('You: '), async (input) => {

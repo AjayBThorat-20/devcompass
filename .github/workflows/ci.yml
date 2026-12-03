@@ -78,7 +78,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
         # '20' resolves to the latest 20.x, which satisfies engines' ^20.19.0
-        # (the oldest Node with require(esm), needed for ESM-only uuid@14).
+        # (the oldest Node with require(esm), needed for ESM-only open@11).
         node: ['20', '22', '24']
     runs-on: ${{ matrix.os }}
     # CL-05 has landed (npm calls go through cross-spawn, and the

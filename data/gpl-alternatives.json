@@ -1,18 +1,10 @@
 {
   "readline-sync": {
     "replacement": "prompts",
-    "reason": "MIT licensed alternative"
+    "reason": "Modern zero-dependency prompt alternative (note: verify license of installed readline-sync version)"
   },
   "gnu-which": {
     "replacement": "which",
     "reason": "ISC licensed alternative"
-  },
-  "node-forge": {
-    "replacement": "forge",
-    "reason": "BSD-3-Clause licensed"
-  },
-  "gpl-package": {
-    "replacement": "mit-alternative",
-    "reason": "MIT licensed alternative"
   }
 }

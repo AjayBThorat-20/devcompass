@@ -8,11 +8,23 @@ inputs:
     description: Project directory
     default: '.'
   fail-on:
-    description: Lowest severity that fails the job (critical, high, medium, low)
+    description: Lowest severity that fails the job (critical, high, medium, low, kev)
     default: high
+  fail-on-license:
+    description: Comma-separated restricted SPDX licenses (e.g. GPL-3.0,AGPL-3.0)
+    default: ''
+  only-direct:
+    description: Only evaluate policy gates against direct dependencies
+    default: 'false'
+  fail-on-incomplete:
+    description: Exit 2 if any check did not complete (e.g. network or lockfile gap)
+    default: 'false'
+  baseline:
+    description: Ignore findings already accepted in .devcompass-baseline.json
+    default: 'false'
   version:
-    description: DevCompass version to run
-    default: '5'
+    description: DevCompass npm version or dist-tag to run (e.g. 4, 4.1.8, latest)
+    default: '4'
   sarif:
     description: Upload results to GitHub code scanning
     default: 'true'
@@ -24,15 +36,45 @@ runs:
       env: # pass inputs through env, never straight into the script (prevents script injection)
         INPUT_PATH: ${{ inputs.path }}
         INPUT_FAIL_ON: ${{ inputs.fail-on }}
+        INPUT_FAIL_ON_LICENSE: ${{ inputs.fail-on-license }}
+        INPUT_ONLY_DIRECT: ${{ inputs.only-direct }}
+        INPUT_FAIL_ON_INCOMPLETE: ${{ inputs.fail-on-incomplete }}
+        INPUT_BASELINE: ${{ inputs.baseline }}
         INPUT_VERSION: ${{ inputs.version }}
       run: |
         set +e
-        npx --yes "devcompass@${INPUT_VERSION}" analyze --path "$INPUT_PATH" --fail-on "$INPUT_FAIL_ON" --format sarif > devcompass.sarif
+        ARGS=(analyze --path "$INPUT_PATH" --fail-on "$INPUT_FAIL_ON" --format sarif)
+        if [ -n "$INPUT_FAIL_ON_LICENSE" ]; then
+          ARGS+=(--fail-on-license "$INPUT_FAIL_ON_LICENSE")
+        fi
+        if [ "$INPUT_ONLY_DIRECT" = "true" ]; then
+          ARGS+=(--only-direct)
+        fi
+        if [ "$INPUT_FAIL_ON_INCOMPLETE" = "true" ]; then
+          ARGS+=(--fail-on-incomplete)
+        fi
+        if [ "$INPUT_BASELINE" = "true" ]; then
+          ARGS+=(--baseline)
+        fi
+        npx --yes --quiet "devcompass@${INPUT_VERSION}" "${ARGS[@]}" > devcompass.sarif
         echo "exit-code=$?" >> "$GITHUB_OUTPUT"
-    - if: inputs.sarif == 'true'
+    - if: inputs.sarif == 'true' && hashFiles('devcompass.sarif') != ''
+      name: Verify non-empty SARIF output
+      id: sarif-check
+      shell: bash
+      run: |
+        if [ -s devcompass.sarif ]; then
+          echo "has-sarif=true" >> "$GITHUB_OUTPUT"
+        else
+          echo "::warning::devcompass did not produce a SARIF file (scan exited before rendering output)."
+          echo "has-sarif=false" >> "$GITHUB_OUTPUT"
+        fi
+    - if: inputs.sarif == 'true' && steps.sarif-check.outputs.has-sarif == 'true'
       uses: github/codeql-action/upload-sarif@v3
       with:
         sarif_file: devcompass.sarif
     - if: steps.scan.outputs.exit-code != '0'
       shell: bash
-      run: exit 1
+      env:
+        SCAN_EXIT_CODE: ${{ steps.scan.outputs.exit-code }}
+      run: exit "$SCAN_EXIT_CODE"

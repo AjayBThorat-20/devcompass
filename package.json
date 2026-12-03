@@ -6,13 +6,18 @@
     "devcompass": "bin/devcompass.js"
   },
   "main": "src/index.js",
+  "types": "./types/index.d.ts",
   "exports": {
-    ".": "./src/index.js",
+    ".": {
+      "types": "./types/index.d.ts",
+      "default": "./src/index.js"
+    },
     "./package.json": "./package.json"
   },
   "files": [
     "bin/",
     "src/",
+    "types/",
     "data/",
     "schema/",
     "README.md",
@@ -55,8 +60,7 @@
     "open": "^11.0.0",
     "ora": "5.4.1",
     "p-limit": "^3.1.0",
-    "semver": "^7.8.0",
-    "uuid": "^14.0.0"
+    "semver": "^7.8.0"
   },
   "engines": {
     "node": "^20.19.0 || >=22.12.0"
