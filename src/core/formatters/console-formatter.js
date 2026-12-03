@@ -30,9 +30,21 @@ class ConsoleFormatter {
       // Confirmed exploited in the wild (CISA KEV) — worth calling out even
       // among other CRITICAL/HIGH findings that are only severe on paper.
       const kevTag = issue.metadata?.knownExploited ? ' ' + chalk.bgRed.white(' KNOWN EXPLOITED ') : '';
-      console.log(chalk[color](`${index + 1}. ${icon} ${issue.severity} — ${issue.name}@${issue.version}`) + kevTag);
+      const scopeTags = [];
+      if (issue.metadata?.scope) scopeTags.push(issue.metadata.scope);
+      if (typeof issue.metadata?.direct === 'boolean') scopeTags.push(issue.metadata.direct ? 'direct' : 'transitive');
+      if (issue.metadata?.unused && issue.type !== 'unused') scopeTags.push('unused');
+      const scopeLabel = scopeTags.length > 0 ? ' ' + chalk.dim(`[${scopeTags.join(' | ')}]`) : '';
+
+      console.log(chalk[color](`${index + 1}. ${icon} ${issue.severity} — ${issue.name}@${issue.version}`) + kevTag + scopeLabel);
       console.log(chalk.gray(`   → ${issue.message}`));
       if (issue.risk) console.log(chalk.gray(`   → Risk: ${issue.risk}`));
+      if (Array.isArray(issue.metadata?.via) && issue.metadata.via.length > 0) {
+        console.log(chalk.gray(`   → Path: ${issue.metadata.via[0]}`));
+      }
+      if (issue.metadata?.overrideSuggestion) {
+        console.log(chalk.gray(`   → Override: ${JSON.stringify(issue.metadata.overrideSuggestion)}`));
+      }
       console.log(chalk.gray(`   → Fix: ${issue.fix}`));
       console.log('');
     });

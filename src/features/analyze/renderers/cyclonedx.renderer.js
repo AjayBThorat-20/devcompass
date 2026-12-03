@@ -1,0 +1,162 @@
+// src/features/analyze/renderers/cyclonedx.renderer.js
+//
+// CycloneDX v1.5 JSON SBOM output (`devcompass analyze --format cyclonedx`),
+// encoding software components (with PURLs, licenses, direct/dev scope),
+// dependency graph edges, and matched vulnerabilities.
+
+const { randomUUID } = require('crypto');
+const { version: toolVersion } = require('../../../../package.json');
+
+function toNpmPurl(name, ver) {
+  const safeName = String(name || 'unknown').startsWith('@')
+    ? `%40${String(name).slice(1)}`
+    : String(name || 'unknown');
+  const safeVersion = ver && ver !== 'unknown' ? `@${ver}` : '';
+  return `pkg:npm/${safeName}${safeVersion}`;
+}
+
+function formatLicenseEntry(licenseStr) {
+  if (!licenseStr || typeof licenseStr !== 'string') return null;
+  const trimmed = licenseStr.trim();
+  if (!trimmed || trimmed === 'Unknown') return null;
+  if (/\s+(AND|OR)\s+/i.test(trimmed) || /[()]/.test(trimmed)) {
+    return [{ expression: trimmed }];
+  }
+  return [{ license: { id: trimmed } }];
+}
+
+function buildCycloneDxBom(issues = [], metadata = {}, { graph = null, packageJson = {} } = {}) {
+  const projectName = metadata.projectName || packageJson.name || 'unknown';
+  const projectVersion = metadata.projectVersion || packageJson.version || '1.0.0';
+  const rootRef = toNpmPurl(projectName, projectVersion);
+
+  const componentMap = new Map(); // ref -> component
+  const refByNodeId = new Map(); // graph node id -> bom-ref
+  const depsAdjacency = new Map(); // bom-ref -> Set<bom-ref>
+
+  const ensureDepSet = (ref) => {
+    if (!depsAdjacency.has(ref)) depsAdjacency.set(ref, new Set());
+    return depsAdjacency.get(ref);
+  };
+  ensureDepSet(rootRef);
+
+  const usableGraph = !!(graph && !graph.incomplete && graph.nodes instanceof Map && graph.nodes.size > 0);
+  if (usableGraph) {
+    for (const node of graph.nodes.values()) {
+      const ref = toNpmPurl(node.name, node.version);
+      refByNodeId.set(node.id, ref);
+      if (!componentMap.has(ref)) {
+        const component = {
+          type: 'library',
+          'bom-ref': ref,
+          name: node.name,
+          version: node.version,
+          purl: ref,
+          scope: node.optional ? 'optional' : 'required',
+          properties: [
+            { name: 'devcompass:direct', value: String(!!node.direct) },
+            { name: 'devcompass:devOnly', value: String(!!node.dev) }
+          ]
+        };
+        const licenses = formatLicenseEntry(node.license);
+        if (licenses) component.licenses = licenses;
+        componentMap.set(ref, component);
+      }
+      ensureDepSet(ref);
+    }
+
+    for (const [fromId, toId] of graph.edges || []) {
+      const fromRef = fromId === 'root' ? rootRef : refByNodeId.get(fromId);
+      const toRef = refByNodeId.get(toId);
+      if (fromRef && toRef) ensureDepSet(fromRef).add(toRef);
+    }
+  } else {
+    const groups = [
+      { deps: packageJson.dependencies || {}, dev: false, optional: false },
+      { deps: packageJson.optionalDependencies || {}, dev: false, optional: true },
+      { deps: packageJson.devDependencies || {}, dev: true, optional: false }
+    ];
+    for (const group of groups) {
+      for (const [name, rawVer] of Object.entries(group.deps)) {
+        const ver = String(rawVer).replace(/^[^0-9]*/, '') || String(rawVer);
+        const ref = toNpmPurl(name, ver);
+        if (!componentMap.has(ref)) {
+          componentMap.set(ref, {
+            type: 'library',
+            'bom-ref': ref,
+            name,
+            version: ver,
+            purl: ref,
+            scope: group.optional ? 'optional' : 'required',
+            properties: [
+              { name: 'devcompass:direct', value: 'true' },
+              { name: 'devcompass:devOnly', value: String(group.dev) }
+            ]
+          });
+        }
+        ensureDepSet(rootRef).add(ref);
+        ensureDepSet(ref);
+      }
+    }
+  }
+
+  const vulnerabilities = [];
+  for (const issue of issues || []) {
+    if (issue.type !== 'security' || issue.ruleId === 'typosquat') continue;
+    const targetRef = refByNodeId.get(`${issue.name}@${issue.version}`) || toNpmPurl(issue.name, issue.version);
+    const ids = Array.isArray(issue.advisoryIds) && issue.advisoryIds.length > 0
+      ? issue.advisoryIds
+      : [issue.id || `vuln:${issue.name}@${issue.version || 'unknown'}`];
+
+    for (const vulnId of ids) {
+      vulnerabilities.push({
+        id: vulnId,
+        source: { name: issue.source || 'OSV' },
+        ratings: [{
+          severity: String(issue.severity || 'medium').toLowerCase(),
+          ...(typeof issue.score === 'number' && issue.score <= 10 ? { score: issue.score, method: 'CVSSv3' } : {})
+        }],
+        description: issue.message || '',
+        ...(issue.fix ? { recommendation: issue.fix } : {}),
+        affects: [{ ref: targetRef }]
+      });
+    }
+  }
+
+  return {
+    bomFormat: 'CycloneDX',
+    specVersion: '1.5',
+    serialNumber: `urn:uuid:${randomUUID()}`,
+    version: 1,
+    metadata: {
+      timestamp: new Date().toISOString(),
+      tools: {
+        components: [{
+          type: 'application',
+          name: 'devcompass',
+          version: toolVersion
+        }]
+      },
+      component: {
+        type: 'application',
+        'bom-ref': rootRef,
+        name: projectName,
+        version: projectVersion,
+        purl: rootRef
+      }
+    },
+    components: Array.from(componentMap.values()),
+    dependencies: Array.from(depsAdjacency.entries()).map(([ref, deps]) => ({
+      ref,
+      dependsOn: Array.from(deps)
+    })),
+    ...(vulnerabilities.length > 0 ? { vulnerabilities } : {})
+  };
+}
+
+function renderCycloneDxOutput(issues, metadata, context = {}) {
+  const bom = buildCycloneDxBom(issues, metadata, context);
+  console.log(JSON.stringify(bom, null, 2));
+}
+
+module.exports = { renderCycloneDxOutput, buildCycloneDxBom, toNpmPurl };

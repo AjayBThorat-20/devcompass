@@ -17,6 +17,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const { parseYarnLock, parsePnpmLock, parseBunLock } = require('./lockfiles');
 
 /**
  * @typedef {object} PackageNode
@@ -73,9 +74,15 @@ function loadNpmGraph(lock) {
     ...(rootEntry.devDependencies || {}),
     ...(rootEntry.optionalDependencies || {})
   }));
+  const workspaceKeys = [];
 
   for (const [key, entry] of Object.entries(packages)) {
-    if (key === '' || !entry || !key.includes('node_modules/')) continue;
+    if (key === '' || !entry) continue;
+    if (!key.includes('node_modules/')) {
+      if (!entry.link) workspaceKeys.push(key);
+      continue;
+    }
+    if (entry.link) continue;
     const name = packageNameFromPath(key);
     if (!name || !entry.version) continue;
 
@@ -147,6 +154,35 @@ function loadNpmGraph(lock) {
     if (resolvedKey) addEdge('root', pathKeyToNodeId.get(resolvedKey));
   }
 
+  // npm workspace members (e.g. "packages/api") declare their own deps
+  // outside root node_modules; include them as workspace-direct edges too.
+  for (const wsKey of workspaceKeys) {
+    const wsEntry = packages[wsKey];
+    if (!wsEntry) continue;
+    const wsProdDeps = new Set(Object.keys({
+      ...(wsEntry.dependencies || {}),
+      ...(wsEntry.optionalDependencies || {})
+    }));
+    const wsAllDeps = Object.keys({
+      ...(wsEntry.dependencies || {}),
+      ...(wsEntry.optionalDependencies || {}),
+      ...(wsEntry.devDependencies || {})
+    });
+    for (const depName of wsAllDeps) {
+      const resolvedKey = resolveInLockfile(packages, wsKey, depName);
+      if (!resolvedKey) continue;
+      const toId = pathKeyToNodeId.get(resolvedKey);
+      if (!toId) continue;
+      const targetNode = nodes.get(toId);
+      if (targetNode) {
+        targetNode.direct = true;
+        if (wsProdDeps.has(depName)) targetNode.dev = false;
+      }
+      if (!roots.includes(toId)) roots.push(toId);
+      addEdge('root', toId);
+    }
+  }
+
   return { packageManager: 'npm', nodes, edges, roots };
 }
 
@@ -165,6 +201,14 @@ function listInstallScripts(graph) {
  * @param {string} projectPath
  * @returns {Promise<{packageManager: string|null, nodes: Map<string, PackageNode>, edges: Array<[string,string]>, roots: string[], incomplete?: boolean, incompleteReason?: string}>}
  */
+function readRootPackageJson(projectPath) {
+  try {
+    const pkgPath = path.join(projectPath, 'package.json');
+    if (fs.existsSync(pkgPath)) return JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
+  } catch { /* fall back to empty */ }
+  return {};
+}
+
 async function loadDependencyGraph(projectPath) {
   const packageManager = detectPackageManager(projectPath);
 
@@ -172,14 +216,46 @@ async function loadDependencyGraph(projectPath) {
     return { packageManager: null, nodes: new Map(), edges: [], roots: [], incomplete: true, incompleteReason: 'No lockfile found' };
   }
 
-  if (packageManager !== 'npm') {
+  if (packageManager === 'yarn') {
+    try {
+      const lockText = fs.readFileSync(path.join(projectPath, 'yarn.lock'), 'utf8');
+      const parsed = parseYarnLock(lockText, readRootPackageJson(projectPath));
+      if (parsed) return parsed;
+    } catch (error) {
+      return { packageManager, nodes: new Map(), edges: [], roots: [], incomplete: true, incompleteReason: `Could not parse yarn.lock: ${error.message}` };
+    }
+    return { packageManager, nodes: new Map(), edges: [], roots: [], incomplete: true, incompleteReason: 'yarn.lock is empty or contains no resolvable packages' };
+  }
+
+  if (packageManager === 'pnpm') {
+    try {
+      const lockText = fs.readFileSync(path.join(projectPath, 'pnpm-lock.yaml'), 'utf8');
+      const parsed = parsePnpmLock(lockText, readRootPackageJson(projectPath));
+      if (parsed) return parsed;
+    } catch (error) {
+      return { packageManager, nodes: new Map(), edges: [], roots: [], incomplete: true, incompleteReason: `Could not parse pnpm-lock.yaml: ${error.message}` };
+    }
+    return { packageManager, nodes: new Map(), edges: [], roots: [], incomplete: true, incompleteReason: 'pnpm-lock.yaml is empty or contains no resolvable packages' };
+  }
+
+  if (packageManager === 'bun') {
+    const bunTextPath = path.join(projectPath, 'bun.lock');
+    if (fs.existsSync(bunTextPath)) {
+      try {
+        const parsed = parseBunLock(fs.readFileSync(bunTextPath, 'utf8'), readRootPackageJson(projectPath));
+        if (parsed) return parsed;
+      } catch (error) {
+        return { packageManager, nodes: new Map(), edges: [], roots: [], incomplete: true, incompleteReason: `Could not parse bun.lock: ${error.message}` };
+      }
+      return { packageManager, nodes: new Map(), edges: [], roots: [], incomplete: true, incompleteReason: 'bun.lock is empty or contains no resolvable packages' };
+    }
     return {
       packageManager,
       nodes: new Map(),
       edges: [],
       roots: [],
       incomplete: true,
-      incompleteReason: `${packageManager} lockfiles aren't supported yet — only npm's package-lock.json is`
+      incompleteReason: 'Binary bun.lockb is not supported — generate text bun.lock (`bun install --save-text-lockfile`)'
     };
   }
 

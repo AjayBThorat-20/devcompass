@@ -16,6 +16,8 @@ module.exports = function registerFixCommand(program) {
     .option('--preview', 'Preview fixes without applying')
     .option('--verbose', 'Show detailed output')
     .option('--migrate-syntax', 'On major-version fixes, also rewrite source call-sites (built-in codemods, falling back to your configured AI provider) — nothing is committed; verify with your tests, or run `devcompass fix undo`')
+    .option('--verify', 'Run the project test suite after applying fixes and automatically roll back on failure')
+    .option('--test-cmd <command>', 'Custom test command used with --verify (default: npm test)')
     .action(async (action, options) => {
       try {
         if (action === 'undo') {
@@ -37,7 +39,9 @@ module.exports = function registerFixCommand(program) {
           preview: options.preview,
           removeUnused: !!options.removeUnused,
           verbose: options.verbose,
-          migrateSyntax: options.migrateSyntax
+          migrateSyntax: options.migrateSyntax,
+          verify: !!options.verify,
+          testCmd: options.testCmd || null
         });
       } catch (error) {
         console.error(chalk.red('\n❌ Fix failed:'), error.message);

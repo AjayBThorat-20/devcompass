@@ -26,9 +26,10 @@ function renderFixResult(executor, beforeScore, afterScore) {
     console.log('');
   }
 
-  if (executor.results.failed.length > 0) {
+  const results = typeof executor.getResults === 'function' ? executor.getResults() : (executor.results || { failed: [] });
+  if ((results.failed || []).length > 0) {
     console.log(chalk.bold.red('Failed Fixes:\n'));
-    executor.results.failed.forEach((fail, i) => {
+    results.failed.forEach((fail, i) => {
       console.log(chalk.red(`${i + 1}. ${fail.package}`));
       console.log(chalk.gray(`   Error: ${fail.error}`));
       console.log('');

@@ -14,6 +14,7 @@ const { loadDependencyGraph, listInstallScripts } = require('../../core/graph');
 const { loadProjectConfig, applyIgnores, matchesIgnoreEntry, isIgnoreExpired } = require('../../core/config/project-config');
 const { evaluatePolicy, validateFailOn, EXIT_CODES } = require('../../core/services/policy-gate');
 const { loadBaseline, applyBaseline, BASELINE_FILENAME } = require('../../core/services/baseline');
+const { enrichIssuesWithGraphContext } = require('../../core/services/issue-context');
 const logger = require('../../shared/utils/logger').default;
 
 const { renderDefaultOutput } = require('./renderers/default.renderer');
@@ -21,6 +22,7 @@ const { renderDeepOutput } = require('./renderers/deep.renderer');
 const { renderJSONOutput } = require('./renderers/json.renderer');
 const { renderSarifOutput } = require('./renderers/sarif.renderer');
 const { renderMarkdownOutput } = require('./renderers/markdown.renderer');
+const { renderCycloneDxOutput } = require('./renderers/cyclonedx.renderer');
 
 async function runAnalyze(options = {}) {
   const {
@@ -126,6 +128,7 @@ async function runAnalyze(options = {}) {
     // hidden from the printed list. An expired one puts its finding back, so
     // accepted risks get reviewed again instead of staying hidden forever.
     const { kept: allIssues, ignored: ignoredIssues, expired: expiredIgnores } = applyIgnores(collector.getAll(), projectConfig);
+    enrichIssuesWithGraphContext(allIssues, { graph, packageJson });
     if (expiredIgnores.length > 0 && !quiet) {
       console.error(`\n⚠️  ${expiredIgnores.length} ignore(s) in devcompass.config.json have expired — their finding(s) are back in this report.\n`);
     }
@@ -233,6 +236,8 @@ async function runAnalyze(options = {}) {
         renderSarifOutput(allIssues, metadata);
       } else if (outputFormat === 'markdown') {
         renderMarkdownOutput(allIssues, metadata);
+      } else if (outputFormat === 'cyclonedx') {
+        renderCycloneDxOutput(allIssues, metadata, { graph, packageJson });
       } else if (mode === 'deep') {
         renderDeepOutput(allIssues, metadata);
       } else {

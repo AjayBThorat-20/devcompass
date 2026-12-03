@@ -2,7 +2,7 @@ export type Severity = 'CRITICAL' | 'HIGH' | 'MEDIUM' | 'LOW';
 export type Confidence = 'high' | 'medium' | 'low';
 export type IssueType = 'security' | 'license' | 'quality' | 'outdated' | 'unused';
 export type FailOnLevel = 'critical' | 'high' | 'medium' | 'low' | 'kev';
-export type OutputFormat = 'console' | 'json' | 'sarif' | 'markdown';
+export type OutputFormat = 'console' | 'json' | 'sarif' | 'markdown' | 'cyclonedx';
 
 export interface Issue {
   id: string;

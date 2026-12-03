@@ -4,6 +4,8 @@ const fs = require('fs');
 const path = require('path');
 const readline = require('readline');
 const chalk = require('chalk');
+const spawn = require('cross-spawn');
+const { runNpm } = require('../../shared/utils/run-npm');
 const { createFixPlan, selectActions } = require('./planners/fix.planner');
 const { BackupExecutor } = require('./executors/backup.executor');
 const { FixExecutor } = require('./executors/fix.executor');
@@ -28,7 +30,14 @@ async function runFix(options = {}) {
     // Removing a package is always an explicit choice, even with --all:
     // unused detection is a heuristic.
     removeUnused = false,
-    migrateSyntax: migrateSyntaxEnabled = false
+    migrateSyntax: migrateSyntaxEnabled = false,
+    verify = false,
+    testCmd = null,
+    // Optional dependency injection seams for tests
+    executorOverride = null,
+    analyzeOverride = null,
+    verifyRunner = null,
+    rollbackInstallRunner = null
   } = options;
 
   try {
@@ -39,7 +48,8 @@ async function runFix(options = {}) {
       }
     }
 
-    const analysisResult = await runAnalyze({ projectPath, mode: 'silent', silent: true, json: false, saveHistory: false });
+    const analyzeFn = analyzeOverride || runAnalyze;
+    const analysisResult = await analyzeFn({ projectPath, mode: 'silent', silent: true, json: false, saveHistory: false });
     const beforeScore = analysisResult.healthScore;
     const issues = analysisResult.issues;
 
@@ -81,19 +91,19 @@ async function runFix(options = {}) {
       throw new Error(`Backup failed (${backupResult.error}); aborting fix to avoid unrecoverable package.json changes`);
     }
 
-    // Snapshotted *before* npm install/uninstall runs, so a --migrate-syntax
-    // undo can restore package.json/package-lock.json to their true pre-fix
-    // state, not the state after the version bump already landed.
+    // Snapshotted *before* npm install/uninstall runs, so --verify or a
+    // --migrate-syntax undo can restore package.json/package-lock.json to their
+    // true pre-fix state, not the state after the version bump already landed.
     let fixSession = null;
-    if (migrateSyntaxEnabled) {
+    if (migrateSyntaxEnabled || verify) {
       fixSession = new FixSessionManager(projectPath);
-      fixSession.start({ mode, migrateSyntax: true });
+      fixSession.start({ mode, migrateSyntax: migrateSyntaxEnabled, verify });
       fixSession.snapshotFile(path.join(projectPath, 'package.json'));
       const lockPath = path.join(projectPath, 'package-lock.json');
       if (fs.existsSync(lockPath)) fixSession.snapshotFile(lockPath);
     }
 
-    const executor = new FixExecutor(projectPath);
+    const executor = executorOverride || new FixExecutor(projectPath);
     const progress = new ProgressRenderer();
     progress.start(actions.length);
 
@@ -105,6 +115,7 @@ async function runFix(options = {}) {
     progress.complete();
     await processManager.killAll();
 
+    let migratedCount = 0;
     if (migrateSyntaxEnabled) {
       const successfulUpdates = new Set(
         executor.getResults().successful.filter(r => r.action === 'update').map(r => r.package)
@@ -120,26 +131,56 @@ async function runFix(options = {}) {
           getAIProvider: () => tokenManager.getProvider()
         });
 
-        if (migrationResult.migrated.length > 0) {
+        migratedCount = migrationResult.migrated.length;
+        if (migratedCount > 0) {
           fixSession.finalize();
           renderMigrationSummary(migrationResult, projectPath, fixSession.sessionId);
         } else {
           renderMigrationSummary(migrationResult, projectPath, null);
-          fs.rmSync(fixSession.sessionDir, { recursive: true, force: true });
         }
-      } else {
-        fs.rmSync(fixSession.sessionDir, { recursive: true, force: true });
       }
     }
 
-    const afterAnalysis = await runAnalyze({ projectPath, mode: 'silent', silent: true, json: false, saveHistory: false });
+    const npmSucceeded = executor.getResults().successful.length > 0;
+    if (verify && (npmSucceeded || migratedCount > 0)) {
+      fixSession.finalize();
+      const verifyLabel = testCmd || 'npm test';
+      console.log(chalk.cyan(`\n🧪 Verifying fixes with \`${verifyLabel}\`...`));
+
+      const verifyOutcome = verifyRunner
+        ? await verifyRunner(projectPath, testCmd)
+        : runVerificationCommand(projectPath, testCmd);
+
+      if (!verifyOutcome.passed) {
+        console.error(chalk.red(`\n❌ Verification failed (exit ${verifyOutcome.code ?? 1}) — rolling back changes...`));
+        const { restoreSession } = require('./services/fix-session.service');
+        const restoreResult = restoreSession(projectPath, fixSession.sessionId);
+        if (npmSucceeded) {
+          try {
+            if (rollbackInstallRunner) await rollbackInstallRunner(projectPath);
+            else runNpm(['install'], { cwd: projectPath, timeout: 120000 });
+          } catch (installErr) {
+            console.error(chalk.yellow(`⚠️  Restored manifest files, but \`npm install\` rollback failed: ${installErr.message}`));
+          }
+        }
+        process.exitCode = 1;
+        return { verified: false, rolledBack: restoreResult.success, sessionId: fixSession.sessionId, restore: restoreResult };
+      }
+
+      console.log(chalk.green('✔ Verification passed!\n'));
+      if (!migrateSyntaxEnabled) cleanupTemporarySession(fixSession);
+    } else if (fixSession && !migratedCount) {
+      cleanupTemporarySession(fixSession);
+    }
+
+    const afterAnalysis = await analyzeFn({ projectPath, mode: 'silent', silent: true, json: false, saveHistory: false });
     renderFixResult(executor, beforeScore, afterAnalysis.healthScore);
+    return { verified: verify ? true : null, rolledBack: false };
 
   } catch (error) {
-    console.error('Fix failed:', error.message);
     logger.debug(error.stack);
     await processManager.killAll();
-    process.exit(1);
+    throw error;
   }
 }
 
@@ -173,4 +214,31 @@ async function confirmFix() {
   });
 }
 
-module.exports = { runFix, runFixUndo };
+function cleanupTemporarySession(fixSession) {
+  if (!fixSession?.sessionDir) return;
+  fs.rmSync(fixSession.sessionDir, { recursive: true, force: true });
+  const latestPath = path.join(fixSession.sessionsDir, 'latest.json');
+  try {
+    if (fs.existsSync(latestPath) && JSON.parse(fs.readFileSync(latestPath, 'utf8')).sessionId === fixSession.sessionId) {
+      fs.rmSync(latestPath, { force: true });
+    }
+  } catch { /* ignore stale latest.json cleanup errors */ }
+}
+
+function runVerificationCommand(projectPath, testCmd) {
+  if (!testCmd) {
+    const res = spawn.sync('npm', ['test'], { cwd: projectPath, stdio: 'inherit', timeout: 120000 });
+    return { passed: res.status === 0, code: res.status };
+  }
+  const tokens = testCmd.match(/"[^"]*"|'[^']*'|\S+/g) || [];
+  const hasShellSyntax = /[&|;<>]/.test(testCmd);
+  if (hasShellSyntax || tokens.length === 0) {
+    const res = spawn.sync(testCmd, [], { cwd: projectPath, stdio: 'inherit', shell: true, timeout: 120000 });
+    return { passed: res.status === 0, code: res.status };
+  }
+  const [bin, ...args] = tokens.map(t => t.replace(/^["']|["']$/g, ''));
+  const res = spawn.sync(bin, args, { cwd: projectPath, stdio: 'inherit', timeout: 120000 });
+  return { passed: res.status === 0, code: res.status };
+}
+
+module.exports = { runFix, runFixUndo, runVerificationCommand };

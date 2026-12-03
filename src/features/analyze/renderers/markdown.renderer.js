@@ -3,6 +3,16 @@
 // FT-03: Markdown output for pull request comments and $GITHUB_STEP_SUMMARY.
 // A short table of findings and the score, not the full --deep report.
 
+function formatPackageContext(issue) {
+  const tags = [];
+  if (issue.metadata?.scope) tags.push(issue.metadata.scope);
+  if (typeof issue.metadata?.direct === 'boolean') {
+    tags.push(issue.metadata.direct ? 'direct' : 'transitive');
+  }
+  if (issue.metadata?.unused && issue.type !== 'unused') tags.push('unused');
+  return tags.length > 0 ? ` (${tags.join(', ')})` : '';
+}
+
 function renderMarkdownOutput(issues, metadata) {
   const lines = [];
   const score = typeof metadata.healthScore === 'number' ? metadata.healthScore.toFixed(1) : 'n/a';
@@ -28,12 +38,29 @@ function renderMarkdownOutput(issues, metadata) {
     lines.push('|---|---|---|---|---|');
     top.forEach(issue => {
       const pkg = `${issue.name || 'unknown'}@${issue.version || 'unknown'}`;
+      const context = formatPackageContext(issue);
       const message = (issue.message || '').replace(/\|/g, '\\|');
       const fix = (issue.fix || '').replace(/\|/g, '\\|');
-      lines.push(`| ${issue.severity || ''} | \`${pkg}\` | ${issue.type || ''} | ${message} | ${fix} |`);
+      lines.push(`| ${issue.severity || ''} | \`${pkg}\`${context} | ${issue.type || ''} | ${message} | ${fix} |`);
     });
     if (issues.length > top.length) lines.push('');
     if (issues.length > top.length) lines.push(`_...and ${issues.length - top.length} more. Run \`devcompass analyze --deep\` for the full report._`);
+
+    const withPaths = top.filter(i => Array.isArray(i.metadata?.via) && i.metadata.via.length > 0);
+    const overrides = Object.assign({}, ...top.map(i => i.metadata?.overrideSuggestion).filter(Boolean));
+    if (withPaths.length > 0 || Object.keys(overrides).length > 0) {
+      lines.push('');
+      lines.push('### Dependency paths & suggested overrides');
+      withPaths.slice(0, 10).forEach(issue => {
+        lines.push(`- \`${issue.name}@${issue.version}\`: ${issue.metadata.via.join(' | ')}`);
+      });
+      if (Object.keys(overrides).length > 0) {
+        lines.push('');
+        lines.push('```json');
+        lines.push(JSON.stringify({ overrides }, null, 2));
+        lines.push('```');
+      }
+    }
   }
 
   lines.push('');

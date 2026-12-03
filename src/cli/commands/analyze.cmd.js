@@ -17,7 +17,7 @@ module.exports = function registerAnalyzeCommand(program) {
     .option('-p, --path <path>', 'Project path', process.cwd())
     .option('--deep', 'Show detailed analysis (all issues)')
     .option('--json', 'Output results as JSON (shorthand for --format json)')
-    .option('--format <format>', 'Output format: console, json, sarif, markdown')
+    .option('--format <format>', 'Output format: console, json, sarif, markdown, cyclonedx')
     .option('--fail-on <level>', 'Exit 1 if any finding is at or above this severity: critical, high, medium, low — or kev for known-exploited vulnerabilities only')
     .option('--fail-on-license <licenses>', 'Exit 1 if any installed package uses one of these licenses (comma-separated SPDX ids, e.g. GPL-3.0,AGPL-3.0)')
     .option('--only-direct', 'Policy gates ignore packages not declared in package.json')
@@ -40,8 +40,8 @@ module.exports = function registerAnalyzeCommand(program) {
           options.ciThreshold = threshold;
         }
         const format = options.format || (options.json ? 'json' : null);
-        if (format && !['console', 'json', 'sarif', 'markdown'].includes(format)) {
-          console.error(chalk.red('\n❌ --format must be one of: console, json, sarif, markdown\n'));
+        if (format && !['console', 'json', 'sarif', 'markdown', 'cyclonedx'].includes(format)) {
+          console.error(chalk.red('\n❌ --format must be one of: console, json, sarif, markdown, cyclonedx\n'));
           process.exit(EXIT_ERROR);
         }
 

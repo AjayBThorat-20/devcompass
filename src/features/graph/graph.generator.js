@@ -2,7 +2,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const { resolveInLockfile } = require('../../core/graph');
+const { resolveInLockfile, loadDependencyGraph } = require('../../core/graph');
 const logger = require('../../shared/utils/logger').default;
 
 const MAX_GRAPH_NODES = 500;
@@ -57,7 +57,16 @@ class GraphGenerator {
     const ancestorPath = new Set([rootNode.id]);
     this.nodesById.set(rootNode.id, rootNode);
 
-    this.buildTree(rootNode, deps, nodes, links, ancestorPath, 0, maxDepth, 0, '');
+    if (this.packageLock) {
+      this.buildTree(rootNode, deps, nodes, links, ancestorPath, 0, maxDepth, 0, '');
+    } else {
+      const graph = await loadDependencyGraph(this.projectPath);
+      if (graph && !graph.incomplete && graph.nodes?.size > 0) {
+        this.buildTreeFromCoreGraph(rootNode, graph, nodes, links, maxDepth, includeDevDeps);
+      } else {
+        this.buildTree(rootNode, deps, nodes, links, ancestorPath, 0, maxDepth, 0, '');
+      }
+    }
 
     if (this.analysisResults) this.enrichNodesWithAnalysisSinglePass(nodes);
 
@@ -136,6 +145,49 @@ class GraphGenerator {
         ancestorPath.add(nodeId);
         this.buildTree(node, declaredDeps, nodes, links, ancestorPath, currentDepth + 1, maxDepth, stackDepth + 1, resolvedKey || '');
         ancestorPath.delete(nodeId);
+      }
+    }
+  }
+
+  buildTreeFromCoreGraph(rootNode, graph, nodes, links, maxDepth, includeDevDeps) {
+    const adj = new Map();
+    for (const [fromId, toId] of graph.edges || []) {
+      if (!adj.has(fromId)) adj.set(fromId, []);
+      adj.get(fromId).push(toId);
+    }
+
+    const queue = [{ parentId: rootNode.id, edgeKey: 'root', depth: 0 }];
+    while (queue.length > 0) {
+      const { parentId, edgeKey, depth } = queue.shift();
+      if (depth >= maxDepth) continue;
+      for (const targetId of adj.get(edgeKey) || []) {
+        const gNode = graph.nodes.get(targetId);
+        if (!gNode) continue;
+        if (!includeDevDeps && gNode.dev) continue;
+
+        if (this.nodesById.has(gNode.id)) {
+          links.push({ source: parentId, target: gNode.id, type: 'normal', depth: depth + 1 });
+          continue;
+        }
+        const node = {
+          id: gNode.id,
+          name: gNode.name,
+          version: gNode.version,
+          versionRange: gNode.version,
+          type: 'dependency',
+          depth: depth + 1,
+          dependencies: [],
+          healthScore: 8,
+          issues: [],
+          isVulnerable: false,
+          isDeprecated: false,
+          isOutdated: false,
+          isUnused: false
+        };
+        nodes.push(node);
+        this.nodesById.set(gNode.id, node);
+        links.push({ source: parentId, target: gNode.id, type: 'normal', depth: depth + 1 });
+        queue.push({ parentId: gNode.id, edgeKey: gNode.id, depth: depth + 1 });
       }
     }
   }

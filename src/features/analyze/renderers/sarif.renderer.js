@@ -4,6 +4,9 @@
 // pull requests (`devcompass analyze --format sarif > devcompass.sarif`,
 // then upload with github/codeql-action/upload-sarif).
 
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
 const { version } = require('../../../../package.json');
 
 // Keyed by the base rule id (before any "/subtype", e.g. "outdated/major" ->
@@ -19,6 +22,9 @@ const RULE_DESCRIPTIONS = {
 };
 
 const SEVERITY_TO_LEVEL = { CRITICAL: 'error', HIGH: 'error', MEDIUM: 'warning', LOW: 'note' };
+const SEVERITY_RANK = { LOW: 1, MEDIUM: 2, HIGH: 3, CRITICAL: 4 };
+const SEVERITY_TO_SECURITY_SCORE = { CRITICAL: 9.5, HIGH: 7.5, MEDIUM: 5.0, LOW: 2.0 };
+const LOCKFILE_CANDIDATES = ['package-lock.json', 'pnpm-lock.yaml', 'yarn.lock', 'bun.lock', 'bun.lockb'];
 
 function ruleFor(issue) {
   // Prefer the finding model's own ruleId (AR-03); fall back to a
@@ -32,40 +38,197 @@ function ruleFor(issue) {
   return { id, name: description.name, text: description.text };
 }
 
+function securityScoreForIssue(issue) {
+  if (issue.type === 'security' && typeof issue.score === 'number' && issue.score > 0 && issue.score <= 10) {
+    return issue.score;
+  }
+  return SEVERITY_TO_SECURITY_SCORE[issue.severity] ?? 5.0;
+}
+
+function escapeRegExp(str) {
+  return String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function readLinesIfExists(filePath) {
+  try {
+    if (!fs.existsSync(filePath)) return null;
+    return fs.readFileSync(filePath, 'utf8').split(/\r?\n/);
+  } catch {
+    return null;
+  }
+}
+
+function findPackageJsonLine(lines, packageName) {
+  if (!lines) return null;
+  const escaped = escapeRegExp(packageName);
+  const depSectionPattern = /^\s*"(?:dependencies|devDependencies|optionalDependencies|peerDependencies|overrides)"\s*:\s*\{/;
+  const keyPattern = new RegExp(`^\\s*"${escaped}"\\s*:`);
+  let inDepSection = false;
+  let depth = 0;
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (!inDepSection) {
+      if (depSectionPattern.test(line)) {
+        inDepSection = true;
+        depth = (line.match(/\{/g) || []).length - (line.match(/\}/g) || []).length;
+        if (depth <= 0) inDepSection = false;
+      }
+      continue;
+    }
+
+    if (keyPattern.test(line)) return i + 1;
+    depth += (line.match(/\{/g) || []).length - (line.match(/\}/g) || []).length;
+    if (depth <= 0) inDepSection = false;
+  }
+  return null;
+}
+
+function findLockfileLine(lines, lockName, packageName, version) {
+  if (!lines) return null;
+  const escapedPkg = escapeRegExp(packageName);
+  const escapedVer = version && version !== 'unknown' ? escapeRegExp(version) : null;
+
+  if (lockName === 'package-lock.json') {
+    const pathPattern = new RegExp(`"node_modules/${escapedPkg}"\\s*:`);
+    const verPattern = escapedVer ? new RegExp(`"version"\\s*:\\s*"${escapedVer}"`) : null;
+    let firstMatch = null;
+    for (let i = 0; i < lines.length; i++) {
+      if (!pathPattern.test(lines[i])) continue;
+      if (!firstMatch) firstMatch = i + 1;
+      if (!verPattern) return i + 1;
+      for (let j = i + 1; j < Math.min(i + 8, lines.length); j++) {
+        if (verPattern.test(lines[j])) return i + 1;
+        if (lines[j].includes('}')) break;
+      }
+    }
+    return firstMatch;
+  }
+
+  const exactIdPattern = escapedVer ? new RegExp(`${escapedPkg}@[^\\s"']*${escapedVer}`) : null;
+  const namePattern = new RegExp(`["'/\\s]${escapedPkg}[@"':\\s]`);
+  let fallback = null;
+  for (let i = 0; i < lines.length; i++) {
+    if (exactIdPattern && exactIdPattern.test(lines[i])) return i + 1;
+    if (!fallback && namePattern.test(lines[i])) fallback = i + 1;
+  }
+  return fallback;
+}
+
+function createLocationResolver(projectPath) {
+  const pkgLines = projectPath ? readLinesIfExists(path.join(projectPath, 'package.json')) : null;
+  let lockFileName = 'package-lock.json';
+  let lockLines = null;
+
+  if (projectPath) {
+    for (const candidate of LOCKFILE_CANDIDATES) {
+      const candidatePath = path.join(projectPath, candidate);
+      if (fs.existsSync(candidatePath)) {
+        lockFileName = candidate;
+        lockLines = candidate === 'bun.lockb' ? null : readLinesIfExists(candidatePath);
+        break;
+      }
+    }
+  }
+
+  return (issue) => {
+    const name = issue.name || 'unknown';
+    const version = issue.version || 'unknown';
+
+    if (projectPath) {
+      const lockLine = findLockfileLine(lockLines, lockFileName, name, version);
+      // Direct manifest line takes priority for direct issues when present,
+      // while nested/transitive findings resolve to the exact lockfile entry.
+      const pkgLine = findPackageJsonLine(pkgLines, name);
+      if (pkgLine && issue.metadata?.direct !== false) {
+        return { artifactLocation: { uri: 'package.json' }, region: { startLine: pkgLine } };
+      }
+      if (lockLine) {
+        return { artifactLocation: { uri: lockFileName }, region: { startLine: lockLine } };
+      }
+      if (pkgLine) {
+        return { artifactLocation: { uri: 'package.json' }, region: { startLine: pkgLine } };
+      }
+    }
+
+    return { artifactLocation: { uri: lockFileName } };
+  };
+}
+
 function buildRules(issues) {
   const byId = new Map();
   issues.forEach(issue => {
     const rule = ruleFor(issue);
-    if (!byId.has(rule.id)) byId.set(rule.id, { id: rule.id, name: rule.name, shortDescription: { text: rule.text } });
+    const sev = issue.severity || 'MEDIUM';
+    const score = securityScoreForIssue(issue);
+    if (!byId.has(rule.id)) {
+      byId.set(rule.id, {
+        rule,
+        maxRank: SEVERITY_RANK[sev] || 2,
+        maxSeverity: sev,
+        maxScore: score
+      });
+    } else {
+      const entry = byId.get(rule.id);
+      if ((SEVERITY_RANK[sev] || 0) > entry.maxRank) {
+        entry.maxRank = SEVERITY_RANK[sev];
+        entry.maxSeverity = sev;
+      }
+      if (score > entry.maxScore) entry.maxScore = score;
+    }
   });
-  return Array.from(byId.values());
+
+  return Array.from(byId.values()).map(({ rule, maxSeverity, maxScore }) => ({
+    id: rule.id,
+    name: rule.name,
+    shortDescription: { text: rule.text },
+    defaultConfiguration: { level: SEVERITY_TO_LEVEL[maxSeverity] || 'warning' },
+    properties: {
+      tags: rule.id === 'vuln' || rule.id === 'typosquat' ? ['security', 'dependencies'] : ['dependencies'],
+      'security-severity': maxScore.toFixed(1)
+    }
+  }));
 }
 
-function buildResult(issue) {
+function buildFingerprint(ruleId, issue, uri) {
+  const advisories = Array.isArray(issue.advisoryIds) ? [...issue.advisoryIds].sort().join(',') : '';
+  const payload = `${ruleId}|${issue.name || 'unknown'}|${advisories}|${uri}`;
+  return crypto.createHash('sha256').update(payload).digest('hex').slice(0, 32);
+}
+
+function buildResult(issue, resolveLocation) {
   const rule = ruleFor(issue);
   const level = SEVERITY_TO_LEVEL[issue.severity] || 'warning';
-  const location = `${issue.name || 'unknown'}@${issue.version || 'unknown'}`;
+  const pkgLabel = `${issue.name || 'unknown'}@${issue.version || 'unknown'}`;
+  const physicalLocation = resolveLocation(issue);
+  const uri = physicalLocation.artifactLocation.uri;
 
   return {
     ruleId: rule.id,
     level,
-    message: { text: `${location}: ${issue.message || rule.name}${issue.risk ? ` — ${issue.risk}` : ''}` },
-    // DevCompass doesn't (yet) resolve a finding to a specific file/line —
-    // package-lock.json is the closest real artifact every npm project has.
-    locations: [{ physicalLocation: { artifactLocation: { uri: 'package-lock.json' } } }],
+    message: { text: `${pkgLabel}: ${issue.message || rule.name}${issue.risk ? ` — ${issue.risk}` : ''}` },
+    locations: [{ physicalLocation }],
+    partialFingerprints: {
+      'primaryLocationLineHash/v1': buildFingerprint(rule.id, issue, uri)
+    },
     properties: {
       severity: issue.severity,
+      securitySeverity: securityScoreForIssue(issue).toFixed(1),
       type: issue.type,
       confidence: issue.confidence,
       safeFix: !!issue.safeFix,
       advisoryIds: issue.advisoryIds || [],
       knownExploited: !!issue.metadata?.knownExploited,
-      epssScore: issue.metadata?.epssScore ?? null
+      epssScore: issue.metadata?.epssScore ?? null,
+      direct: issue.metadata?.direct ?? null,
+      devOnly: issue.metadata?.devOnly ?? null,
+      via: issue.metadata?.via || []
     }
   };
 }
 
-function renderSarifOutput(issues, metadata) {
+function renderSarifOutput(issues, metadata = {}) {
+  const resolveLocation = createLocationResolver(metadata?.projectPath || null);
   const sarif = {
     version: '2.1.0',
     $schema: 'https://json.schemastore.org/sarif-2.1.0.json',
@@ -78,7 +241,7 @@ function renderSarifOutput(issues, metadata) {
           rules: buildRules(issues)
         }
       },
-      results: issues.map(buildResult)
+      results: issues.map(issue => buildResult(issue, resolveLocation))
     }]
   };
   console.log(JSON.stringify(sarif, null, 2));
