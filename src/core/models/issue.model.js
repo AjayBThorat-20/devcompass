@@ -21,6 +21,7 @@ function buildRuleId({ type, source, metadata }) {
     if (source === 'Typosquat') return 'typosquat';
     if (source === 'ScriptScanner') return 'suspicious-script';
     if (source === 'ManifestSource') return 'unpinned-source';
+    if (source === 'SupplyChain') return metadata?.signalType || 'supply-chain';
     return 'vuln';
   }
   if (type === 'outdated') return metadata?.updateType ? `outdated/${metadata.updateType}` : 'outdated';

@@ -4,9 +4,9 @@ const { NPMExecutor } = require('./npm.executor');
 const logger = require('../../../shared/utils/logger').default;
 
 class FixExecutor {
-  constructor(projectPath) {
+  constructor(projectPath, options = {}) {
     this.projectPath = projectPath;
-    this.npmExecutor = new NPMExecutor(projectPath);
+    this.npmExecutor = new NPMExecutor(projectPath, options);
     this.results = { successful: [], failed: [], skipped: [] };
   }
 

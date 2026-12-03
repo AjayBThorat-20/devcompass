@@ -5,7 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const logger = require('../../../shared/utils/logger').default;
 
-async function collectSecurityData(projectPath, packageJson = null, graph = null) {
+async function collectSecurityData(projectPath, packageJson = null, graph = null, { useCache = true } = {}) {
   try {
     if (!packageJson) {
       const packageJsonPath = path.join(projectPath, 'package.json');
@@ -17,7 +17,7 @@ async function collectSecurityData(projectPath, packageJson = null, graph = null
       ...(packageJson.optionalDependencies || {}),
       ...(packageJson.devDependencies || {})
     };
-    const result = await analyzeSupplyChain(projectPath, dependencies, { graph, packageJson });
+    const result = await analyzeSupplyChain(projectPath, dependencies, { graph, packageJson, useCache });
     const warnings = result.warnings || [];
     if (result.incomplete) {
       warnings.incomplete = true;

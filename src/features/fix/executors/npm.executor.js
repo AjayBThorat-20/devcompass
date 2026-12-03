@@ -3,22 +3,68 @@
 const fs = require('fs');
 const path = require('path');
 const { sanitizePackageName, sanitizeVersion } = require('../../../shared/utils/package-sanitizer');
-const { runNpm } = require('../../../shared/utils/run-npm');
+const { runPackageManager } = require('../../../shared/utils/run-npm');
+const { detectPackageManager } = require('../../../core/graph');
+
+const PM_COMMANDS = {
+  npm: {
+    bin: 'npm',
+    install: () => ['install'],
+    update: (pkg, ver) => ['install', `${pkg}@${ver}`],
+    remove: (pkg) => ['uninstall', pkg],
+    overrideField: 'overrides'
+  },
+  pnpm: {
+    bin: 'pnpm',
+    install: () => ['install'],
+    update: (pkg, ver) => ['add', `${pkg}@${ver}`],
+    remove: (pkg) => ['remove', pkg],
+    overrideField: 'pnpm.overrides'
+  },
+  yarn: {
+    bin: 'yarn',
+    install: () => ['install'],
+    update: (pkg, ver) => ['add', `${pkg}@${ver}`],
+    remove: (pkg) => ['remove', pkg],
+    overrideField: 'resolutions'
+  },
+  bun: {
+    bin: 'bun',
+    install: () => ['install'],
+    update: (pkg, ver) => ['add', `${pkg}@${ver}`],
+    remove: (pkg) => ['remove', pkg],
+    overrideField: 'overrides'
+  }
+};
+
+function applyManifestOverride(pkg, overrideField, packageName, spec) {
+  if (overrideField === 'pnpm.overrides') {
+    pkg.pnpm = pkg.pnpm && typeof pkg.pnpm === 'object' ? { ...pkg.pnpm } : {};
+    pkg.pnpm.overrides = pkg.pnpm.overrides && typeof pkg.pnpm.overrides === 'object' ? { ...pkg.pnpm.overrides } : {};
+    pkg.pnpm.overrides[packageName] = spec;
+    return;
+  }
+  pkg[overrideField] = pkg[overrideField] && typeof pkg[overrideField] === 'object' ? { ...pkg[overrideField] } : {};
+  pkg[overrideField][packageName] = spec;
+}
 
 class NPMExecutor {
-  constructor(projectPath) {
+  constructor(projectPath, { packageManager = null, commandRunner = null } = {}) {
     this.projectPath = projectPath;
+    this.packageManager = packageManager || detectPackageManager(projectPath) || 'npm';
+    this.pmConfig = PM_COMMANDS[this.packageManager] || PM_COMMANDS.npm;
+    this._run = commandRunner || ((args) => runPackageManager(this.pmConfig.bin, args, { cwd: this.projectPath, timeout: 60000 }));
   }
 
   executeUpdate(packageName, version) {
     try {
       const safePackageName = sanitizePackageName(packageName);
       const safeVersion = sanitizeVersion(version);
-      // No shell involved (cross-spawn resolves npm/npm.cmd itself), so
+      // No shell involved (cross-spawn resolves pm binary directly), so
       // shell interpretation of the package spec is impossible by
       // construction, independent of the sanitizer above.
-      runNpm(['install', `${safePackageName}@${safeVersion}`], { cwd: this.projectPath, timeout: 60000 });
-      return { success: true, package: packageName, version };
+      this._run(this.pmConfig.update(safePackageName, safeVersion));
+      return { success: true, package: packageName, version, packageManager: this.pmConfig.bin };
     } catch (error) {
       return { success: false, package: packageName, error: error.message };
     }
@@ -27,8 +73,8 @@ class NPMExecutor {
   executeRemove(packageName) {
     try {
       const safePackageName = sanitizePackageName(packageName);
-      runNpm(['uninstall', safePackageName], { cwd: this.projectPath, timeout: 60000 });
-      return { success: true, package: packageName };
+      this._run(this.pmConfig.remove(safePackageName));
+      return { success: true, package: packageName, packageManager: this.pmConfig.bin };
     } catch (error) {
       return { success: false, package: packageName, error: error.message };
     }
@@ -64,11 +110,17 @@ class NPMExecutor {
       const safeVersion = sanitizeVersion(cleanVer);
       const pkgPath = path.join(this.projectPath, 'package.json');
       const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
-      pkg.overrides = pkg.overrides && typeof pkg.overrides === 'object' ? { ...pkg.overrides } : {};
-      pkg.overrides[safePackageName] = `>=${safeVersion}`;
+      const spec = `>=${safeVersion}`;
+      applyManifestOverride(pkg, this.pmConfig.overrideField, safePackageName, spec);
       fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + '\n', 'utf8');
-      runNpm(['install'], { cwd: this.projectPath, timeout: 60000 });
-      return { success: true, package: packageName, version: `>=${safeVersion}` };
+      this._run(this.pmConfig.install());
+      return {
+        success: true,
+        package: packageName,
+        version: spec,
+        overrideField: this.pmConfig.overrideField,
+        packageManager: this.pmConfig.bin
+      };
     } catch (error) {
       return { success: false, package: packageName, error: error.message };
     }
@@ -77,9 +129,7 @@ class NPMExecutor {
   getInstalledVersion(packageName) {
     // Uses Node's own module resolution (walks up node_modules the same way
     // require() does) instead of only checking the flat top-level path, so
-    // hoisting differences / nested-only installs are still found. A false
-    // null here means executeReplace can't roll back a failed replacement,
-    // leaving the project with neither the old nor the new package installed.
+    // hoisting differences / nested-only installs are still found.
     try {
       const resolvedPkgJsonPath = require.resolve(`${packageName}/package.json`, { paths: [this.projectPath] });
       const installed = JSON.parse(fs.readFileSync(resolvedPkgJsonPath, 'utf8'));
@@ -89,4 +139,4 @@ class NPMExecutor {
   }
 }
 
-module.exports = { NPMExecutor };
+module.exports = { NPMExecutor, PM_COMMANDS, applyManifestOverride };

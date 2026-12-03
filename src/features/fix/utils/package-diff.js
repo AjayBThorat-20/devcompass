@@ -2,6 +2,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const { detectPackageManager } = require('../../../core/graph');
 
 const DEPENDENCY_FIELDS = ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies'];
 
@@ -41,12 +42,17 @@ function buildDiffEntries(actions, projectPath) {
     if (!['update', 'remove', 'replace', 'override'].includes(action.action)) continue;
 
     if (action.action === 'override') {
-      const existingOverride = pkgJson?.overrides && typeof pkgJson.overrides === 'object'
-        ? pkgJson.overrides[action.package]
+      const pm = detectPackageManager(projectPath) || 'npm';
+      const overrideField = pm === 'pnpm' ? 'pnpm.overrides' : pm === 'yarn' ? 'resolutions' : 'overrides';
+      const overrideMap = pm === 'pnpm'
+        ? pkgJson?.pnpm?.overrides
+        : pkgJson?.[overrideField];
+      const existingOverride = overrideMap && typeof overrideMap === 'object'
+        ? overrideMap[action.package]
         : null;
       const targetSpec = `>=${action.targetVersion}`;
       entries.push({
-        field: 'overrides',
+        field: overrideField,
         package: action.package,
         removed: existingOverride ? `"${action.package}": "${existingOverride}"` : null,
         added: `"${action.package}": "${targetSpec}"`

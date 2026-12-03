@@ -42,12 +42,60 @@ function isCacheValid(cachePath) {
   } catch (error) { return false; }
 }
 
+function extractSupplyChainMetadata(data, latest) {
+  const versionMap = data.versions || {};
+  const timeMap = data.time || {};
+  const versionKeys = Object.keys(versionMap).filter(v => timeMap[v]);
+  versionKeys.sort((a, b) => new Date(timeMap[a]).getTime() - new Date(timeMap[b]).getTime());
+
+  const latestKey = latest && versionMap[latest] ? latest : versionKeys[versionKeys.length - 1];
+  const latestMeta = latestKey ? versionMap[latestKey] : null;
+  const latestIdx = latestKey ? versionKeys.indexOf(latestKey) : -1;
+  const prevKey = latestIdx > 0 ? versionKeys[latestIdx - 1] : (versionKeys.length >= 2 ? versionKeys[versionKeys.length - 2] : null);
+  const prevMeta = prevKey && prevKey !== latestKey ? versionMap[prevKey] : null;
+
+  const latestPublisher = latestMeta?._npmUser?.name || null;
+  const priorPublishers = [];
+  for (const vKey of versionKeys) {
+    if (vKey === latestKey) continue;
+    const pub = versionMap[vKey]?._npmUser?.name;
+    if (pub && !priorPublishers.includes(pub)) priorPublishers.push(pub);
+  }
+
+  const latestSize = typeof latestMeta?.dist?.unpackedSize === 'number' ? latestMeta.dist.unpackedSize : null;
+  const prevSize = typeof prevMeta?.dist?.unpackedSize === 'number' ? prevMeta.dist.unpackedSize : null;
+  const sizeJumpBytes = latestSize !== null && prevSize !== null ? latestSize - prevSize : 0;
+  const sizeJumpRatio = latestSize !== null && prevSize !== null && prevSize >= 5000
+    ? Number((latestSize / prevSize).toFixed(2))
+    : null;
+
+  return {
+    latestPublisher,
+    previousPublishers: priorPublishers.slice(-5),
+    maintainerTransfer: !!(latestPublisher && priorPublishers.length > 0 && !priorPublishers.includes(latestPublisher)),
+    latestPublishedAt: latestKey ? (timeMap[latestKey] || timeMap.modified || null) : (timeMap.modified || null),
+    hasProvenance: !!(latestMeta?.dist?.attestations),
+    unpackedSize: latestSize,
+    prevUnpackedSize: prevSize,
+    sizeJumpRatio,
+    sizeJumpBytes
+  };
+}
+
 function minimizePackageData(data) {
   if (!data) return null;
   const latest = data['dist-tags']?.latest;
   // `versions` lets the outdated check work out what a declared range would
   // actually install (the highest version satisfying it), not just "latest".
-  return { name: data.name, version: latest || data.version, versions: Object.keys(data.versions || {}), license: data.license, time: { modified: data.time?.modified, [latest || data.version]: data.time?.[latest || data.version] }, deprecated: data.deprecated };
+  return {
+    name: data.name,
+    version: latest || data.version,
+    versions: Object.keys(data.versions || {}),
+    license: data.license,
+    time: { modified: data.time?.modified, [latest || data.version]: data.time?.[latest || data.version] },
+    deprecated: data.deprecated,
+    supplyChain: extractSupplyChainMetadata(data, latest || data.version)
+  };
 }
 
 function readFromDiskCache(packageName) {
@@ -148,4 +196,4 @@ function getCacheStats() {
   return { memoryCount: memoryCache.size, diskCount, diskSizeMB: (diskSize / (1024 * 1024)).toFixed(2), cacheDir: dir };
 }
 
-module.exports = { fetchPackage, fetchBatch, clearCache, getCacheStats };
+module.exports = { fetchPackage, fetchBatch, clearCache, getCacheStats, minimizePackageData };

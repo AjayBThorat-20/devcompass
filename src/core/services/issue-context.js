@@ -6,6 +6,19 @@
 
 const { findPaths } = require('../graph/why');
 
+const BUILD_TOOL_NAMES = new Set([
+  'vite', 'webpack', 'webpack-cli', 'rollup', 'esbuild', 'parcel', 'turbo',
+  'typescript', 'tsup', 'tsx', 'ts-node', 'postcss', 'tailwindcss', 'sass',
+  'less', 'eslint', 'prettier', 'jest', 'vitest', 'mocha', 'chai', 'swc'
+]);
+
+function isBuildToolName(pkgName) {
+  if (!pkgName || typeof pkgName !== 'string') return false;
+  if (BUILD_TOOL_NAMES.has(pkgName)) return true;
+  return /^(@babel|@swc|@rollup|@vitejs|@typescript-eslint)\//.test(pkgName)
+    || /^(vite-plugin-|rollup-plugin-|webpack-|babel-|eslint-plugin-|eslint-config-)/.test(pkgName);
+}
+
 function extractOverrideVersion(issue) {
   if (!issue || issue.type !== 'security' || !issue.fix) return null;
   const match = String(issue.fix).match(/(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)/);
@@ -59,15 +72,22 @@ function enrichIssuesWithGraphContext(issues, { graph = null, packageJson = {} }
       optional = inOpt && !inProd;
     }
 
-    const unused = unusedNames.has(issue.name);
-    const scope = devOnly ? 'dev-only' : optional ? 'optional' : 'prod';
-
     let via = [];
     if (usableGraph && !direct && matchedNodes.length > 0) {
       const primaryNode = matchedNodes[0];
       const paths = findPaths(graph.edges || [], primaryNode.id);
       via = paths.slice(0, 2).map(trail => trail.slice(1).join(' -> ')).filter(Boolean);
     }
+
+    const viaBuildTool = via.some(chain => {
+      const topDep = chain.split(' -> ')[0];
+      const nameOnly = topDep ? topDep.replace(/@[^@]+$/, '') : '';
+      return isBuildToolName(nameOnly);
+    });
+    const buildOnly = !!devOnly && (isBuildToolName(issue.name) || viaBuildTool);
+
+    const unused = unusedNames.has(issue.name);
+    const scope = buildOnly ? 'build-only' : devOnly ? 'dev-only' : optional ? 'optional' : 'prod';
 
     let overrideSuggestion = null;
     if (!direct && issue.type === 'security') {
@@ -79,6 +99,7 @@ function enrichIssuesWithGraphContext(issues, { graph = null, packageJson = {} }
       ...(issue.metadata || {}),
       direct,
       devOnly,
+      ...(buildOnly ? { buildOnly: true } : {}),
       optional,
       unused,
       scope,

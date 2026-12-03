@@ -1,7 +1,8 @@
 // src/features/security/supply-chain.analyzer.js
 
 const dynamicSecurity = require('../quality/dynamic-security.service');
-const { scanInstallScripts, scanManifestSources } = require('./script-scanner');
+const registryClient = require('../../shared/services/registry-client');
+const { scanInstallScripts, scanManifestSources, scanRegistrySignals } = require('./script-scanner');
 const logger = require('../../shared/utils/logger').default;
 
 const TRUSTED_PACKAGES = new Set([
@@ -29,7 +30,7 @@ function isNonBreakingFix(fixAvailable) {
 
 async function analyzeSupplyChain(projectPath, dependencies = {}, options = {}) {
   const packages = Object.keys(dependencies || {});
-  const { graph = null, packageJson = null } = options;
+  const { graph = null, packageJson = null, useCache = true, registryData = null } = options;
   const manifestSourceWarnings = scanManifestSources(packageJson || { dependencies });
   const installScriptWarnings = scanInstallScripts(projectPath, graph, dependencies);
   const localWarnings = [...manifestSourceWarnings, ...installScriptWarnings];
@@ -40,7 +41,10 @@ async function analyzeSupplyChain(projectPath, dependencies = {}, options = {}) 
       typosquatting: 0,
       vulnerabilities: 0,
       suspiciousScripts: installScriptWarnings.length,
-      unpinnedSources: manifestSourceWarnings.length
+      unpinnedSources: manifestSourceWarnings.length,
+      maintainerTransfers: 0,
+      sizeJumps: 0,
+      provenanceVerified: 0
     }
   };
 
@@ -48,6 +52,24 @@ async function analyzeSupplyChain(projectPath, dependencies = {}, options = {}) 
 
   try {
     const warnings = [...localWarnings];
+    let provenanceVerified = 0;
+
+    let pkgRegistryMap = registryData;
+    if (!pkgRegistryMap) {
+      try {
+        pkgRegistryMap = await registryClient.fetchBatch(packages, useCache);
+      } catch (err) {
+        logger.debug('[supply-chain] Registry supply-chain check skipped:', err.message);
+        pkgRegistryMap = new Map();
+      }
+    }
+
+    if (pkgRegistryMap instanceof Map && pkgRegistryMap.size > 0) {
+      for (const pkgMeta of pkgRegistryMap.values()) {
+        if (pkgMeta?.supplyChain?.hasProvenance) provenanceVerified++;
+      }
+      warnings.push(...scanRegistrySignals(pkgRegistryMap));
+    }
 
     // A one-character name match is only reported when npm's download
     // counts back it up (see checkTyposquattingRisk). Install scripts are
@@ -107,6 +129,9 @@ async function analyzeSupplyChain(projectPath, dependencies = {}, options = {}) 
         vulnerabilities: auditResult.summary?.total || 0,
         suspiciousScripts: installScriptWarnings.length,
         unpinnedSources: manifestSourceWarnings.length,
+        maintainerTransfers: warnings.filter(w => w.type === 'maintainer-transfer').length,
+        sizeJumps: warnings.filter(w => w.type === 'tarball-size-jump').length,
+        provenanceVerified,
         critical: auditResult.summary?.critical || 0,
         high: auditResult.summary?.high || 0
       },

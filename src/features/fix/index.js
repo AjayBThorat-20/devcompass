@@ -5,7 +5,7 @@ const path = require('path');
 const readline = require('readline');
 const chalk = require('chalk');
 const spawn = require('cross-spawn');
-const { runNpm } = require('../../shared/utils/run-npm');
+const { runPackageManager } = require('../../shared/utils/run-npm');
 const { createFixPlan, selectActions } = require('./planners/fix.planner');
 const { BackupExecutor } = require('./executors/backup.executor');
 const { FixExecutor } = require('./executors/fix.executor');
@@ -42,12 +42,7 @@ async function runFix(options = {}) {
   } = options;
 
   try {
-    if (!dryRun && !preview) {
-      const pm = detectPackageManager(projectPath);
-      if (pm && pm !== 'npm') {
-        throw new Error(`Project uses ${pm} (${pm} lockfile detected). Automatic \`devcompass fix\` only supports npm projects right now — run \`${pm}\` manually.`);
-      }
-    }
+    const packageManager = detectPackageManager(projectPath) || 'npm';
 
     const analyzeFn = analyzeOverride || runAnalyze;
     const analysisResult = await analyzeFn({ projectPath, mode: 'silent', silent: true, json: false, saveHistory: false });
@@ -100,11 +95,13 @@ async function runFix(options = {}) {
       fixSession = new FixSessionManager(projectPath);
       fixSession.start({ mode, migrateSyntax: migrateSyntaxEnabled, verify });
       fixSession.snapshotFile(path.join(projectPath, 'package.json'));
-      const lockPath = path.join(projectPath, 'package-lock.json');
-      if (fs.existsSync(lockPath)) fixSession.snapshotFile(lockPath);
+      for (const lockName of ['package-lock.json', 'pnpm-lock.yaml', 'yarn.lock', 'bun.lock']) {
+        const lockPath = path.join(projectPath, lockName);
+        if (fs.existsSync(lockPath)) fixSession.snapshotFile(lockPath);
+      }
     }
 
-    const executor = executorOverride || new FixExecutor(projectPath);
+    const executor = executorOverride || new FixExecutor(projectPath, { packageManager });
     const progress = new ProgressRenderer();
     progress.start(actions.length);
 
@@ -145,12 +142,12 @@ async function runFix(options = {}) {
     const npmSucceeded = executor.getResults().successful.length > 0;
     if (verify && (npmSucceeded || migratedCount > 0)) {
       fixSession.finalize();
-      const verifyLabel = testCmd || 'npm test';
+      const verifyLabel = testCmd || `${packageManager} test`;
       console.log(chalk.cyan(`\n🧪 Verifying fixes with \`${verifyLabel}\`...`));
 
       const verifyOutcome = verifyRunner
         ? await verifyRunner(projectPath, testCmd)
-        : runVerificationCommand(projectPath, testCmd);
+        : runVerificationCommand(projectPath, testCmd, packageManager);
 
       if (!verifyOutcome.passed) {
         console.error(chalk.red(`\n❌ Verification failed (exit ${verifyOutcome.code ?? 1}) — rolling back changes...`));
@@ -159,9 +156,9 @@ async function runFix(options = {}) {
         if (npmSucceeded) {
           try {
             if (rollbackInstallRunner) await rollbackInstallRunner(projectPath);
-            else runNpm(['install'], { cwd: projectPath, timeout: 120000 });
+            else runPackageManager(packageManager, ['install'], { cwd: projectPath, timeout: 120000 });
           } catch (installErr) {
-            console.error(chalk.yellow(`⚠️  Restored manifest files, but \`npm install\` rollback failed: ${installErr.message}`));
+            console.error(chalk.yellow(`⚠️  Restored manifest files, but \`${packageManager} install\` rollback failed: ${installErr.message}`));
           }
         }
         process.exitCode = 1;
@@ -226,9 +223,10 @@ function cleanupTemporarySession(fixSession) {
   } catch { /* ignore stale latest.json cleanup errors */ }
 }
 
-function runVerificationCommand(projectPath, testCmd) {
+function runVerificationCommand(projectPath, testCmd, packageManager = 'npm') {
   if (!testCmd) {
-    const res = spawn.sync('npm', ['test'], { cwd: projectPath, stdio: 'inherit', timeout: 120000 });
+    const bin = ['npm', 'pnpm', 'yarn', 'bun'].includes(packageManager) ? packageManager : 'npm';
+    const res = spawn.sync(bin, ['test'], { cwd: projectPath, stdio: 'inherit', timeout: 120000, windowsHide: true });
     return { passed: res.status === 0, code: res.status };
   }
   const tokens = testCmd.match(/"[^"]*"|'[^']*'|\S+/g) || [];

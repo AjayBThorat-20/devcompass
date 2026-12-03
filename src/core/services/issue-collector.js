@@ -153,6 +153,26 @@ class IssueCollector {
           source: 'ManifestSource',
           metadata: { sourceUrl: w.version }
         });
+      } else if (w.type === 'maintainer-transfer' || w.type === 'tarball-size-jump') {
+        this.pending.push({
+          name: w.package,
+          version: w.version,
+          type: 'security',
+          severity: this.mapCVESeverity(w.severity),
+          confidence: 'medium',
+          score: w.severity === 'high' ? 7 : 5,
+          message: w.description || 'Supply-chain anomaly detected',
+          risk: w.risk,
+          fix: w.fix || 'Review release diff before installing',
+          safeFix: false,
+          source: 'SupplyChain',
+          metadata: {
+            signalType: w.type,
+            hasProvenance: !!w.hasProvenance,
+            ...(w.publisher ? { publisher: w.publisher } : {}),
+            ...(typeof w.sizeJumpRatio === 'number' ? { sizeJumpRatio: w.sizeJumpRatio } : {})
+          }
+        });
       }
     });
   }
@@ -322,10 +342,10 @@ class IssueCollector {
     const resolvedVersion = this.resolveVersion(group);
 
     const byType = new Map();
-    const NON_CVE_SECURITY_SOURCES = new Set(['Typosquat', 'ScriptScanner', 'ManifestSource']);
+    const NON_CVE_SECURITY_SOURCES = new Set(['Typosquat', 'ScriptScanner', 'ManifestSource', 'SupplyChain']);
     for (const entry of group) {
       const bucket = entry.type === 'security' && NON_CVE_SECURITY_SOURCES.has(entry.source)
-        ? `security:${entry.source}`
+        ? `security:${entry.source}${entry.metadata?.signalType ? `:${entry.metadata.signalType}` : ''}`
         : entry.type;
       if (!byType.has(bucket)) byType.set(bucket, []);
       byType.get(bucket).push(entry);

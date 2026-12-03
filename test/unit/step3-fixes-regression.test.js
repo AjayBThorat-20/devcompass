@@ -212,7 +212,7 @@ test('isMajorBump flags 0.x minor bumps as major and FixPlanner preserves prerel
   assert.equal(selected[0].targetVersion, '2.0.0-beta.2');
 });
 
-test('devcompass fix refuses non-npm lockfile projects when applying changes and graph --help accepts --dev/-H', () => {
+test('devcompass fix accepts pnpm lockfile projects cleanly and graph --help accepts --dev/-H', () => {
   const dir = makeTempDir('devcompass-pnpm-fix-');
   const homeDir = makeTempDir('devcompass-home-fix-');
   try {
@@ -223,8 +223,8 @@ test('devcompass fix refuses non-npm lockfile projects when applying changes and
       env: { ...process.env, HOME: homeDir },
       encoding: 'utf8'
     });
-    assert.notEqual(fixRes.status, 0);
-    assert.match(fixRes.stderr + fixRes.stdout, /Project uses pnpm/i);
+    assert.equal(fixRes.status, 0);
+    assert.match(fixRes.stdout, /No issues to fix/i);
 
     const helpRes = spawnSync(process.execPath, [BIN_PATH, 'graph', '--help'], {
       env: { ...process.env, HOME: homeDir },

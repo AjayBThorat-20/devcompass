@@ -8,6 +8,9 @@ const fs = require('fs');
 const path = require('path');
 
 const INSTALL_HOOKS = ['preinstall', 'install', 'postinstall', 'prepare'];
+const MAINTAINER_TRANSFER_WINDOW_MS = 180 * 24 * 60 * 60 * 1000;
+const SIZE_JUMP_MIN_RATIO = 5;
+const SIZE_JUMP_MIN_BYTES = 500 * 1024;
 
 const SCRIPT_RISK_RULES = [
   {
@@ -168,9 +171,59 @@ function scanManifestSources(packageJson = {}) {
   return warnings;
 }
 
+function scanRegistrySignals(registryDataMap, { nowMs = Date.now() } = {}) {
+  const warnings = [];
+  if (!registryDataMap || typeof registryDataMap[Symbol.iterator] !== 'function') return warnings;
+
+  for (const [name, data] of registryDataMap) {
+    const sc = data?.supplyChain;
+    if (!sc) continue;
+
+    if (sc.maintainerTransfer) {
+      const publishedMs = sc.latestPublishedAt ? new Date(sc.latestPublishedAt).getTime() : NaN;
+      const isRecent = !Number.isFinite(publishedMs) || (nowMs - publishedMs <= MAINTAINER_TRANSFER_WINDOW_MS);
+      if (isRecent) {
+        const provNote = sc.hasProvenance ? 'with npm provenance' : 'without npm provenance attestations';
+        warnings.push({
+          package: name,
+          version: data.version || 'latest',
+          type: 'maintainer-transfer',
+          severity: sc.hasProvenance ? 'medium' : 'high',
+          publisher: sc.latestPublisher,
+          previousPublishers: sc.previousPublishers || [],
+          hasProvenance: !!sc.hasProvenance,
+          description: `Recent maintainer/publisher change in ${name}@${data.version || 'latest'} (${sc.latestPublisher}, ${provNote})`,
+          risk: 'Sudden publisher handoffs are a common package-takeover vector',
+          fix: `Review release diff for ${name}@${data.version || 'latest'} before upgrading`
+        });
+      }
+    }
+
+    if (typeof sc.sizeJumpRatio === 'number' && sc.sizeJumpRatio >= SIZE_JUMP_MIN_RATIO && (sc.sizeJumpBytes || 0) >= SIZE_JUMP_MIN_BYTES) {
+      const addedKB = Math.round(sc.sizeJumpBytes / 1024);
+      const provNote = sc.hasProvenance ? 'with npm provenance' : 'without npm provenance attestations';
+      warnings.push({
+        package: name,
+        version: data.version || 'latest',
+        type: 'tarball-size-jump',
+        severity: sc.hasProvenance ? 'medium' : 'high',
+        sizeJumpRatio: sc.sizeJumpRatio,
+        sizeJumpBytes: sc.sizeJumpBytes,
+        hasProvenance: !!sc.hasProvenance,
+        description: `Unpacked package size of ${name}@${data.version || 'latest'} jumped ${sc.sizeJumpRatio}x (+${addedKB} KB, ${provNote})`,
+        risk: 'Sudden unpacked-size spikes can indicate bundled payloads or obfuscated assets',
+        fix: `Inspect published files of ${name}@${data.version || 'latest'} before installing`
+      });
+    }
+  }
+
+  return warnings;
+}
+
 module.exports = {
   scanInstallScripts,
   enrichInstallScripts,
   scanManifestSources,
+  scanRegistrySignals,
   analyzeScriptString
 };

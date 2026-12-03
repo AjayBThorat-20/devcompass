@@ -59,7 +59,7 @@ const COLLECTORS = [
     label: 'Security',
     needsNetwork: true,
     defaultEnabled: true,
-    run: (ctx) => collectSecurityData(ctx.projectPath, ctx.packageJson, ctx.graph),
+    run: (ctx) => collectSecurityData(ctx.projectPath, ctx.packageJson, ctx.graph, { useCache: ctx.useCache !== false }),
     addTo: (collector, data) => collector.addSecurityIssues(data),
     incompleteMessage: 'Vulnerability/supply-chain warnings below may be missing entries — this is not a confirmed clean scan.'
   },

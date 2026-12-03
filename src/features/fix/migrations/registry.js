@@ -102,6 +102,83 @@ const REGISTRY = {
       description: 'mkdirp v2+ replaced default import and mkdirp.sync() with named { mkdirp, mkdirpSync } exports',
       transform: (content) => rewriteDefaultAndSyncExport(content, 'mkdirp', 'mkdirp', 'mkdirpSync')
     }
+  ],
+  chalk: [
+    {
+      minFromMajor: 1,
+      maxFromMajor: 4,
+      minToMajor: 5,
+      description: 'chalk v5+ removed chalk.keyword() and moved exclusively to ESM imports',
+      transform(content) {
+        const CSS_HEX = {
+          orange: '#FFA500',
+          gray: '#808080',
+          grey: '#808080',
+          purple: '#800080',
+          pink: '#FFC0CB',
+          brown: '#A52A2A'
+        };
+        let next = content.replace(
+          /\bchalk\.keyword\(\s*['"]([a-z]+)['"]\s*\)/gi,
+          (match, kw) => {
+            const hex = CSS_HEX[kw.toLowerCase()];
+            return hex ? `chalk.hex('${hex}')` : match;
+          }
+        );
+        const hasOtherCommonJs = /\bmodule\.exports\b|\bexports\./.test(next)
+          || /(?:^|[^\w$.])require\(\s*['"](?!chalk['"])/.test(next);
+        if (!hasOtherCommonJs) {
+          next = next.replace(
+            /(const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*require\(\s*['"]chalk['"]\s*\)\s*;?/g,
+            (_, _decl, varName) => `import ${varName} from 'chalk';`
+          );
+        }
+        return next !== content ? next : null;
+      }
+    }
+  ],
+  'node-fetch': [
+    {
+      minFromMajor: 1,
+      maxFromMajor: 2,
+      minToMajor: 3,
+      description: 'node-fetch v3 is redundant on Node 20+ where global fetch is built in',
+      transform(content) {
+        let next = content;
+        next = next.replace(
+          /^\s*(?:const|let|var)\s+fetch\s*=\s*require\(\s*['"]node-fetch['"]\s*\)\s*;?\r?\n?/gm,
+          ''
+        );
+        next = next.replace(
+          /^\s*import\s+fetch\s+from\s+['"]node-fetch['"]\s*;?\r?\n?/gm,
+          ''
+        );
+        next = next.replace(
+          /(const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*require\(\s*['"]node-fetch['"]\s*\)\s*;?/g,
+          (_, decl, varName) => `${decl} ${varName} = globalThis.fetch;`
+        );
+        next = next.replace(
+          /import\s+([A-Za-z_$][\w$]*)\s+from\s+['"]node-fetch['"]\s*;?/g,
+          (_, varName) => `const ${varName} = globalThis.fetch;`
+        );
+        return next !== content ? next : null;
+      }
+    }
+  ],
+  express: [
+    {
+      minFromMajor: 4,
+      maxFromMajor: 4,
+      minToMajor: 5,
+      description: 'Express v5 removed res.redirect("back"), app/router.del(), and res.sendfile()',
+      transform(content) {
+        let next = content;
+        next = next.replace(/\bres\.redirect\(\s*['"]back['"]\s*\)/g, "res.redirect(req.get('Referrer') || '/')");
+        next = next.replace(/\b(app|router)\.del\s*\(/g, '$1.delete(');
+        next = next.replace(/\bres\.sendfile\s*\(/g, 'res.sendFile(');
+        return next !== content ? next : null;
+      }
+    }
   ]
 };
 
