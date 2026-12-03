@@ -46,13 +46,15 @@ src/cli/commands/*.cmd.js   commander definitions, one file per top-level comman
 src/core/
   config/project-config.js  project-level config loader (devcompass.config.json), ignore filters
   graph/
-    index.js               zero-dependency package-lock.json v2/v3 graph builder
+    index.js               dependency graph loader (package-lock.json v2/v3 + workspaces, delegates yarn/pnpm/bun)
+    lockfiles.js           zero-dependency parsers for yarn.lock, pnpm-lock.yaml, bun.lock
     why.js                 breadth-first dependency path tracer
   models/issue.model.js     canonical Issue class + factory/validator
   services/
     baseline.js            differential triage baseline storage (.devcompass-baseline.json)
-    policy-gate.js         CI policy evaluation (--fail-on, --fail-on-license, exit codes)
+    policy-gate.js         CI policy evaluation (--fail-on, `--fail-on-license`, exit codes)
     issue-collector.js      merges/dedupes raw collector output into Issue[]
+    issue-context.js        enriches issues with direct/devOnly/optional/unused scope, `why` chains & overrides
     health-calculator.js    HealthCalculator.calculate(issues) → asymptotic 0-10 score
     issue-ranker.js         priority scoring, top-N, grouping, safe/risky split
     risk-classifier.js      classifies a fix as safe/moderate/risky
@@ -63,6 +65,7 @@ src/core/
     errors.js               DevCompassError hierarchy + handleError()
 
 src/index.js                public programmatic API entrypoint (exports analyze, why, etc.)
+types/index.d.ts            TypeScript declarations for the public API
 schema/                     JSON schemas: config-v1.json, analysis-result-v1.json
 
 src/shared/
@@ -70,7 +73,6 @@ src/shared/
                      output-manager, analysis-cache, file-cache, rate-limiter,
                      semver-validator, process-manager, temp-cleaner, constants, ...
   services/registry-client.js   npm registry HTTP client (LRU + disk cache, retry/backoff)
-  components/       console UI primitives (confirm prompt, header/section display, spinner)
 
 src/features/<name>/
   index.js | <name>.command.js   the ONLY file a .cmd.js ever imports
@@ -121,7 +123,7 @@ end to end:
    the score at 3.9; any HIGH caps the score at 5.9.
 5. Cache the result (`shared/utils/analysis-cache.js`, 24h TTL, stored under
    `~/.devcompass/cache/` keyed by project path hash) and render it —
-   `renderers/` picks default / `--deep` / `--json` / `--format sarif` / `--format markdown`.
+   `renderers/` picks default / `--deep` / `--json` / `--format sarif` / `--format markdown` / `--format cyclonedx`.
 6. Unless `--no-history`/silent, `core/services/snapshot-manager.js` →
    `features/history/snapshot-saver.js` persists a snapshot to
    `~/.devcompass/history.db` for later `history`/`compare`/`timeline` use.
@@ -285,8 +287,6 @@ runtime:
 - `license-risks.json` — SPDX id → risk level (AGPL=critical, GPL=high,
   LGPL/MPL/EPL/CDDL=medium, MIT/ISC/BSD/Apache=low). The authoritative table
   for the license collector.
-- `licenses.json` — coarser `{restrictive, permissive}` lists; overlaps with
-  `license-risks.json`.
 - `gpl-alternatives.json` / `quality-alternatives.json` — package name →
   `{replacement, reason}` for the "suggest an alternative" fix path. Adding
   entries here is a listed "good first issue" in CONTRIBUTING.md.

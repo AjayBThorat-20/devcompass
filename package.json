@@ -26,7 +26,8 @@
   ],
   "scripts": {
     "test": "node --test test/unit/*.test.js",
-    "test:coverage": "c8 --all --src src --include \"src/**\" --exclude \"src/dashboard/**\" --reporter=text --reporter=lcov --check-coverage --lines 40 node --test test/unit/*.test.js",
+    "test:coverage": "c8 --all --src src --include \"src/**\" --exclude \"src/dashboard/**\" --reporter=text --reporter=lcov --check-coverage --lines 55 node --test test/unit/*.test.js",
+    "test:aggressive": "node test/integration/aggressive-suite.js",
     "test:integration": "bash test/integration/test-complete-suite.sh",
     "prepublishOnly": "npm test"
   },

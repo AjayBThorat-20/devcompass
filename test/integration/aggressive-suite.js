@@ -14,6 +14,51 @@ const CLI_PATH = path.resolve(__dirname, '../../bin/devcompass.js');
 const TEST_HOME = path.join(os.tmpdir(), `devcompass-agg-home-${Date.now()}`);
 fs.mkdirSync(TEST_HOME, { recursive: true });
 
+function ensureSimpleProject(baseDir) {
+  const existing = path.resolve(__dirname, '../project1-simple');
+  if (fs.existsSync(path.join(existing, 'package.json'))) return existing;
+  const dir = path.join(baseDir, 'fixture-simple');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({
+    name: 'fixture-simple',
+    version: '1.0.0',
+    dependencies: { express: '^4.18.2' }
+  }, null, 2));
+  fs.writeFileSync(path.join(dir, 'package-lock.json'), JSON.stringify({
+    name: 'fixture-simple',
+    lockfileVersion: 3,
+    packages: {
+      '': { name: 'fixture-simple', version: '1.0.0', dependencies: { express: '^4.18.2' } },
+      'node_modules/express': { version: '4.18.2', dependencies: { ms: '2.0.0' } },
+      'node_modules/ms': { version: '2.0.0', license: 'MIT' }
+    }
+  }, null, 2));
+  return dir;
+}
+
+function ensureComplexProject(baseDir) {
+  const existing = path.resolve(__dirname, '../project4-complex');
+  if (fs.existsSync(path.join(existing, 'package.json'))) return existing;
+  const dir = path.join(baseDir, 'fixture-complex');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({
+    name: 'fixture-complex',
+    version: '1.0.0',
+    dependencies: { express: '^4.18.2' }
+  }, null, 2));
+  fs.writeFileSync(path.join(dir, 'package-lock.json'), JSON.stringify({
+    name: 'fixture-complex',
+    lockfileVersion: 3,
+    packages: {
+      '': { name: 'fixture-complex', version: '1.0.0', dependencies: { express: '^4.18.2' } },
+      'node_modules/express': { version: '4.18.2', dependencies: { debug: '2.6.9' } },
+      'node_modules/debug': { version: '2.6.9', dependencies: { ms: '2.0.0' } },
+      'node_modules/ms': { version: '2.0.0', license: 'MIT' }
+    }
+  }, null, 2));
+  return dir;
+}
+
 function runCLI(args, { cwd = process.cwd(), env = {} } = {}) {
   const result = spawnSync(process.execPath, [CLI_PATH, ...args], {
     cwd,
@@ -125,14 +170,14 @@ async function main() {
   test('Fuzz: invalid --format is rejected upfront', () => {
     const res = runCLI(['analyze', '--format', 'xml']);
     assert.strictEqual(res.code, 3);
-    assert.match(res.stderr, /--format must be one of: console, json, sarif, markdown/);
+    assert.match(res.stderr, /--format must be one of: console, json, sarif, markdown, cyclonedx/);
   });
 
   // --- SUITE 2: Policy Gate & Baseline Strict Verification ---
   console.log('\n\x1b[34m[Suite 2] Policy Gate & Baseline Strict Verification\x1b[0m');
 
   test('Policy: --fail-on-incomplete with --fail-on high and --offline exits with code 2', () => {
-    const p1 = path.resolve(__dirname, '../project1-simple');
+    const p1 = ensureSimpleProject(TEST_HOME);
     const res = runCLI(['analyze', '-p', p1, '--offline', '--fail-on', 'high', '--fail-on-incomplete']);
     assert.strictEqual(res.code, 2, `Expected exit code 2, got ${res.code}`);
   });
@@ -202,7 +247,7 @@ async function main() {
   console.log('\n\x1b[34m[Suite 3] Output Formatting & Standards Compliance\x1b[0m');
 
   test('Format: SARIF output conforms to OASIS SARIF v2.1.0 schema', () => {
-    const p1 = path.resolve(__dirname, '../project1-simple');
+    const p1 = ensureSimpleProject(TEST_HOME);
     const res = runCLI(['analyze', '-p', p1, '--format', 'sarif', '--offline']);
     assert.strictEqual(res.code, 0);
     const parsed = JSON.parse(res.stdout);
@@ -212,8 +257,19 @@ async function main() {
     assert(parsed.runs[0].tool.driver.name === 'DevCompass');
   });
 
+  test('Format: CycloneDX 1.5 SBOM output conforms to CycloneDX schema and includes PURLs', () => {
+    const p1 = ensureSimpleProject(TEST_HOME);
+    const res = runCLI(['analyze', '-p', p1, '--format', 'cyclonedx', '--offline', '--no-history']);
+    assert.strictEqual(res.code, 0);
+    const parsed = JSON.parse(res.stdout);
+    assert.strictEqual(parsed.bomFormat, 'CycloneDX');
+    assert.strictEqual(parsed.specVersion, '1.5');
+    assert(Array.isArray(parsed.components));
+    assert(parsed.components.some(c => String(c.purl).startsWith('pkg:npm/')));
+  });
+
   test('Format: Markdown output contains header, health score and table structure', () => {
-    const p1 = path.resolve(__dirname, '../project1-simple');
+    const p1 = ensureSimpleProject(TEST_HOME);
     const res = runCLI(['analyze', '-p', p1, '--format', 'markdown', '--offline']);
     assert.strictEqual(res.code, 0);
     assert.match(res.stdout, /## DevCompass report for/);
@@ -221,7 +277,7 @@ async function main() {
   });
 
   test('Format: JSON output contains no console bleed on stdout', () => {
-    const p1 = path.resolve(__dirname, '../project1-simple');
+    const p1 = ensureSimpleProject(TEST_HOME);
     const res = runCLI(['analyze', '-p', p1, '--json', '--offline']);
     assert.strictEqual(res.code, 0);
     let parsed;
@@ -262,15 +318,44 @@ async function main() {
   });
 
   test('Graph CLI: devcompass why finds real dependency paths in complex fixture', () => {
-    const p4 = path.resolve(__dirname, '../project4-complex');
+    const p4 = ensureComplexProject(TEST_HOME);
     const res = runCLI(['why', 'ms', '-p', p4]);
     assert.strictEqual(res.code, 0);
     assert.match(res.stdout, /ms@/);
     assert.match(res.stdout, /→/);
   });
 
+  test('Lockfile: pnpm-lock.yaml and yarn.lock fixtures trace transitive dependencies with devcompass why', () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'devcompass-pnpm-agg-'));
+    try {
+      fs.writeFileSync(path.join(tmp, 'package.json'), JSON.stringify({ name: 'pnpm-agg', dependencies: { express: '^4.18.2' } }));
+      fs.writeFileSync(path.join(tmp, 'pnpm-lock.yaml'), [
+        "lockfileVersion: '9.0'",
+        'importers:',
+        "  '.':",
+        '    dependencies:',
+        '      express:',
+        '        version: 4.18.2',
+        'packages:',
+        '  express@4.18.2: {}',
+        '  qs@6.11.0: {}',
+        'snapshots:',
+        '  express@4.18.2:',
+        '    dependencies:',
+        '      qs: 6.11.0',
+        '  qs@6.11.0: {}'
+      ].join('\n'));
+      const res = runCLI(['why', 'qs', '-p', tmp]);
+      assert.strictEqual(res.code, 0);
+      assert.match(res.stdout, /qs@6\.11\.0/);
+      assert.match(res.stdout, /express@4\.18\.2 → qs@6\.11\.0/);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
   test('Graph CLI: devcompass why on non-installed package informs cleanly', () => {
-    const p1 = path.resolve(__dirname, '../project1-simple');
+    const p1 = ensureSimpleProject(TEST_HOME);
     const res = runCLI(['why', 'fake-nonexistent-package', '-p', p1]);
     assert.strictEqual(res.code, 0);
     assert.match(res.stdout, /isn't in the installed dependency tree/);
@@ -310,7 +395,7 @@ async function main() {
   console.log('\n\x1b[34m[Suite 6] High Concurrency & Parallel Execution Stress\x1b[0m');
 
   await runAsyncTest('Concurrency: 20 concurrent devcompass CLI invocations do not lock or corrupt SQLite DB', async () => {
-    const p1 = path.resolve(__dirname, '../project1-simple');
+    const p1 = ensureSimpleProject(TEST_HOME);
     const tasks = Array.from({ length: 20 }, (_, i) => {
       return new Promise((resolve, reject) => {
         const child = spawnSync(process.execPath, [CLI_PATH, 'analyze', '-p', p1, '--json', '--offline'], {

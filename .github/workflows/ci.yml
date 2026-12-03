@@ -100,6 +100,8 @@ jobs:
 
       - run: npm run test:coverage
 
+      - run: npm run test:aggressive
+
       - name: Audit for known vulnerabilities
         if: matrix.os == 'ubuntu-latest' && matrix.node == '24'
         run: npm audit --audit-level=high

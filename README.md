@@ -14,7 +14,7 @@ Check your npm dependencies for known vulnerabilities, risky licenses, unused an
 
 ## Requirements
 
-Node.js 20.19+ or 22.12+ (DevCompass `require()`s ESM-only dependencies such as `uuid`, which needs the built-in `require(esm)` support those versions added; Node 21 and 22.0–22.11 aren't supported). Full coverage needs npm's `package-lock.json`; pnpm/yarn/bun projects still get most checks, just not npm audit's whole-tree scan or the dependency graph (see Limitations).
+Node.js 20.19+ or 22.12+ (DevCompass `require()`s ESM-only dependencies such as `open` and `knip`, which need the built-in `require(esm)` support those versions added; Node 21 and 22.0–22.11 aren't supported). Whole-tree dependency graphs support `package-lock.json` (including npm workspaces), `pnpm-lock.yaml`, `yarn.lock` (v1 & Berry), and text `bun.lock` (see Limitations).
 
 ## Quick start
 
@@ -63,7 +63,7 @@ npx devcompass analyze
     sarif_file: devcompass.sarif
 ```
 
-`--fail-on <critical|high|medium|low|kev>` exits 1 when a finding at or above that severity exists — the recommended way to gate CI, since it targets a specific kind of finding rather than an aggregate score. Add `--fail-on-license <SPDX-ids>` (e.g. `GPL-3.0,AGPL-3.0`) to fail on restricted licenses, or `--baseline` (after `devcompass baseline save`) so an existing project can adopt a gate without fixing every pre-existing finding first. `--format <sarif|markdown|json>` (or the `--json` shorthand) provides CI-ready output for GitHub security alerts or PR summaries; `--offline` runs local-only checks; `--ci --threshold <score>` (the older health-score gate) still works too. Or use the official [`action.yml`](action.yml): `uses: AjayBThorat-20/devcompass@v5` with `fail-on: high`.
+`--fail-on <critical|high|medium|low|kev>` exits 1 when a finding at or above that severity exists — the recommended way to gate CI, since it targets a specific kind of finding rather than an aggregate score. Add `--fail-on-license <SPDX-ids>` (e.g. `GPL-3.0,AGPL-3.0`) to fail on restricted licenses, or `--baseline` (after `devcompass baseline save`) so an existing project can adopt a gate without fixing every pre-existing finding first. `--format <sarif|markdown|json|cyclonedx>` (or the `--json` shorthand) provides CI-ready output for GitHub security alerts, PR summaries, or CycloneDX 1.5 SBOM export; `--offline` runs local-only checks; `--ci --threshold <score>` (the older health-score gate) still works too. Or use the official [`action.yml`](action.yml): `uses: AjayBThorat-20/devcompass@v5` with `fail-on: high`.
 
 A project-level `devcompass.config.json` can set the same `failOn` policy, plus an `ignore` list (each entry needs a `reason`) and per-check toggles — see the [docs](https://devcompass.ajaythorat.com) for the schema.
 
@@ -72,6 +72,7 @@ A project-level `devcompass.config.json` can set the same `failOn` policy, plus 
 ```bash
 devcompass fix --dry-run      # preview every change
 devcompass fix                # apply safe fixes (package.json is backed up first)
+devcompass fix --verify       # run tests after fixing and auto-roll back if they fail
 devcompass fix --all          # include riskier fixes — still never removes a package
 devcompass fix --remove-unused  # also uninstall packages flagged unused (heuristic — check first)
 devcompass fix undo           # revert source rewrites from the last --migrate-syntax run
@@ -81,7 +82,7 @@ devcompass backup list        # find the backup to restore if you need to roll b
 ## Other commands
 
 - `devcompass baseline save` / `show` — snapshot today's findings so `analyze --baseline --fail-on high` only fails on new ones
-- `devcompass why <package>` — show every path from the project root to an installed package (npm only)
+- `devcompass why <package>` — show every path from the project root to an installed package across `package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`, or `bun.lock`
 - `devcompass graph` — interactive dependency graph (5 layouts), `--open` to view in a browser
 - `devcompass snapshot` / `compare` / `history` / `timeline` — track the health score over time
 - `devcompass cve` — manage the optional NVD API key and CVE cache
@@ -91,8 +92,8 @@ devcompass backup list        # find the backup to restore if you need to roll b
 
 ## Limitations
 
-- Full coverage needs `package-lock.json`: without one (pnpm/yarn/bun), npm audit's whole-tree scan, the dependency graph, and `devcompass why` don't run. OSV vulnerability, license, outdated and unused-dependency checks work from `package.json`/the npm registry regardless, so pnpm/yarn/bun projects get partial coverage, not none.
-- With a `package-lock.json`, OSV checks the whole dependency tree; without one, it falls back to direct dependencies only. npm audit covers the full tree either way, but only its HIGH and CRITICAL findings are reported.
+- Whole-tree OSV analysis, `devcompass why`, and `devcompass graph` support `package-lock.json` (v2/v3 including workspaces), `pnpm-lock.yaml`, `yarn.lock`, and text `bun.lock`. Binary `bun.lockb` and npm v1 lockfiles report `incomplete` and fall back to direct dependencies.
+- `npm audit` (HIGH and CRITICAL findings) and automated `devcompass fix` apply to npm projects only.
 - Unused-dependency and typosquat detection are heuristics (static-import analysis and name-similarity checks) — check before acting on them, especially before removing a package.
 - Package names and versions are sent to OSV, the npm registry and GitHub. Source code is never uploaded. AI features are optional and off by default.
 - API keys/tokens saved via `devcompass config`/`devcompass cve key` are stored locally, obfuscated, not strongly encrypted — prefer environment variables (`GITHUB_TOKEN`, `OPENAI_API_KEY`, etc.), especially in CI.

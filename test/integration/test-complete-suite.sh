@@ -55,6 +55,19 @@ run_test_script "Comprehensive Phase Regression Test" "$SCRIPT_DIR/test-all-phas
 run_test_script "Production Scenarios Test" "$SCRIPT_DIR/test-production-scenarios.sh"
 run_test_script "Stress Test" "$SCRIPT_DIR/test-stress.sh"
 
+TOTAL_SCRIPTS=$((TOTAL_SCRIPTS + 1))
+echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+echo "Running: Aggressive Fuzzing & Contract Suite"
+echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+if node "$SCRIPT_DIR/aggressive-suite.js"; then
+  echo "✅ Aggressive Fuzzing & Contract Suite PASSED"
+  PASSED_SCRIPTS=$((PASSED_SCRIPTS + 1))
+else
+  echo "❌ Aggressive Fuzzing & Contract Suite FAILED"
+  FAILED_SCRIPTS=$((FAILED_SCRIPTS + 1))
+fi
+echo ""
+
 # Final summary
 echo "╔════════════════════════════════════════════════════════════╗"
 echo "║              COMPLETE TEST SUITE SUMMARY                   ║"
