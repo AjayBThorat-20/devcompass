@@ -37,7 +37,7 @@
         "required": ["id", "ruleId", "name", "type", "severity", "confidence"],
         "properties": {
           "id": { "type": "string", "description": "<ruleId>:<package>@<version>[:<advisoryId>] — matches devcompass.config.json's ignore[].id." },
-          "ruleId": { "type": "string", "examples": ["vuln", "typosquat", "license", "outdated/major", "unused"] },
+          "ruleId": { "type": "string", "examples": ["vuln", "typosquat", "suspicious-script", "unpinned-source", "maintainer-transfer", "tarball-size-jump", "license", "quality", "quality/predictive", "outdated/major", "unused"] },
           "name": { "type": "string" },
           "version": { "type": "string" },
           "type": { "type": "string", "enum": ["security", "license", "quality", "outdated", "unused"] },

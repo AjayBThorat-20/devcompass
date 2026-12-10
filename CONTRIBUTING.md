@@ -31,23 +31,25 @@ devcompass analyze
 ```
 bin/                 CLI entrypoint
 src/cli/              Command definitions (commander)
-src/core/              Shared engine logic (health scoring, config, etc.)
+src/core/              Shared engine logic (health scoring, config, graph, policy gate)
 src/features/          One directory per feature area:
-  analyze/              Core analysis + renderers (default/deep/json output)
-  ai/                    LLM providers, prompts, chat/conversation state
-  cve/                   OSV/NVD clients, CVE caching
-  security/              Supply-chain analysis (typosquatting, install scripts)
+  analyze/              Core analysis + renderers (console/json/sarif/markdown/cyclonedx/sbom/spdx)
+  ai/                    LLM providers (built-in fetch), prompts, chat/conversation state
+  cve/                   OSV/NVD clients, exploit risk (KEV/EPSS), CVE caching
+  security/              Supply-chain analysis (typosquatting, install scripts, provenance/size/maintainer signals)
   quality/               License, dependency, and security quality checks
-  fix/                   Auto-fix services and risk classification, incl.
-                          --migrate-syntax codemods (fix/migrations/) and
-                          its own undo trail (`devcompass fix undo`)
+  fix/                   Auto-fix planners/executors (npm/pnpm/yarn/bun), --overrides, --verify,
+                          --migrate-syntax codemods (fix/migrations/), and undo trail (`devcompass fix undo`)
   backup/, clean/        Pre-fix backups and rollback/cleanup
   history/               SQLite-backed tracking, snapshots, and comparisons
   graph/                 Dependency graph generation/export/clustering
   alerts/, config/       Update tracking and user/CLI configuration
 src/dashboard/          Interactive graph/timeline HTML + client-side JS
+scripts/               Repo maintenance scripts (scripts/lint.js)
+types/, schema/        TypeScript declarations (types/index.d.ts) & JSON schemas (schema/)
 data/                  JSON reference data (license lists, alternatives, knip config)
 test/unit/             Unit tests (node:test)
+test/integration/      Aggressive self-contained fuzz/contract suite + shell smoke scripts
 test/project*/         Fixture projects used by the manual test-*.sh scripts
 ```
 
@@ -62,7 +64,10 @@ the dashboard's HTML templating — see
 ## Running tests
 
 ```bash
-npm test          # unit tests (node --test test/unit/)
+npm run lint          # syntax, JSON, line-ending, and safety checks (scripts/lint.js)
+npm test              # unit tests (node --test test/unit/*.test.js)
+npm run test:coverage # unit tests + c8 coverage check (--lines 80)
+npm run test:aggressive # offline fuzzing, policy-gate, SBOM/SARIF, and concurrency tests
 ```
 
 There are also broader manual smoke-test scripts under `test/integration/`
@@ -77,7 +82,7 @@ spans multiple commands.
 1. Fork the repo and create a branch: `git checkout -b feature/short-name`
 2. Make your change, add/update tests under `test/unit/` for anything in
    `src/`
-3. Run `npm test` and confirm it passes
+3. Run `npm run lint`, `npm run test:coverage`, and `npm run test:aggressive` and confirm they pass
 4. Commit using [Conventional Commits](https://www.conventionalcommits.org/):
    `feat: ...`, `fix: ...`, `docs: ...`, `chore: ...`, `refactor: ...`
 5. Push and open a PR against `main`. Describe *why*, not just *what* — link
@@ -85,7 +90,7 @@ spans multiple commands.
 
 ### PR checklist
 
-- [ ] `npm test` passes
+- [ ] `npm run lint`, `npm run test:coverage`, and `npm run test:aggressive` pass
 - [ ] New/changed behavior has a test in `test/unit/`
 - [ ] No hardcoded secrets, API keys, or absolute local paths
 - [ ] README/CHANGELOG updated if user-facing behavior changed
@@ -112,7 +117,7 @@ Low-risk areas that don't require deep familiarity with the codebase:
   registry only needs to cover packages you've personally verified a
   transform for — anything not listed there already falls back to the
   configured AI provider, so an entry should be a real, tested rewrite for a
-  specific major-version bump (see the existing `uuid` entry for the shape)
+  specific major-version bump (see `uuid`, `rimraf`, `glob`, `mkdirp`, `chalk`, `node-fetch`, and `express` entries for examples)
 - **AI prompts** — improve wording/structure in
   `src/features/ai/prompt.templates.js`
 - **Graph layouts** — enhance `src/dashboard/scripts/layouts.js` (tree,

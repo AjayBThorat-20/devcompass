@@ -55,7 +55,7 @@ src/core/
     baseline.js            differential triage baseline storage (.devcompass-baseline.json)
     policy-gate.js         CI policy evaluation (--fail-on, `--fail-on-license`, exit codes)
     issue-collector.js      merges/dedupes raw collector output into Issue[]
-    issue-context.js        enriches issues with direct/devOnly/optional/unused scope, `why` chains & overrides
+    issue-context.js        enriches issues with direct/devOnly/buildOnly/optional/unused scope, `why` chains & overrides
     health-calculator.js    HealthCalculator.calculate(issues) → asymptotic 0-10 score
     issue-ranker.js         priority scoring, top-N, grouping, safe/risky split
     risk-classifier.js      classifies a fix as safe/moderate/risky
@@ -71,8 +71,9 @@ schema/                     JSON schemas: config-v1.json, analysis-result-v1.jso
 src/shared/
   utils/            http-client (built-in fetch), logger, backup-manager/-restorer,
                      encryption, output-manager, analysis-cache, file-cache,
-                     rate-limiter, semver-validator, process-manager, constants, ...
-  services/registry-client.js   npm registry HTTP client (LRU + disk cache, retry/backoff)
+                     rate-limiter, semver-validator, circuit-breaker, run-npm,
+                     process-manager, constants, ...
+  services/registry-client.js   npm registry HTTP client (LRU + disk cache, retry/backoff, supply-chain metadata)
 
 src/features/<name>/
   index.js | <name>.command.js   the ONLY file a .cmd.js ever imports
@@ -81,7 +82,8 @@ src/features/<name>/
   collectors/ | renderers/       analyze-specific: data gathering vs. output formatting (console/json/sarif/markdown/cyclonedx/sbom/spdx)
   migrations/ | utils/           fix-specific: registry.js/usage-scanner.js/ai-migrator.js
                                   (--migrate-syntax codemods), package-diff.js
-src/features/security/           supply-chain.analyzer.js & script-scanner.js (install hook & unpinned URL checks)
+src/features/security/           supply-chain.analyzer.js & script-scanner.js (install hooks, unpinned URLs, provenance/size/maintainer checks)
+scripts/                         repo lint & hygiene check script (scripts/lint.js)
 
 src/dashboard/            static HTML/CSS/JS template for `graph`/`timeline` output
   index.html                 template with {{GRAPH_DATA}} / {{CLUSTERING_CODE}} placeholders
@@ -122,9 +124,9 @@ end to end:
    LOW 0.3). Hard score ceilings ensure serious vulnerabilities cannot hide
    behind a "Good" score: any CRITICAL vulnerability or CISA KEV finding caps
    the score at 3.9; any HIGH caps the score at 5.9.
-5. Cache the result (`shared/utils/analysis-cache.js`, 24h TTL, stored under
+5. Unless `--no-cache` is passed, cache the result (`shared/utils/analysis-cache.js`, 24h TTL, stored under
    `~/.devcompass/cache/` keyed by project path hash) and render it —
-   `renderers/` picks default / `--deep` / `--json` / `--format sarif` / `--format markdown` / `--format cyclonedx`.
+   `renderers/` picks default / `--deep` / `--json` / `--format sarif` / `--format markdown` / `--format cyclonedx` (`sbom`) / `--format spdx`.
 6. Unless `--no-history`/silent, `core/services/snapshot-manager.js` →
    `features/history/snapshot-saver.js` persists a snapshot to
    `~/.devcompass/history.db` for later `history`/`compare`/`timeline` use.
@@ -203,8 +205,8 @@ Follow this pattern (see `history.cmd.js`, `graph.cmd.js`) rather than passing
 
 ## Databases
 
-better-sqlite3, four independent single-file databases, all global
-(`~/.devcompass/*.db`, per-user — distinct from the project-local
+better-sqlite3, four independent lazy-initialized single-file databases, all global
+(`~/.devcompass/*.db` or `$DEVCOMPASS_HOME`, per-user — distinct from the project-local
 `.devcompass/` directory that `shared/utils/output-manager.js` manages for
 cache/backups/graphs/reports per analyzed project):
 
@@ -215,30 +217,32 @@ cache/backups/graphs/reports per analyzed project):
 | `~/.devcompass/ai.db` | `features/ai/ai.database.js` | `llm_providers`, `ai_conversations`, `ai_usage` (monthly cost/token tracking) |
 | `~/.devcompass/config.db` | `features/config/config.database.js` | generic key/value store (`config` table), used by CLI settings and the GitHub token manager |
 
-All are opened in WAL mode with tuned pragmas (`history.database.js`'s
-`optimizeDatabase()` is the most complete example: `synchronous=NORMAL`,
-`cache_size=10000`, 64MB mmap, `foreign_keys=ON`) and close cleanly on
-`SIGINT`/`SIGTERM`/`exit` via a `wal_checkpoint(TRUNCATE)`.
+All are opened lazily in WAL mode on first query, respect `DEVCOMPASS_HOME`,
+support tuned pragmas (`history.database.js`: `synchronous=NORMAL`, `cache_size=10000`,
+64MB mmap, `foreign_keys=ON`), and close cleanly on `SIGINT`/`SIGTERM`/`exit` via
+`wal_checkpoint(TRUNCATE)`.
 
 ## Fix sessions (`--migrate-syntax` undo trail)
 
 `devcompass backup` only ever snapshots `package.json`/`package-lock.json`
 (`shared/utils/backup-manager.js`), which is enough for a plain `fix` run.
-`devcompass fix --migrate-syntax` additionally rewrites arbitrary source
-files (see below), so it needs a wider, dedicated undo trail rather than
-reusing that system:
+`devcompass fix --migrate-syntax` (and `fix --verify` auto-rollback) additionally snapshot
+source files or lockfiles across `npm`, `pnpm`, `yarn`, and `bun`, so `fix` uses
+a dedicated undo trail:
 
 1. `features/fix/services/fix-session.service.js`'s `FixSessionManager`
    starts a session (`.devcompass-backups/fix-sessions/fix-<timestamp>/`) and
-   snapshots `package.json`/`package-lock.json` into it *before* `npm
-   install`/`uninstall` runs.
+   snapshots `package.json` and any present lockfile (`package-lock.json`,
+   `pnpm-lock.yaml`, `yarn.lock`, `bun.lock`) into it *before* package-manager
+   commands run.
 2. `features/fix/services/syntax-migrator.service.js` runs after the version
    bumps land: for every `update` action that crossed a major version, it
    finds source files referencing that package
    (`migrations/usage-scanner.js`, a bounded text scan — not a real module
-   resolver), tries a built-in codemod (`migrations/registry.js`), and falls
-   back to the configured AI provider (`migrations/ai-migrator.js`, which
-   sanity-checks the response size before trusting it) when no codemod is
+   resolver), tries a built-in codemod (`migrations/registry.js` — covering
+   `uuid`, `rimraf`, `glob`, `mkdirp`, `chalk`, `node-fetch`, and `express`),
+   and falls back to the configured AI provider (`migrations/ai-migrator.js`,
+   which sanity-checks the response size before trusting it) when no codemod is
    registered. Each file about to be rewritten is snapshotted into the same
    session first.
 3. `finalize()` writes `session.json` (the list of touched files) and a
@@ -256,8 +260,9 @@ The dashboard is not a running server — `features/graph/graph.exporter.js`
 (`GraphExporter.generateHTML()`) treats `src/dashboard/index.html` as a
 template:
 
-1. String-replaces `{{GRAPH_DATA}}` with `JSON.stringify(...)` of the
-   enriched nodes/links/metadata as `window.graphData = {...}`.
+1. Uses `safeInlineJson()` (`\u003c` / `\u003e` escaping) and function-replacer
+   `String.replace` to safely embed `window.graphData = {...}` into `{{GRAPH_DATA}}`
+   without HTML `<script>` breakout XSS or `$&`/`$$` replacement issues.
 2. String-replaces `{{CLUSTERING_CODE}}` with the contents of
    `features/graph/graph.clustering.js` (its `module.exports` stripped),
    inlined straight into a `<script>` tag.
@@ -307,23 +312,26 @@ mode, which printed "not yet available" and has been removed along with
 
 ## Testing
 
-- `npm test` → `node --test test/unit/` (Node's built-in test runner). Flat
+- `npm run lint` → runs `scripts/lint.js` (syntax checks via `node --check`, JSON validation, LF/no-BOM checks, and banned legacy-API guards).
+- `npm test` → `node --test test/unit/*.test.js` (Node's built-in test runner). Flat
   directory, **not** mirrored 1:1 to `src/` — files are named for the
   behavior/regression under test (e.g. `cve-installed-version.test.js`,
   `unused-deps-fallback.test.js`), each importing its target module directly
   by relative path. Most files lead with a comment on *why* that path was
   worth testing (a prior bug, an easy-to-miss edge case) — follow that
-  convention for new tests rather than testing-for-coverage's-sake.
+  convention for new tests.
+- `npm run test:coverage` → `c8` coverage verification with `--lines 80` threshold across `src/**` (excluding static `src/dashboard/**` assets).
+- `npm run test:aggressive` → offline fuzzing, policy/baseline gates, SARIF/SBOM format checks, cycle pathfinding, traversal guards, and 20x concurrent CLI stress suite.
 - Manual/integration coverage lives in shell scripts under `test/integration/`
   (`test-all-commands.sh`, `test-production-scenarios.sh`,
   `test-complete-suite.sh`, etc.), run against fixture projects generated by
   `create-test-projects.sh` into `test/project1-simple/` …
-  `test/project5-deprecated/` (gitignored, regenerated on demand). These are
-  **not** part of `npm test` — CI runs them as an informational, non-blocking
-  (`continue-on-error: true`) job (`.github/workflows/ci.yml`,
-  `integration-smoke`) against live OSV/npm-registry/GitHub APIs. The
-  blocking CI job is `test-and-audit`: `npm ci`, `npm test`,
-  `npm audit --audit-level=high`.
+  `test/project5-deprecated/` (gitignored, regenerated on demand). CI runs them
+  as an informational, non-blocking (`continue-on-error: true`) job
+  (`.github/workflows/ci.yml`, `integration-smoke`) against live
+  OSV/npm-registry/GitHub APIs. The blocking CI jobs are `version-guard` and
+  `test`: `npm ci`, `npm run lint`, `npm run test:coverage`,
+  `npm run test:aggressive`, and `npm audit --audit-level=high`.
 
 ## Adding a new command or feature
 

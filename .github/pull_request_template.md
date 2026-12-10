@@ -4,13 +4,13 @@
 
 ## How I tested it
 
-- [ ] `npm test` passes on Node 22+
+- [ ] `npm run lint`, `npm run test:coverage`, and `npm run test:aggressive` pass on Node 20.19+ / 22.12+ / 24
 - [ ] Ran the changed command on a real project (which one?)
 
 ## Checklist
 
 - [ ] Tests added or updated for the new behavior
-- [ ] CHANGELOG.md entry under "Unreleased" (user-facing changes only)
+- [ ] CHANGELOG.md entry under `[Unreleased]` / next release section (user-facing changes only)
 - [ ] README / docs site updated if a command, flag or output changed
 - [ ] No network calls in unit tests
 - [ ] With `--json`, only JSON goes to stdout

@@ -48,7 +48,7 @@ npx devcompass analyze
 | License risk | Installed package metadata | GPL/AGPL-family licenses flagged |
 | Unused dependencies | knip | Heuristic: never removed automatically |
 | Outdated packages | npm registry | Patch, minor and major |
-| Typosquatting & scripts | Name similarity + install-script (`curl\|sh`, base64/network eval, `http://`/`git://`) static inspection | Heuristic: review only |
+| Typosquatting & supply chain | Name similarity, install-script inspection (`curl\|sh`, base64/network eval, `http://`/`git://`), and registry signals (provenance, maintainer transfers, size jumps) | Heuristic / telemetry |
 
 ## AI features (optional)
 
@@ -71,9 +71,10 @@ A project-level `devcompass.config.json` can set the same `failOn` policy, plus 
 
 ```bash
 devcompass fix --dry-run      # preview every change
-devcompass fix                # apply safe fixes (package.json is backed up first)
-devcompass fix --overrides    # pin patched versions in package.json "overrides" for transitive CVEs
+devcompass fix                # apply safe fixes (npm, pnpm, yarn, or bun; backed up first)
+devcompass fix --overrides    # pin patched versions for transitive CVEs (overrides / resolutions)
 devcompass fix --verify       # run tests after fixing and auto-roll back if they fail
+devcompass fix --migrate-syntax # rewrite breaking major-upgrade imports/calls (with undo session)
 devcompass fix --all          # include riskier fixes — still never removes a package
 devcompass fix --remove-unused  # also uninstall packages flagged unused (heuristic — check first)
 devcompass fix undo           # revert source rewrites from the last --migrate-syntax run

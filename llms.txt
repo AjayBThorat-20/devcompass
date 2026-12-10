@@ -58,13 +58,14 @@ Four providers: OpenAI, Anthropic, Google, and local Ollama (free, zero-cost, fu
 
 ## Configuration & file locations
 
-- `~/.devcompass/history.db` — snapshot database (used by analyze, snapshot, history, compare, timeline).
-- `~/.devcompass/cve.db` — CVE cache + NVD API key.
-- `~/.devcompass/ai.db` — LLM provider settings + AI conversation/cost history.
-- `~/.devcompass/config.db` — configuration (e.g. GitHub token).
-- `~/.devcompass/.encryption-salt` — salt for the local obfuscation of stored keys/tokens (derived from hostname/username + this salt; readable by anyone who can read this folder). Prefer environment variables (`GITHUB_TOKEN`, `OPENAI_API_KEY`, etc.) over storing keys here, especially in CI.
-- `~/.devcompass/cache/` — the `analyze` result cache (keyed by a hash of the project path) and the OSV/registry lookup cache. `analyze` writes nothing into the scanned project.
-- `<project>/.devcompass/` — per-project output only for things you explicitly asked for: `graph`'s exported files, reports, exports.
+- `~/.devcompass/` (override via `DEVCOMPASS_HOME`): global SQLite DBs & caches
+  - `history.db` — snapshot database (used by analyze, snapshot, history, compare, timeline).
+  - `cve.db` — CVE cache + NVD API key.
+  - `ai.db` — LLM provider settings + AI conversation/cost history.
+  - `config.db` — configuration (e.g. GitHub token).
+  - `.encryption-salt` — salt for local obfuscation of stored keys/tokens (readable by anyone who can read that folder). Prefer environment variables (`GITHUB_TOKEN`, `NVD_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`) over storing keys here, especially in CI.
+  - `cache/` — the `analyze` result cache (keyed by project path hash) and OSV/registry lookup cache. `analyze` writes nothing into the scanned project, and `--no-cache` skips writing `cache/` too.
+- `<project>/.devcompass/` — per-project output only when exporting graphs/reports (`devcompass graph` / `timeline --output`).
 - `<project>/.devcompass-backups/` — package.json/package-lock.json backups used by `fix` and `backup`; `clean --backups` removes this folder.
 - `<project>/devcompass.config.json` (optional) — project-level policy: `failOn` (severity/licenses), `ignore` (finding id or package, with a required `reason` and optional `expires`), and per-check `enabled` toggles.
 - `<project>/.devcompass-baseline.json` (optional, commit it) — written by `devcompass baseline save`; read by `analyze --baseline`.

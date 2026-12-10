@@ -30,8 +30,8 @@ breaking (major-version) change.
   suggested `overrides`/`resolutions` entry, instead of being installed
   directly (which added it as a new direct dependency and left the parent
   package's own vulnerable copy in place). If your CI parsed `fix`'s output
-  expecting those packages to be updated automatically, add the suggested
-  override instead.
+  expecting those packages to be updated automatically, use `devcompass fix --overrides`
+  or add the suggested override instead.
 - **The health score formula changed** (see CHANGELOG.md). A project's exact
   score will shift — usually upward for projects whose only issues are many
   low-severity ones, and it now caps at 3.9/5.9 for any CRITICAL/HIGH
@@ -41,7 +41,7 @@ breaking (major-version) change.
   directly and isn't affected by this change at all.
 - **The analysis cache moved from `<project>/.devcompass/cache/` to
   `~/.devcompass/cache/`.** `analyze` no longer writes anything into the
-  scanned project. If you had `.devcompass/` checked in (you shouldn't — see
+  scanned project (and `--no-cache` bypasses `~/.devcompass/cache/` too). If you had `.devcompass/` checked in (you shouldn't — see
   the README's tip to `.gitignore` it), the cache file it contained is gone;
   nothing reads the old location any more.
 - **Vulnerability counts will go up on projects with a `package-lock.json`.**
