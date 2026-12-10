@@ -1,6 +1,6 @@
 name: Release
 
-# Triggered by pushing a version tag (e.g. `git tag v4.1.7 && git push --tags`).
+# Triggered by pushing a version tag (e.g. `git tag v5.0.0 && git push --tags`).
 # Publishing to npm is gated behind the version-match assertion below, so a
 # tag that doesn't match package.json's version can never publish — this is
 # the automation that closes the gap the manual "tag it, then remember to
@@ -46,8 +46,8 @@ jobs:
             exit 1
           fi
 
-      - name: Run tests
-        run: npm test
+      - name: Run lint and tests
+        run: npm run lint && npm test
 
       - name: Publish to npm (no token; OIDC + provenance)
         run: npm publish

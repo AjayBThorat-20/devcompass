@@ -56,7 +56,7 @@ jobs:
 
       - name: Install target project dependencies
         working-directory: target
-        run: npm install --no-audit --no-fund || echo "::warning::npm install failed for ${{ matrix.project.repo }} — analyze will run against whatever did resolve"
+        run: npm install --ignore-scripts --no-audit --no-fund || echo "::warning::npm install failed for ${{ matrix.project.repo }} — analyze will run against whatever did resolve"
 
       - name: Run devcompass analyze
         working-directory: target

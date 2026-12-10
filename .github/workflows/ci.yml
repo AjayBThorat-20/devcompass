@@ -62,10 +62,10 @@ jobs:
             exit 1
           fi
 
-          node -e "
+          PACKAGE_VERSION="$PACKAGE_VERSION" NPM_VERSION="$NPM_VERSION" node -e "
             const semver = require('semver');
-            const pkg = '$PACKAGE_VERSION';
-            const published = '$NPM_VERSION';
+            const pkg = process.env.PACKAGE_VERSION;
+            const published = process.env.NPM_VERSION;
             if (!semver.gt(pkg, published)) {
               console.error(\`::error::package.json version (\${pkg}) must be greater than the published npm version (\${published}).\`);
               process.exit(1);

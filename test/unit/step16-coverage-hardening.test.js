@@ -507,7 +507,15 @@ describe('Step 16: edge fixes & coverage hardening', () => {
           aiDatabase.updateProvider('openai', { is_active: 0 });
           assert.throws(() => tokenManager.getProvider('openai'), /disabled/i);
           aiDatabase.updateProvider('openai', { is_active: 1 });
-          assert.equal(tokenManager.getProvider('openai').model, 'gpt-4o');
+          const provider = tokenManager.getProvider('openai');
+          assert.equal(provider.model, 'gpt-4o');
+          const util = require('node:util');
+          const jsonSerialized = JSON.stringify(provider);
+          const inspected = util.inspect(provider, { depth: 4 });
+          assert.equal(jsonSerialized.includes('api_key'), false);
+          assert.equal(jsonSerialized.includes('sk-step16-123'), false);
+          assert.equal(inspected.includes('api_key'), false);
+          assert.equal(inspected.includes('sk-step16-123'), false);
 
           assert.equal(tokenManager.removeProvider('openai').success, true);
           assert.equal(tokenManager.removeProvider('openai').success, false);

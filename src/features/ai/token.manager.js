@@ -61,7 +61,19 @@ class TokenManager {
     }
     if (!config.is_active) throw new Error(`Provider "${config.provider}" is disabled`);
 
-    const providerConfig = { ...config, id: config.id, provider: config.provider, baseURL: config.baseURL || config.base_url };
+    const {
+      api_key: _omitStoredKey,
+      apiKey: _omitApiKey,
+      token: _omitToken,
+      secret: _omitSecret,
+      ...safeConfig
+    } = config;
+    const providerConfig = {
+      ...safeConfig,
+      id: config.id,
+      provider: config.provider,
+      baseURL: config.baseURL || config.base_url
+    };
     let instance;
 
     switch (config.provider) {
