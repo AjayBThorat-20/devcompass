@@ -73,8 +73,8 @@ A project-level `devcompass.config.json` can set the same `failOn` policy, plus 
 devcompass fix --dry-run      # preview every change
 devcompass fix                # apply safe fixes (npm, pnpm, yarn, or bun; backed up first)
 devcompass fix --overrides    # pin patched versions for transitive CVEs (overrides / resolutions)
-devcompass fix --verify       # run tests after fixing and auto-roll back if they fail
-devcompass fix --migrate-syntax # rewrite breaking major-upgrade imports/calls (with undo session)
+devcompass fix --verify       # run tests after fixing (--test-cmd overrides default) and roll back on failure
+devcompass fix --migrate-syntax # rewrite breaking major-upgrade imports/calls (built-in codemods + AI fallback)
 devcompass fix --all          # include riskier fixes — still never removes a package
 devcompass fix --remove-unused  # also uninstall packages flagged unused (heuristic — check first)
 devcompass fix undo           # revert source rewrites from the last --migrate-syntax run
@@ -100,9 +100,28 @@ devcompass backup list        # find the backup to restore if you need to roll b
 - Package names and versions are sent to OSV, the npm registry and GitHub. Source code is never uploaded. AI features are optional and off by default.
 - API keys/tokens saved via `devcompass config`/`devcompass cve key` are stored locally, obfuscated, not strongly encrypted — prefer environment variables (`GITHUB_TOKEN`, `OPENAI_API_KEY`, etc.), especially in CI.
 
+## Programmatic API & TypeScript
+
+DevCompass also exports its core engine with shipped declarations ([`types/index.d.ts`](types/index.d.ts)):
+
+```js
+const { analyze, evaluatePolicy, createFixPlan, why, loadDependencyGraph } = require('devcompass');
+
+const result = await analyze({ projectPath: '.', offline: true });
+const gate = evaluatePolicy(result.issues, { failOn: 'high', onlyDirect: true });
+```
+
+## Testing & Verification
+
+```bash
+npm run lint             # zero-dependency syntax, JSON, LF, and safety checks
+npm run test:coverage    # 387 unit tests via node:test + c8 (--lines 85 gate; ~90.6% coverage)
+npm run test:aggressive  # 22 fuzzing, policy-gate, SARIF/SBOM, traversal, and concurrency checks
+```
+
 ## Documentation
 
-Full flag reference for every command, configuration, and FAQ: https://devcompass.ajaythorat.com
+Full flag reference for every command, configuration, architecture notes ([`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)), and FAQ: https://devcompass.ajaythorat.com
 
 Version history: [CHANGELOG.md](CHANGELOG.md). Breaking-change notes (v5.0.0): [MIGRATION.md](MIGRATION.md).
 

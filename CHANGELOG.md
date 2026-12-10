@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Versions before 4.0.0: see [docs/archive/CHANGELOG-1.x-3.x.md](docs/archive/CHANGELOG-1.x-3.x.md).
 
-## [5.0.0] - 2026-12-03
+## [5.0.0] - 2026-12-10
 
 Implements the correctness fixes, architecture updates, and competitive enhancements over v4.1.8. See [MIGRATION.md](MIGRATION.md) for the breaking changes.
 
