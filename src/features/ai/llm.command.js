@@ -121,13 +121,16 @@ function showStats(options = {}) {
     console.log(chalk.bold(`\n📊 AI Usage Statistics - ${year}-${month.toString().padStart(2, '0')}\n`));
     let totalTokens = 0, totalCost = 0, totalRequests = 0;
     formattedStats.forEach(s => {
+      const tokens = Number(s.tokens) || 0;
+      const requests = Number(s.requests) || 0;
+      const cost = Number(s.cost) || 0;
       console.log(chalk.bold(`${s.provider} (${s.model})`));
-      console.log(`   Requests: ${s.requests}`);
-      console.log(`   Tokens: ${s.tokens.toLocaleString()}`);
+      console.log(`   Requests: ${requests}`);
+      console.log(`   Tokens: ${tokens.toLocaleString()}`);
       console.log(`   Cost: $${s.cost}\n`);
-      totalTokens += parseInt(s.tokens);
-      totalCost += parseFloat(s.cost);
-      totalRequests += parseInt(s.requests);
+      totalTokens += tokens;
+      totalCost += cost;
+      totalRequests += requests;
     });
     console.log(chalk.bold('─'.repeat(50)));
     console.log(chalk.bold(`Total Requests: ${totalRequests}`));

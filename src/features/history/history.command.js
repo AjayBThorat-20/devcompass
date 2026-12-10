@@ -175,13 +175,19 @@ function showStats(options) {
   const spinner = ora('Calculating statistics...').start();
   try {
     const stats = loader.getStats(options.project || null);
+    if (!stats || !stats.total_snapshots) {
+      spinner.warn('No snapshots found');
+      console.log(chalk.yellow('\nNo snapshots found. Run "devcompass analyze" to create one.\n'));
+      return;
+    }
     spinner.succeed('Statistics loaded');
     console.log('\n' + chalk.bold('📊 History Statistics\n'));
     console.log(`  Total Snapshots: ${chalk.cyan(stats.total_snapshots)}`);
-    console.log(`  First Snapshot: ${chalk.gray(formatDate(stats.first_snapshot))}`);
-    console.log(`  Last Snapshot: ${chalk.gray(formatDate(stats.last_snapshot))}`);
-    const healthColor = stats.avg_health >= 7 ? chalk.green : stats.avg_health >= 5 ? chalk.yellow : chalk.red;
-    console.log(`  Average Health: ${healthColor(stats.avg_health.toFixed(2))}/10\n`);
+    console.log(`  First Snapshot: ${chalk.gray(stats.first_snapshot ? formatDate(stats.first_snapshot) : 'N/A')}`);
+    console.log(`  Last Snapshot: ${chalk.gray(stats.last_snapshot ? formatDate(stats.last_snapshot) : 'N/A')}`);
+    const avgHealth = typeof stats.avg_health === 'number' ? stats.avg_health : 0;
+    const healthColor = avgHealth >= 7 ? chalk.green : avgHealth >= 5 ? chalk.yellow : chalk.red;
+    console.log(`  Average Health: ${healthColor(avgHealth.toFixed(2))}/10\n`);
   } catch (error) {
     spinner.fail('Failed to calculate statistics');
     console.error(chalk.red(error.message));

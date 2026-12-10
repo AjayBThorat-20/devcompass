@@ -123,7 +123,9 @@ function renderPackageJsonDiff(actions, projectPath) {
   }
 
   if (indirect.length > 0) {
-    console.log(chalk.gray(`  ℹ️  ${indirect.length} more resolved via npm install/uninstall (transitive, not listed directly in package.json):`));
+    const pm = detectPackageManager(projectPath) || 'npm';
+    const cmds = pm === 'npm' ? 'npm install/uninstall' : `${pm} add/remove`;
+    console.log(chalk.gray(`  ℹ️  ${indirect.length} more resolved via ${cmds} (transitive, not listed directly in package.json):`));
     console.log(chalk.gray(`     ${indirect.join(', ')}`));
     console.log('');
   }
@@ -200,6 +202,7 @@ function printTransitiveAdvice(transitive, manager) {
     if (manager === 'pnpm') console.log(chalk.gray(`   "pnpm": { "overrides": { ${entries} } }`));
     else if (manager === 'yarn') console.log(chalk.gray(`   "resolutions": { ${entries} }`));
     else console.log(chalk.gray(`   "overrides": { ${entries} }`));
+    console.log(chalk.gray(`   Or run ${chalk.cyan('devcompass fix --overrides')} to apply these automatically.`));
   }
   console.log('');
 }
