@@ -5,6 +5,14 @@ const path = require('path');
 const { printGitignoreTipIfNeeded } = require('./output-manager');
 const logger = require('./logger').default;
 
+const LOCKFILE_CANDIDATES = ['package-lock.json', 'pnpm-lock.yaml', 'yarn.lock', 'bun.lock', 'bun.lockb'];
+
+function isInsideRoot(rootPath, candidatePath) {
+  const realRoot = fs.realpathSync(rootPath);
+  const realCandidate = fs.realpathSync(candidatePath);
+  const rel = path.relative(realRoot, realCandidate);
+  return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
+}
 class BackupManager {
   constructor(projectPath) {
     this.projectPath = projectPath;
@@ -20,6 +28,10 @@ class BackupManager {
     // and would let callers operate (restore/delete) on the whole backups
     // directory instead of getting a clean "not found".
     if (relative === '' || relative.startsWith('..') || path.isAbsolute(relative)) return null;
+    if (fs.existsSync(this.backupDir) && fs.existsSync(resolved)) {
+      const lstat = fs.lstatSync(resolved);
+      if (lstat.isSymbolicLink() || !isInsideRoot(this.backupDir, resolved)) return null;
+    }
     return resolved;
   }
 
@@ -35,11 +47,14 @@ class BackupManager {
       const backupPath = path.join(this.backupDir, backupName);
       fs.mkdirSync(backupPath, { recursive: true });
 
-      const filesToBackup = ['package.json', 'package-lock.json'];
+      const filesToBackup = ['package.json', ...LOCKFILE_CANDIDATES];
       const backedUpFiles = [];
       for (const file of filesToBackup) {
         const sourcePath = path.join(this.projectPath, file);
-        if (fs.existsSync(sourcePath)) { fs.copyFileSync(sourcePath, path.join(backupPath, file)); backedUpFiles.push(file); }
+        if (fs.existsSync(sourcePath) && !fs.lstatSync(sourcePath).isSymbolicLink()) {
+          fs.copyFileSync(sourcePath, path.join(backupPath, file));
+          backedUpFiles.push(file);
+        }
       }
 
       let projectVersion = 'unknown';
@@ -69,7 +84,10 @@ class BackupManager {
       const toDelete = backups.length - keepCount;
       if (toDelete > 0) {
         for (let i = 0; i < toDelete; i++) {
-          fs.rmSync(path.join(this.backupDir, backups[i].name), { recursive: true, force: true });
+          const targetPath = this.resolveBackupPath(backups[i].name);
+          if (targetPath && fs.existsSync(targetPath)) {
+            fs.rmSync(targetPath, { recursive: true, force: true });
+          }
         }
       }
     } catch (error) { /* silent */ }
@@ -80,9 +98,12 @@ class BackupManager {
       if (!fs.existsSync(this.backupDir)) return [];
       const backups = [];
       for (const entry of fs.readdirSync(this.backupDir)) {
-        const backupPath = path.join(this.backupDir, entry);
+        if (entry === 'fix-sessions') continue;
+        const backupPath = this.resolveBackupPath(entry);
+        if (!backupPath) continue;
+        const lstat = fs.lstatSync(backupPath);
         const metadataPath = path.join(backupPath, 'metadata.json');
-        if (fs.statSync(backupPath).isDirectory()) {
+        if (!lstat.isSymbolicLink() && lstat.isDirectory()) {
           let metadata = {};
           if (fs.existsSync(metadataPath)) { try { metadata = JSON.parse(fs.readFileSync(metadataPath, 'utf8')); } catch (e) { /* skip */ } }
           backups.push({ name: entry, path: backupPath, metadata });

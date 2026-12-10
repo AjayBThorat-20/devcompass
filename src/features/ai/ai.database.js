@@ -99,8 +99,13 @@ class AIDatabase {
   }
 
   setDefaultProvider(provider) {
-    this.db.exec('UPDATE llm_providers SET is_default = 0');
-    this.db.prepare('UPDATE llm_providers SET is_default = 1 WHERE provider = ?').run(provider);
+    const apply = this.db.transaction((targetProvider) => {
+      const existing = this.db.prepare('SELECT id FROM llm_providers WHERE provider = ?').get(targetProvider);
+      if (!existing) throw new Error(`Provider "${targetProvider}" not found`);
+      this.db.prepare('UPDATE llm_providers SET is_default = 0').run();
+      this.db.prepare('UPDATE llm_providers SET is_default = 1 WHERE provider = ?').run(targetProvider);
+    });
+    apply(provider);
   }
 
   updateProvider(provider, updates) {

@@ -41,9 +41,21 @@ export interface AnalyzeOptions {
   useBaseline?: boolean;
 }
 
+export interface AnalyzeMetadata {
+  projectPath?: string;
+  packageManager?: 'npm' | 'pnpm' | 'yarn' | 'bun' | null;
+  totalDependencies?: number;
+  healthScore?: number;
+  incomplete?: boolean;
+  scanIncomplete?: Record<string, boolean>;
+  skippedChecks?: string[];
+  packages?: PackageNode[];
+  [key: string]: unknown;
+}
+
 export interface AnalyzeResult {
   issues: Issue[];
-  metadata: Record<string, unknown>;
+  metadata: AnalyzeMetadata;
   healthScore: number;
   exitCode: number;
 }
@@ -88,8 +100,43 @@ export interface DependencyGraph {
   incompleteReason?: string;
 }
 
+export type FixActionType = 'update' | 'override' | 'remove' | 'replace' | 'review';
+export type FixRiskLevel = 'safe' | 'moderate' | 'risky';
+
+export interface FixAction {
+  id: string;
+  package: string;
+  currentVersion?: string;
+  targetVersion?: string | null;
+  action: FixActionType;
+  type: IssueType;
+  severity: Severity;
+  message?: string;
+  fix?: string | null;
+  riskLevel: FixRiskLevel;
+  riskInfo?: Record<string, unknown>;
+  metadata?: Record<string, unknown>;
+}
+
+export interface FixPlan {
+  safe: FixAction[];
+  moderate: FixAction[];
+  risky: FixAction[];
+  summary: { totalIssues: number; safeCount: number; moderateCount: number; riskyCount: number };
+}
+
+export interface PolicyMatch {
+  type: IssueType;
+  name: string;
+  version?: string;
+  severity?: Severity;
+  matchedBy: 'severity' | 'license';
+  metadata?: Record<string, unknown>;
+  [key: string]: unknown;
+}
+
 export interface PolicyEvaluation {
-  matched: Array<Record<string, unknown>>;
+  matched: PolicyMatch[];
   exitCode: number;
 }
 
@@ -109,12 +156,7 @@ export function analyze(options?: AnalyzeOptions): Promise<AnalyzeResult>;
 export function createFixPlan(
   issues: Issue[],
   options?: { directDependencies?: Set<string> | null; removeUnused?: boolean; includeOverrides?: boolean }
-): {
-  safe: Array<Record<string, unknown>>;
-  moderate: Array<Record<string, unknown>>;
-  risky: Array<Record<string, unknown>>;
-  summary: { totalIssues: number; safeCount: number; moderateCount: number; riskyCount: number };
-};
+): FixPlan;
 export function loadProjectConfig(projectPath: string): ProjectConfig;
 export function applyIgnores(
   issues: Issue[],

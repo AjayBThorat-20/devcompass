@@ -56,9 +56,13 @@ if (process.argv.length === 2) {
     } catch (error) {
       console.error(chalk.red('\n❌ Error:'), error.message);
       logger.debug(error.stack);
-      process.exit(1);
+      process.exitCode = 1;
     }
   })();
 } else {
-  program.parse(process.argv);
+  program.parseAsync(process.argv).catch((error) => {
+    console.error(chalk.red('\n❌ Error:'), error.message);
+    logger.debug(error.stack);
+    process.exitCode = 1;
+  });
 }

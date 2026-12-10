@@ -2,6 +2,7 @@
 
 const chalk = require('chalk');
 const fs = require('fs');
+const path = require('path');
 const OutputManager = require('../../shared/utils/output-manager');
 const { clearAllAnalysisCaches } = require('../../shared/utils/analysis-cache');
 const { clearCache: clearRegistryCache, getCacheStats: getRegistryCacheStats } = require('../../shared/services/registry-client');
@@ -108,9 +109,10 @@ async function cleanCommand(options = {}) {
       if (fs.existsSync(dir)) {
         fs.readdirSync(dir).forEach(file => {
           try {
-            const filePath = `${dir}/${file}`;
-            const stats = fs.statSync(filePath);
-            if (stats.isDirectory()) fs.rmSync(filePath, { recursive: true, force: true });
+            const filePath = path.join(dir, file);
+            const stats = fs.lstatSync(filePath);
+            if (stats.isSymbolicLink()) fs.unlinkSync(filePath);
+            else if (stats.isDirectory()) fs.rmSync(filePath, { recursive: true, force: true });
             else fs.unlinkSync(filePath);
           } catch (err) { /* ignore individual file errors */ }
         });

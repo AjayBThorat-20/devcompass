@@ -15,6 +15,13 @@ class BackupRestorer {
     const relative = path.relative(this.backupDir, resolved);
     // See backup-manager.js's resolveBackupPath for why "." must be rejected too.
     if (relative === '' || relative.startsWith('..') || path.isAbsolute(relative)) return null;
+    if (fs.existsSync(this.backupDir) && fs.existsSync(resolved)) {
+      const lstat = fs.lstatSync(resolved);
+      const realRoot = fs.realpathSync(this.backupDir);
+      const realResolved = fs.realpathSync(resolved);
+      const realRel = path.relative(realRoot, realResolved);
+      if (lstat.isSymbolicLink() || realRel === '' || realRel.startsWith('..') || path.isAbsolute(realRel)) return null;
+    }
     return resolved;
   }
 
@@ -39,13 +46,21 @@ class BackupRestorer {
       const backupInfo = await this.getBackupInfo(backupName);
       if (!backupInfo) return { success: false, error: 'Backup not found' };
 
+      const realProjectRoot = fs.realpathSync(this.projectPath);
       const filesRestored = [];
       for (const [filename, filepath] of Object.entries(backupInfo.files)) {
         if (!filename || filename === '.' || filename === '..' || filename.includes('/') || filename.includes('\\')) continue;
         const targetPath = path.resolve(this.projectPath, filename);
         const rel = path.relative(this.projectPath, targetPath);
         if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) continue;
-        if (!fs.statSync(filepath).isFile()) continue;
+        const srcStat = fs.lstatSync(filepath);
+        if (srcStat.isSymbolicLink() || !srcStat.isFile()) continue;
+        if (fs.existsSync(targetPath)) {
+          const targetStat = fs.lstatSync(targetPath);
+          const realTarget = fs.realpathSync(targetPath);
+          const realTargetRel = path.relative(realProjectRoot, realTarget);
+          if (targetStat.isSymbolicLink() || !realTargetRel || realTargetRel.startsWith('..') || path.isAbsolute(realTargetRel)) continue;
+        }
         fs.copyFileSync(filepath, targetPath);
         filesRestored.push(filename);
       }

@@ -6,6 +6,7 @@ const chalk = require('chalk');
 const BackupManager = require('../../shared/utils/backup-manager');
 const BackupRestorer = require('../../shared/utils/backup-restorer');
 const OutputManager = require('../../shared/utils/output-manager');
+const { detectPackageManager } = require('../../core/graph');
 const logger = require('../../shared/utils/logger').default;
 
 async function backup(action, options = {}) {
@@ -87,7 +88,10 @@ async function restoreBackup(backupRestorer, projectPath, options) {
   console.log(`  ${chalk.gray('Name:')} ${backupName}`);
   console.log(`  ${chalk.gray('Created:')} ${formatDate(new Date(backupInfo.metadata.timestamp))}`);
 
-  console.log(chalk.yellow('\n⚠️  WARNING: This will overwrite your current package.json and package-lock.json'));
+  const pm = detectPackageManager(projectPath) || 'npm';
+  const lockfileByPm = { npm: 'package-lock.json', pnpm: 'pnpm-lock.yaml', yarn: 'yarn.lock', bun: 'bun.lock' };
+  const lockfile = lockfileByPm[pm] || 'package-lock.json';
+  console.log(chalk.yellow(`\n⚠️  WARNING: This will overwrite your current package.json and ${lockfile}`));
 
   if (!options.force) {
     const readline = require('readline').createInterface({ input: process.stdin, output: process.stdout });
@@ -107,7 +111,7 @@ async function restoreBackup(backupRestorer, projectPath, options) {
   if (result.success) {
     console.log(chalk.green.bold('\n✓ Backup restored successfully!\n'));
     if (result.filesRestored) { console.log(chalk.bold('Files restored:')); result.filesRestored.forEach(file => console.log(`  ${chalk.green('✓')} ${file}`)); }
-    console.log(chalk.yellow('\n⚠️  IMPORTANT: Run "npm install" to sync node_modules\n'));
+    console.log(chalk.yellow(`\n⚠️  IMPORTANT: Run "${pm} install" to sync node_modules\n`));
   } else {
     console.error(chalk.red('\n❌ Restore failed:'), result.error);
     process.exit(1);

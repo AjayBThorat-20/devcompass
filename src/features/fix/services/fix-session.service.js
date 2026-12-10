@@ -35,9 +35,15 @@ class FixSessionManager {
     if (!this.sessionDir) throw new Error('FixSessionManager.start() must be called before snapshotFile()');
 
     const relativePath = path.relative(this.projectPath, absoluteFilePath);
-    if (relativePath.startsWith('..') || path.isAbsolute(relativePath)) return false; // outside the project — refuse
+    if (!relativePath || relativePath.startsWith('..') || path.isAbsolute(relativePath)) return false; // outside the project — refuse
     if (this.snapshotted.has(relativePath)) return true;
     if (!fs.existsSync(absoluteFilePath)) return false;
+    const lstat = fs.lstatSync(absoluteFilePath);
+    if (lstat.isSymbolicLink() || !lstat.isFile()) return false;
+    const realProjectRoot = fs.realpathSync(this.projectPath);
+    const realSource = fs.realpathSync(absoluteFilePath);
+    const realRel = path.relative(realProjectRoot, realSource);
+    if (!realRel || realRel.startsWith('..') || path.isAbsolute(realRel)) return false;
 
     const destPath = path.join(this.sessionDir, relativePath);
     fs.mkdirSync(path.dirname(destPath), { recursive: true });
@@ -98,6 +104,8 @@ function restoreSession(projectPath, sessionId) {
     return { success: false, error: 'Fix session metadata is corrupted' };
   }
 
+  const realSessionRoot = fs.realpathSync(sessionDir);
+  const realProjectRoot = fs.realpathSync(projectPath);
   const restored = [];
   const failed = [];
   for (const relativePath of metadata.files || []) {
@@ -111,7 +119,20 @@ function restoreSession(projectPath, sessionId) {
         failed.push({ file: relativePath, error: 'Refused unsafe path outside project directory' });
         continue;
       }
+      const srcLstat = fs.lstatSync(source);
+      const realSource = fs.realpathSync(source);
+      const realRelSource = path.relative(realSessionRoot, realSource);
+      if (srcLstat.isSymbolicLink() || !srcLstat.isFile() || !realRelSource || realRelSource.startsWith('..') || path.isAbsolute(realRelSource)) {
+        failed.push({ file: relativePath, error: 'Refused unsafe or symlinked snapshot source' });
+        continue;
+      }
       fs.mkdirSync(path.dirname(target), { recursive: true });
+      const realTargetParent = fs.realpathSync(path.dirname(target));
+      const relParent = path.relative(realProjectRoot, realTargetParent);
+      if (relParent.startsWith('..') || path.isAbsolute(relParent) || (fs.existsSync(target) && fs.lstatSync(target).isSymbolicLink())) {
+        failed.push({ file: relativePath, error: 'Refused unsafe symlink target outside project directory' });
+        continue;
+      }
       fs.copyFileSync(source, target);
       restored.push(relativePath);
     } catch (error) {
