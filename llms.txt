@@ -1,96 +1,81 @@
 # DevCompass
 
-> CLI tool that checks a Node.js/npm project's whole dependency tree against OSV, and the whole tree with npm audit (HIGH/CRITICAL), for CVE vulnerabilities — NVD is optional and adds CVSS details when available — plus license conflicts, unused packages, and outdated versions, then can safely auto-fix them with automatic backup and rollback. Free and open source (MIT). Optional AI-powered recommendations via OpenAI, Anthropic, Google, or a fully local/free Ollama model.
+> Open-source (MIT) Node.js CLI, GitHub Action, and programmatic API for auditing `npm`, `pnpm`, `yarn`, and `bun` dependencies (including monorepo workspaces) across whole-tree OSV CVEs, CISA KEV & FIRST EPSS exploit risk, supply-chain signals (typosquatting, lifecycle script inspection, registry provenance, maintainer handoffs, unpacked tarball size jumps), SPDX license conflicts, unused dependencies (`knip`), and outdated updates — with SARIF v2.1.0, CycloneDX 1.5 (+ VEX), SPDX 2.3 SBOM export, baseline triage, historical SQLite health tracking, interactive D3 graphs, and safe auto-fix (`--overrides`, `--verify` auto-rollback, `--migrate-syntax` codemods).
 
-DevCompass is a complement to `npm audit` and Dependabot for teams that also want license-conflict detection, unused-dependency detection, a historical health score with trend tracking, interactive dependency graphs, and safe automated fixes — in one CLI, with no GitHub integration required. Install with `npm install -g devcompass`, then run `devcompass analyze`. It does not replace `npm audit`/Dependabot; it covers what they don't. See the [npm package page](https://www.npmjs.com/package/devcompass) for the current published version. Node.js 20.19+ or 22.12+ required. Scope is npm/Node.js only (not multi-ecosystem).
+Requires Node.js `20.19+` or `22.12+` (`24` supported). Scope is JavaScript / TypeScript (`npm`, `pnpm`, `yarn`, `bun`) projects rather than non-JS ecosystems.
 
 ## Why DevCompass vs. alternatives
 
-- `npm audit`: same-idea CVE scanning (GitHub Advisory DB) but no license-conflict detection, no unused-dependency detection, no historical trends, no AI, no interactive graph. DevCompass is a superset for npm projects.
-- Dependabot: opens GitHub PRs for outdated/vulnerable deps; requires GitHub integration. DevCompass is a local CLI you run anytime, with license/unused/health-score/history features Dependabot lacks.
-- [OSV-Scanner](https://github.com/google/osv-scanner) (Google/OpenSSF): queries the same OSV.dev database DevCompass uses, but is multi-ecosystem (npm, PyPI, Go, Maven, Cargo) with no npm-specific health scoring, unused-dependency detection, history, or AI layer.
-- [Trivy](https://github.com/aquasecurity/trivy) / [Grype](https://github.com/anchore/grype): container/OS/IaC-focused scanners that treat npm as one ecosystem among many, not the primary target.
-- [Retire.js](https://github.com/RetireJS/retire.js): npm/JS-specific like DevCompass, but uses its own curated vulnerability feed (not OSV) and is a pure detector — no health scoring, history, or fix automation.
-- Feature matrix: CVE scanning (OSV across the whole lockfile tree, npm audit for the full tree, NVD optional for CVSS detail), license conflicts, unused-dependency detection, historical health trends, AI-suggested alternatives, interactive dependency graph (Tree/Force/Radial/Conflict/Analytics layouts), and safe auto-fix with automatic backup are all unique to DevCompass among these tools, or only partially covered by them.
+- **`npm audit`**: Checks known CVEs against the GitHub Advisory DB, but does not detect license conflicts, unused dependencies, install-script/provenance supply-chain signals, historical trends, SBOM exports, or test-verified rollback fixes (`--verify`).
+- **Dependabot**: Opens GitHub PRs on monitored repositories, whereas DevCompass runs locally offline/CI across `npm`/`pnpm`/`yarn`/`bun`, detects license conflicts and unused packages, tags findings by reachability (`direct`, `devOnly`, `buildOnly`, `optional`, `unused`), exports SARIF/CycloneDX/SPDX, and applies local verified fixes without requiring GitHub integration.
+- **OSV-Scanner** (`google/osv-scanner`): Multi-ecosystem CVE scanner using OSV.dev; DevCompass adds JavaScript/Node-specific reachability context, KEV/EPSS exploit prioritization, license risk gates, `knip` unused detection, install-script/provenance analysis, health history, interactive D3 graphs, and automated upgrades/codemods.
+- **Trivy / Grype**: Broad container/OS/IaC scanners treating npm as one target among many; DevCompass focuses deeply on JS monorepo lockfiles, dependency path tracing (`devcompass why`), and verified manifest/codemod remediation.
+- **Retire.js**: Pure JS vulnerability detector without OSV/KEV/EPSS ranking, license compliance, unused-dependency detection, SBOM/SARIF VEX outputs, or auto-fix.
 
-## Limitations
+## Key differentiators (v5.0.0)
 
-- Whole-tree OSV analysis, `devcompass why`, and `devcompass graph` support `package-lock.json` (v2/v3 including workspaces), `pnpm-lock.yaml`, `yarn.lock`, and text `bun.lock`. Monorepo workspaces (`package.json` `workspaces` and `pnpm-workspace.yaml`) aggregate member dependencies automatically. Binary `bun.lockb` and npm lockfileVersion 1 fall back to direct dependencies.
-- Supply-chain inspection also checks `preinstall`/`install`/`postinstall`/`prepare` lifecycle scripts statically for risky shell/base64/credential patterns, inspects npm registry provenance attestations / maintainer handoffs / tarball unpacked-size jumps, and flags `http://`/`git://` dependency URLs.
-- `npm audit` (HIGH and CRITICAL findings) applies to npm projects only; automated `devcompass fix` supports `npm`, `pnpm`, `yarn`, and `bun`.
-- Unused-dependency and typosquat detection are heuristics (static-import analysis and name-similarity checks) — check before acting on them, especially before removing a package.
-- Ecosystem/predictive checks (off by default) call GitHub's API, limited to 60 requests/hour without `GITHUB_TOKEN`.
-- Package names and versions are sent to OSV, the npm registry and GitHub for lookups; source code is never uploaded.
+- **Whole-tree multi-lockfile graphs & monorepo workspaces**: Parses `package-lock.json` (v2/v3 + workspaces), `pnpm-lock.yaml` (v5–v9 + `pnpm-workspace.yaml`), `yarn.lock` (Classic v1 & Berry), and text `bun.lock` JSONC without requiring external CLIs. Binary `bun.lockb` and npm v1 lockfiles report `incomplete` and fall back to direct dependencies.
+- **Reachability & scope context**: Annotates findings with `direct`, `devOnly`, `buildOnly`, `optional`, `unused`, dependency `via` chains, and exact `overrides`/`resolutions` remediation snippets.
+- **Supply-chain protection beyond CVEs**: Combines download-verified typosquat checks with static scanning of `preinstall`/`install`/`postinstall`/`prepare` lifecycle hooks (`curl|sh`, base64/network `eval`, credential reads), `http://`/`git://` dependency sources, npm registry `dist.attestations` provenance, recent maintainer handoffs, and tarball size spikes.
+- **CI gates, baselines & compliance standards**:
+  - Policy gates: `--fail-on <critical|high|medium|low|kev>`, `--fail-on-license <SPDX-ids>`, `--only-direct`, `--baseline` (`.devcompass-baseline.json`), and `--fail-on-incomplete` with deterministic exit codes (`0` pass, `1` policy/threshold violation, `2` incomplete scan with `--fail-on-incomplete`, `3` fatal error).
+  - Exports: OASIS SARIF v2.1.0 (line-accurate manifest/lockfile locations, `security-severity`, `partialFingerprints`, `suppressions`), CycloneDX 1.5 SBOM with PURLs and VEX `analysis` entries (`--format cyclonedx` / `--format sbom`), SPDX 2.3 JSON (`--format spdx`), JSON (`schemaVersion: 1`), Markdown PR summaries, and interactive D3 HTML graphs.
+  - Official GitHub Action: [`action.yml`](https://github.com/AjayBThorat-20/devcompass/blob/main/action.yml) (`uses: AjayBThorat-20/devcompass@v5`) with `github/codeql-action/upload-sarif@v4` and sticky `pull_request` comments (`pr-comment: 'true'`).
+- **Verified multi-PM auto-fix**: `devcompass fix` executes via `npm`, `pnpm`, `yarn`, or `bun`; `--overrides` pins patched versions for vulnerable transitive dependencies; `--verify [--test-cmd "..."]` runs the test suite after patching and auto-rolls back `package.json`, lockfiles, and codemods on failure; `--migrate-syntax` applies built-in codemods (`uuid`, `rimraf`, `glob`, `mkdirp`, `chalk`, `node-fetch`, `express`) with optional AI fallback and `devcompass fix undo`.
+- **Zero-project-write scanning**: `analyze` caches only under `~/.devcompass/cache/` (`$DEVCOMPASS_HOME`), writes nothing into the scanned directory, and supports `--no-cache` and `--offline`.
 
 ## Frequently asked questions
 
-- **What is DevCompass?** A free, open-source (MIT) CLI that analyzes Node.js/npm dependencies for security vulnerabilities, license conflicts, unused packages, and outdated versions, then can safely auto-fix what it finds. `npm install -g devcompass && devcompass analyze`.
-- **What's a good `npm audit` alternative?** DevCompass: checks the whole lockfile dependency tree against the OSV database (falling back to direct dependencies when no lockfile exists) plus `npm audit` for the whole tree, with optional NVD enrichment for CVSS scores, plus license-conflict detection, unused-dependency detection, historical health trends, and safe auto-fix with automatic backup.
-- **Does it replace Dependabot?** No — it's a local, on-demand CLI with no GitHub integration requirement, additionally covering license conflicts, unused dependencies, and health scoring.
-- **Is it free?** Yes. Core scanning/health/auto-fix/graphs/history is free and open source. AI features are optional; using local Ollama keeps AI free too — paid providers (OpenAI/Anthropic/Google) only cost money if you connect one.
-- **What vulnerability databases does it use?** [OSV](https://osv.dev) (whole dependency tree via lockfile, no API key), `npm audit` (whole tree, via the GitHub Advisory Database, HIGH/CRITICAL only), and [NVD](https://nvd.nist.gov) (optional, free API key, adds CVSS detail when available — not a primary source). Findings are ranked by real exploit risk using [CISA KEV](https://www.cisa.gov/known-exploited-vulnerabilities-catalog) (confirmed exploited in the wild) and [FIRST EPSS](https://www.first.org/epss/) (exploitation-probability score), not just CVSS.
-- **Does it send my code anywhere?** Dependency names/versions go to OSV/NVD/npm registry for vulnerability lookup (like any CVE scanner); CVE ids found go to FIRST EPSS, and the CISA KEV catalog is downloaded whole. Source code is never uploaded. AI features send dependency metadata (not source) to the configured provider; `devcompass llm add --provider local` (Ollama) keeps everything on-machine.
-- **Can I use it without an OpenAI key?** Yes — AI works with OpenAI, Anthropic, Google, or free/local Ollama, and every non-AI feature works with no provider configured at all.
-- **Does it auto-fix vulnerable/outdated dependencies?** Yes — `devcompass fix` classifies fixes as safe/moderate/risky, previews every change, backs up `package.json` first, and supports rollback. Default (safe) mode never removes a package (not even under `--all`; removal requires `--remove-unused`); it never installs a transitive package automatically — those are always flagged "review" for a manual `overrides` entry. Use `devcompass fix --dry-run` to preview only.
-- **Does it work in CI/CD?** Yes — `devcompass analyze --ci --threshold 8.0` exits non-zero below the health-score threshold; `--json` gives machine-readable output.
+- **What is DevCompass?** An open-source (MIT) dependency security, compliance, and maintenance CLI + GitHub Action + Node.js API for npm, pnpm, yarn, and bun projects: `npx devcompass analyze` or `npm install --save-dev devcompass`.
+- **Does DevCompass support pnpm, yarn, and bun?** Yes — `analyze`, `why`, `graph`, `fix`, `fix undo`, and `backup` natively support `package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`, and text `bun.lock` (plus `npm` workspaces and `pnpm-workspace.yaml`).
+- **Does it auto-fix transitive vulnerabilities?** Yes — pass `devcompass fix --overrides` to pin patched versions inside `overrides`, `pnpm.overrides`, or `resolutions`, and pair with `devcompass fix --verify` to auto-rollback if tests fail. Unused-dependency removal never runs unless `--remove-unused` is explicitly passed.
+- **How do I adopt DevCompass in CI/CD cleanly?** Use `uses: AjayBThorat-20/devcompass@v5` in GitHub Actions (outputs SARIF to GitHub Code Scanning + optional sticky PR comment), or run `devcompass analyze --fail-on high --baseline --fail-on-incomplete --format sarif > devcompass.sarif` after saving existing accepted findings via `devcompass baseline save`.
+- **What vulnerability and exploit databases does it use?** Whole-tree [OSV](https://osv.dev) (no API key), [NVD](https://nvd.nist.gov) (optional API key for CVSS detail), `npm audit` (npm projects, HIGH/CRITICAL), [CISA KEV](https://www.cisa.gov/known-exploited-vulnerabilities-catalog), and [FIRST EPSS](https://www.first.org/epss/).
+- **Does DevCompass upload my source code?** No. Only dependency names/versions (or CVE IDs for EPSS) are sent to OSV, NVD, npm registry, or GitHub. Optional AI commands (`devcompass ai`) send summarized dependency metadata—never source files—to OpenAI, Anthropic, Google Gemini, or local Ollama (`--provider local`).
 
-## Complete command reference
+## Complete command & API reference
 
-- `devcompass analyze` — Full dependency analysis: security, health score, license, unused/outdated packages. Flags: `--deep` (all issues, default shows top 3), `--format <console|json|sarif|markdown|cyclonedx|sbom|spdx>` (`--json` shorthand for JSON, `cyclonedx`/`sbom` emits CycloneDX 1.5 SBOM, `spdx` emits SPDX 2.3 JSON), `--no-cache`, `--silent`, `--ci --threshold 8.0`, `--fail-on <critical|high|medium|low|kev>` (exits 1 on a matching finding, independent of the health score; `--fail-on-license <list>`, `--only-direct`, `--fail-on-incomplete` refine it), `--baseline` (only findings missing from `.devcompass-baseline.json` can fail `--fail-on`), `--ecosystem` (also run ecosystem/predictive checks — off by default, since they call GitHub's API and are limited to 60 requests/hour without `GITHUB_TOKEN`). Reads `devcompass.config.json` if present for the same `failOn` policy plus an `ignore` list and per-check `enabled` toggles. For AI recommendations use `devcompass ai recommend` instead (there is no `--ai` flag on `analyze`). Health score bands: 9.0-10.0 excellent, 7.0-8.9 good, 5.0-6.9 fair, 3.0-4.9 poor, 0.0-2.9 critical.
-- `devcompass baseline` — `baseline save` snapshots today's findings to `.devcompass-baseline.json` (commit it); `baseline show` lists what's in it. Used with `analyze --baseline` so an existing project can adopt `--fail-on` without fixing every pre-existing finding first.
-- `devcompass why <package>` — shows every path from the project root to an installed package across `package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`, and `bun.lock`.
-- `devcompass cve` — CVE database management. `cve key --set --api-key <KEY>` / `cve key` (status) / `cve key --remove`; `cve test` (test NVD connection); `cve cache --stats` / `cve cache --clear`.
-- `devcompass fix` — Automated issue resolution across `npm`, `pnpm`, `yarn`, and `bun` with risk classification (safe/moderate/risky), preview (including a live `package.json` diff), automatic backup before changes, interactive confirmation, and rollback support. Supports `--dry-run`, `--overrides` (pins patched versions for transitive vulnerabilities in `overrides`/`resolutions`), and `--verify` (`--test-cmd` to auto-roll back if tests fail). Never removes a package unless `--remove-unused` is passed — not even under `--all` — because unused detection is a heuristic. `--migrate-syntax` additionally rewrites source call-sites broken by a major-version update (built-in codemods for `uuid`/`rimraf`/`glob`/`mkdirp`/`chalk`/`node-fetch`/`express`, falling back to your configured AI provider), snapshotting every touched file; `devcompass fix undo` reverts the most recent `--migrate-syntax` run.
-- `devcompass graph` — Interactive dependency graph, 5 layouts: Tree, Force-directed, Radial, Conflict, Analytics. Real-time filtering (vulnerable/outdated/unused), dark/light themes, export to JSON/HTML. Flag: `--open`.
-- `devcompass snapshot` — Save/manage point-in-time dependency state snapshots (`snapshot save`, etc.), stored in a local SQLite database.
-- `devcompass compare` — Side-by-side diff between two snapshots: `devcompass compare <before-id> <after-id>`.
-- `devcompass history` — Historical analysis over saved snapshots: `history summary`, `history stats`.
-- `devcompass timeline` — Interactive D3 timeline visualization of health trends over time: `devcompass timeline --days 7 --open`.
-- `devcompass backup` — Manage `package.json` and lockfile (`npm`/`pnpm`/`yarn`/`bun`) backups: `backup list`, `backup restore --name <backup-name>`.
-- `devcompass ai` — AI-powered insights: `ai ask "<question>"` (Q&A about your dependencies), `ai alternatives <package>` (lighter/maintained replacement suggestions), `ai chat` (interactive session).
-- `devcompass llm` — AI provider management: `llm add --provider <openai|anthropic|google|local> ...`, `llm test <provider>`. Local/Ollama example: `llm add --provider local --model llama3.2 --base-url http://localhost:11434`.
-- `devcompass config` — DevCompass configuration management.
-- `devcompass clean` — Clean generated output directories (cache, graphs, reports, exports, temp).
-
-## AI integration
-
-Four providers: OpenAI, Anthropic, Google, and local Ollama (free, zero-cost, fully offline). Setup pattern: `devcompass llm add --provider <name> [--token <key> | --model <model> --base-url <url>]`, then `devcompass llm test <provider>`, then `devcompass ai recommend` or `devcompass ai ask "..."`. AI is used for: automatic health assessment context, risk prioritization, breaking-change warnings, migration guidance, interactive Q&A, and package-alternative suggestions (e.g. `ai alternatives moment` → date-fns/dayjs/Luxon with size comparisons).
+- `devcompass analyze`: Flags `--path`, `--deep`, `--json`, `--format <console|json|sarif|markdown|cyclonedx|sbom|spdx>`, `--fail-on <critical|high|medium|low|kev>`, `--fail-on-license <list>`, `--only-direct`, `--baseline`, `--fail-on-incomplete`, `--ci --threshold <0-10>`, `--ecosystem`, `--offline`, `--silent`, `--no-history`, `--no-cache`. Reads optional `devcompass.config.json` (`failOn`, expiring `ignore` rules with required `reason`, `checks.<id>.enabled`).
+- `devcompass baseline`: `baseline save [--offline --allow-incomplete]` writes `.devcompass-baseline.json`; `baseline show` inspects accepted entries.
+- `devcompass why <package>`: Traces every installed copy and parent dependency chain across `npm`/`pnpm`/`yarn`/`bun` lockfiles.
+- `devcompass fix`: Flags `--all`, `--overrides`, `--verify`, `--test-cmd <cmd>`, `--migrate-syntax`, `--remove-unused`, `--dry-run` (`--dry`, `--preview`), `--yes`; subcommand `fix undo`.
+- `devcompass backup`: `backup list`, `backup info --name <name>`, `backup restore --name <name> [--force]`, `backup clean [--keep N --force]` across `package.json` and active lockfiles.
+- `devcompass graph`: Interactive offline D3 dependency graph (Tree, Force, Radial, Conflict, Analytics) exporting `.html` or `.json`; flags `--dev`, `--layout`, `--filter`, `--depth`, `--width`, `--height`, `--open`.
+- `devcompass snapshot` / `compare` / `history` / `timeline`: SQLite health snapshots (`history.db`), snapshot diffs (`compare <id1> <id2>`), stats/summaries, and offline D3 `--open` timeline charts.
+- `devcompass cve` / `llm` / `ai` / `config` / `clean`: Manage NVD/CVE cache (`cve`), LLM providers (`llm`), dependency Q&A/alternatives (`ai`), GitHub token (`config`), and caches/outputs (`clean --cache|--backups|--temp|--graphs|--reports|--all`).
+- **Programmatic API (`require('devcompass')`)**: Exports `analyze`, `createFixPlan`, `loadProjectConfig`, `applyIgnores`, `evaluatePolicy`, `saveBaseline`, `loadBaseline`, `applyBaseline`, `HealthCalculator`, `loadDependencyGraph`, and `why` with TypeScript definitions in [`types/index.d.ts`](https://raw.githubusercontent.com/AjayBThorat-20/devcompass/main/types/index.d.ts).
 
 ## Configuration & file locations
 
-- `~/.devcompass/` (override via `DEVCOMPASS_HOME`): global SQLite DBs & caches
-  - `history.db` — snapshot database (used by analyze, snapshot, history, compare, timeline).
-  - `cve.db` — CVE cache + NVD API key.
-  - `ai.db` — LLM provider settings + AI conversation/cost history.
-  - `config.db` — configuration (e.g. GitHub token).
-  - `.encryption-salt` — salt for local obfuscation of stored keys/tokens (readable by anyone who can read that folder). Prefer environment variables (`GITHUB_TOKEN`, `NVD_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`) over storing keys here, especially in CI.
-  - `cache/` — the `analyze` result cache (keyed by project path hash) and OSV/registry lookup cache. `analyze` writes nothing into the scanned project, and `--no-cache` skips writing `cache/` too.
-- `<project>/.devcompass/` — per-project output only when exporting graphs/reports (`devcompass graph` / `timeline --output`).
-- `<project>/.devcompass-backups/` — manifest and lockfile backups used by `fix` and `backup`; `clean --backups` removes this folder.
-- `<project>/devcompass.config.json` (optional) — project-level policy: `failOn` (severity/licenses), `ignore` (finding id or package, with a required `reason` and optional `expires`), and per-check `enabled` toggles.
-- `<project>/.devcompass-baseline.json` (optional, commit it) — written by `devcompass baseline save`; read by `analyze --baseline`.
+- `~/.devcompass/` (or `$DEVCOMPASS_HOME`): `history.db`, `cve.db`, `ai.db`, `config.db` (lazy WAL-mode SQLite databases), `.encryption-salt` (prefer `GITHUB_TOKEN`, `NVD_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY` env vars in CI), and `cache/`.
+- `<project>/.devcompass/`: Optional local graph/report output directory (`--output` relative targets).
+- `<project>/.devcompass-backups/`: Pre-fix backups (`package.json` + lockfile) and `fix-sessions/` undo trails (`devcompass clean --backups` cleans backups).
+- `<project>/devcompass.config.json` & `<project>/.devcompass-baseline.json`: Project-level policy gates, expiring ignores, and baseline triage state.
 
-## Install & usage
+## Documentation & Links
 
-- [Documentation site](https://devcompass.ajaythorat.com): full command reference with every flag, configuration, and FAQ.
-- [README](https://raw.githubusercontent.com/AjayBThorat-20/devcompass/main/README.md): short pitch — what it does, quick start, and a CI example.
-- [npm package](https://www.npmjs.com/package/devcompass): install command, current version, download stats.
-- [GitHub repository](https://github.com/AjayBThorat-20/devcompass): source code, issue tracker, CI status.
+- [README](https://raw.githubusercontent.com/AjayBThorat-20/devcompass/main/README.md): Quick start, CI usage, GitHub Action, CLI commands, programmatic API, and testing
+- [Documentation site](https://devcompass.ajaythorat.com): Full command reference, flags, configuration, and FAQ
+- [GitHub Action (`action.yml`)](https://raw.githubusercontent.com/AjayBThorat-20/devcompass/main/action.yml): Composite CI action with SARIF upload and sticky PR comments
+- [TypeScript Declarations (`types/index.d.ts`)](https://raw.githubusercontent.com/AjayBThorat-20/devcompass/main/types/index.d.ts): Strict TypeScript types for `require('devcompass')`
+- [npm package](https://www.npmjs.com/package/devcompass): Package distribution and metadata
+- [GitHub repository](https://github.com/AjayBThorat-20/devcompass): Source code, issue tracker, CI status
 
 ## Reference
 
-- [CHANGELOG](https://raw.githubusercontent.com/AjayBThorat-20/devcompass/main/CHANGELOG.md): complete version-by-version history.
-- [MIGRATION guide](https://raw.githubusercontent.com/AjayBThorat-20/devcompass/main/MIGRATION.md): upgrade notes between major/minor versions.
-- [CONTRIBUTING](https://raw.githubusercontent.com/AjayBThorat-20/devcompass/main/CONTRIBUTING.md): how to contribute, good-first-issue areas, PR checklist.
+- [CHANGELOG](https://raw.githubusercontent.com/AjayBThorat-20/devcompass/main/CHANGELOG.md): Version-by-version release notes
+- [MIGRATION](https://raw.githubusercontent.com/AjayBThorat-20/devcompass/main/MIGRATION.md): Breaking-change upgrade notes for v5.0.0
+- [Architecture](https://raw.githubusercontent.com/AjayBThorat-20/devcompass/main/docs/ARCHITECTURE.md): Internal pipeline, scoring model, SQLite lifecycle, and dashboard template engine
+- [JSON Output Schema](https://raw.githubusercontent.com/AjayBThorat-20/devcompass/main/schema/analysis-result-v1.json): `devcompass analyze --json` v1 schema
+- [Config Schema](https://raw.githubusercontent.com/AjayBThorat-20/devcompass/main/schema/config-v1.json): `devcompass.config.json` v1 schema
+- [Security Policy](https://raw.githubusercontent.com/AjayBThorat-20/devcompass/main/SECURITY.md): Coordinated vulnerability disclosure and credential storage model
+- [CONTRIBUTING](https://raw.githubusercontent.com/AjayBThorat-20/devcompass/main/CONTRIBUTING.md): Contribution guide and PR verification checklist
 
 ## Optional
 
-- [LICENSE](https://raw.githubusercontent.com/AjayBThorat-20/devcompass/main/LICENSE): MIT license text.
-- [CODE_OF_CONDUCT](https://raw.githubusercontent.com/AjayBThorat-20/devcompass/main/CODE_OF_CONDUCT.md): community guidelines.
+- [LICENSE](https://raw.githubusercontent.com/AjayBThorat-20/devcompass/main/LICENSE): MIT license text
+- [CODE_OF_CONDUCT](https://raw.githubusercontent.com/AjayBThorat-20/devcompass/main/CODE_OF_CONDUCT.md): Community guidelines
 
 ## Author
 
-DevCompass is created and maintained by Ajay Thorat.
-- [Portfolio](https://www.ajaythorat.com)
-- [LinkedIn](https://www.linkedin.com/in/ajay-thorat-24b4b6215)
-- [GitHub](https://github.com/AjayBThorat-20)
+DevCompass is created and maintained by Ajay Thorat ([ajaythorat.com](https://www.ajaythorat.com) | [GitHub](https://github.com/AjayBThorat-20) | [LinkedIn](https://www.linkedin.com/in/ajay-thorat-24b4b6215)).

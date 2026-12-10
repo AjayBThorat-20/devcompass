@@ -1,7 +1,7 @@
 {
   "name": "devcompass",
   "version": "5.0.0",
-  "description": "CLI that checks npm dependencies for vulnerabilities, license risks, unused and outdated packages, with a CI gate.",
+  "description": "CLI and GitHub Action for npm, pnpm, yarn, and bun dependency security (OSV/KEV/EPSS), SBOM & SARIF export, license risks, unused packages, and verified auto-fix.",
   "bin": {
     "devcompass": "bin/devcompass.js"
   },
@@ -35,16 +35,30 @@
   "keywords": [
     "dependencies",
     "npm",
+    "pnpm",
+    "yarn",
+    "bun",
+    "monorepo",
     "security",
     "vulnerability-scanner",
     "cve",
     "osv",
+    "cisa-kev",
+    "epss",
+    "sbom",
+    "cyclonedx",
+    "spdx",
+    "sarif",
     "license-checker",
     "unused-dependencies",
+    "typosquatting",
     "outdated",
     "supply-chain-security",
+    "dependency-graph",
+    "github-actions",
     "cli",
-    "ci"
+    "ci",
+    "typescript"
   ],
   "author": {
     "name": "Ajay Thorat",

@@ -1,6 +1,6 @@
 # 🧭 DevCompass
 
-Check your npm dependencies for known vulnerabilities, risky licenses, unused and outdated packages in one command, with a CI gate.
+Check your `npm`, `pnpm`, `yarn`, and `bun` dependencies for known vulnerabilities (OSV, npm audit, CISA KEV, EPSS), supply-chain risks, risky licenses, unused and outdated packages — with SARIF/CycloneDX/SPDX export, a GitHub Action CI gate, and verified auto-fix.
 
 [![CI](https://github.com/AjayBThorat-20/devcompass/actions/workflows/ci.yml/badge.svg)](https://github.com/AjayBThorat-20/devcompass/actions/workflows/ci.yml)
 [![CodeQL](https://github.com/AjayBThorat-20/devcompass/actions/workflows/codeql.yml/badge.svg)](https://github.com/AjayBThorat-20/devcompass/actions/workflows/codeql.yml)
@@ -54,7 +54,7 @@ npx devcompass analyze
 
 `devcompass ai recommend`, `ai ask "<question>"`, and `ai alternatives <package>` use your own OpenAI, Anthropic, Google, or local Ollama key — configured with `devcompass llm add --provider <name>`. Off by default; only dependency names/versions (never source code) are sent to the configured provider.
 
-## Use it in CI
+## Use it in CI (GitHub Actions, SARIF & SBOM)
 
 ```yaml
 - run: npx devcompass analyze --fail-on high --format sarif > devcompass.sarif

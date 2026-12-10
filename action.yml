@@ -1,5 +1,5 @@
 name: DevCompass
-description: Check npm dependencies for vulnerabilities, license risks, unused and outdated packages
+description: Audit npm, pnpm, yarn, and bun dependencies for CVEs (OSV/KEV/EPSS), supply-chain risks, licenses, and unused packages with SARIF & PR comments
 branding:
   icon: compass
   color: blue
