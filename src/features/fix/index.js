@@ -91,6 +91,7 @@ async function runFix(options = {}) {
     // --migrate-syntax undo can restore package.json/package-lock.json to their
     // true pre-fix state, not the state after the version bump already landed.
     let fixSession = null;
+    let fixSessionFinalized = false;
     if (migrateSyntaxEnabled || verify) {
       fixSession = new FixSessionManager(projectPath);
       fixSession.start({ mode, migrateSyntax: migrateSyntaxEnabled, verify });
@@ -101,79 +102,86 @@ async function runFix(options = {}) {
       }
     }
 
-    const executor = executorOverride || new FixExecutor(projectPath, { packageManager });
-    const progress = new ProgressRenderer();
-    progress.start(actions.length);
+    try {
+      const executor = executorOverride || new FixExecutor(projectPath, { packageManager });
+      const progress = new ProgressRenderer();
+      progress.start(actions.length);
 
-    await executor.executeActions(actions, (action, success) => {
-      progress.updateAction(action, success);
-    });
+      await executor.executeActions(actions, (action, success) => {
+        progress.updateAction(action, success);
+      });
 
-    progress.finish();
-    progress.complete();
-    await processManager.killAll();
+      progress.finish();
+      progress.complete();
+      await processManager.killAll();
 
-    let migratedCount = 0;
-    if (migrateSyntaxEnabled) {
-      const successfulUpdates = new Set(
-        executor.getResults().successful.filter(r => r.action === 'update').map(r => r.package)
-      );
-      const updatedActions = actions.filter(a => a.action === 'update' && successfulUpdates.has(a.package));
+      let migratedCount = 0;
+      if (migrateSyntaxEnabled) {
+        const successfulUpdates = new Set(
+          executor.getResults().successful.filter(r => r.action === 'update').map(r => r.package)
+        );
+        const updatedActions = actions.filter(a => a.action === 'update' && successfulUpdates.has(a.package));
 
-      if (updatedActions.length > 0) {
-        console.log('\n🧬 Checking for breaking syntax changes...');
-        const tokenManager = require('../ai/token.manager');
-        const migrationResult = await migrateSyntax(updatedActions, {
-          projectPath,
-          session: fixSession,
-          getAIProvider: () => tokenManager.getProvider()
-        });
+        if (updatedActions.length > 0) {
+          console.log('\n🧬 Checking for breaking syntax changes...');
+          const tokenManager = require('../ai/token.manager');
+          const migrationResult = await migrateSyntax(updatedActions, {
+            projectPath,
+            session: fixSession,
+            getAIProvider: () => tokenManager.getProvider()
+          });
 
-        migratedCount = migrationResult.migrated.length;
-        if (migratedCount > 0) {
-          fixSession.finalize();
-          renderMigrationSummary(migrationResult, projectPath, fixSession.sessionId);
-        } else {
-          renderMigrationSummary(migrationResult, projectPath, null);
-        }
-      }
-    }
-
-    const npmSucceeded = executor.getResults().successful.length > 0;
-    if (verify && (npmSucceeded || migratedCount > 0)) {
-      fixSession.finalize();
-      const verifyLabel = testCmd || `${packageManager} test`;
-      console.log(chalk.cyan(`\n🧪 Verifying fixes with \`${verifyLabel}\`...`));
-
-      const verifyOutcome = verifyRunner
-        ? await verifyRunner(projectPath, testCmd)
-        : runVerificationCommand(projectPath, testCmd, packageManager);
-
-      if (!verifyOutcome.passed) {
-        console.error(chalk.red(`\n❌ Verification failed (exit ${verifyOutcome.code ?? 1}) — rolling back changes...`));
-        const { restoreSession } = require('./services/fix-session.service');
-        const restoreResult = restoreSession(projectPath, fixSession.sessionId);
-        if (npmSucceeded) {
-          try {
-            if (rollbackInstallRunner) await rollbackInstallRunner(projectPath);
-            else runPackageManager(packageManager, ['install'], { cwd: projectPath, timeout: 120000 });
-          } catch (installErr) {
-            console.error(chalk.yellow(`⚠️  Restored manifest files, but \`${packageManager} install\` rollback failed: ${installErr.message}`));
+          migratedCount = migrationResult.migrated.length;
+          if (migratedCount > 0) {
+            fixSession.finalize();
+            fixSessionFinalized = true;
+            renderMigrationSummary(migrationResult, projectPath, fixSession.sessionId);
+          } else {
+            renderMigrationSummary(migrationResult, projectPath, null);
           }
         }
-        process.exitCode = 1;
-        return { verified: false, rolledBack: restoreResult.success, sessionId: fixSession.sessionId, restore: restoreResult };
       }
 
-      console.log(chalk.green('✔ Verification passed!\n'));
-      if (!migrateSyntaxEnabled) cleanupTemporarySession(fixSession);
-    } else if (fixSession && !migratedCount) {
-      cleanupTemporarySession(fixSession);
-    }
+      const npmSucceeded = executor.getResults().successful.length > 0;
+      if (verify && (npmSucceeded || migratedCount > 0)) {
+        fixSession.finalize();
+        fixSessionFinalized = true;
+        const verifyLabel = testCmd || `${packageManager} test`;
+        console.log(chalk.cyan(`\n🧪 Verifying fixes with \`${verifyLabel}\`...`));
 
-    const afterAnalysis = await analyzeFn({ projectPath, mode: 'silent', silent: true, json: false, saveHistory: false });
-    renderFixResult(executor, beforeScore, afterAnalysis.healthScore);
-    return { verified: verify ? true : null, rolledBack: false };
+        const verifyOutcome = verifyRunner
+          ? await verifyRunner(projectPath, testCmd)
+          : runVerificationCommand(projectPath, testCmd, packageManager);
+
+        if (!verifyOutcome.passed) {
+          console.error(chalk.red(`\n❌ Verification failed (exit ${verifyOutcome.code ?? 1}) — rolling back changes...`));
+          const { restoreSession } = require('./services/fix-session.service');
+          const restoreResult = restoreSession(projectPath, fixSession.sessionId);
+          if (npmSucceeded) {
+            try {
+              if (rollbackInstallRunner) await rollbackInstallRunner(projectPath);
+              else runPackageManager(packageManager, ['install'], { cwd: projectPath, timeout: 120000 });
+            } catch (installErr) {
+              console.error(chalk.yellow(`⚠️  Restored manifest files, but \`${packageManager} install\` rollback failed: ${installErr.message}`));
+            }
+          }
+          process.exitCode = 1;
+          return { verified: false, rolledBack: restoreResult.success, sessionId: fixSession.sessionId, restore: restoreResult };
+        }
+
+        console.log(chalk.green('✔ Verification passed!\n'));
+        if (!migrateSyntaxEnabled) cleanupTemporarySession(fixSession);
+      } else if (fixSession && !migratedCount) {
+        cleanupTemporarySession(fixSession);
+      }
+
+      const afterAnalysis = await analyzeFn({ projectPath, mode: 'silent', silent: true, json: false, saveHistory: false });
+      renderFixResult(executor, beforeScore, afterAnalysis.healthScore);
+      return { verified: verify ? true : null, rolledBack: false };
+    } catch (sessionError) {
+      if (fixSession && !fixSessionFinalized) cleanupTemporarySession(fixSession);
+      throw sessionError;
+    }
 
   } catch (error) {
     logger.debug(error.stack);
@@ -198,7 +206,15 @@ async function runFixUndo(options = {}) {
     console.log(chalk.yellow(`\n⚠️  Could not restore ${result.failed.length} file(s):`));
     result.failed.forEach(f => console.log(chalk.gray(`  ${f.file}: ${f.error}`)));
   }
-  console.log(chalk.gray('\nRun `npm install` if package.json/package-lock.json were reverted.\n'));
+  const pm = detectPackageManager(projectPath) || 'npm';
+  const lockfileByPm = {
+    npm: 'package-lock.json',
+    pnpm: 'pnpm-lock.yaml',
+    yarn: 'yarn.lock',
+    bun: 'bun.lock'
+  };
+  const lockfile = lockfileByPm[pm] || 'package-lock.json';
+  console.log(chalk.gray(`\nRun \`${pm} install\` if package.json/${lockfile} were reverted.\n`));
 }
 
 async function confirmFix() {

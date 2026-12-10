@@ -197,9 +197,12 @@ async function fallbackUnusedCheck(projectPath, dependencies) {
   ].filter(p => fs.existsSync(p));
 
   // Config files commonly reference a dependency (e.g. postcss.config.js,
-  // webpack.config.js) without it ever appearing under src/ — check those too.
+  // vite.config.ts, .eslintrc.json) without it ever appearing under src/.
   const configGlobPatterns = fs.readdirSync(projectPath, { withFileTypes: true })
-    .filter(entry => entry.isFile() && /\.(config|rc)\.(js|cjs|mjs|json)$|^\.[a-z]+rc$/i.test(entry.name))
+    .filter(entry => entry.isFile() && (
+      /\.(config|rc)\.(js|cjs|mjs|ts|cts|mts|json)$/i.test(entry.name) ||
+      /^\.[a-z0-9-]+rc(\.(js|cjs|mjs|ts|json|ya?ml))?$/i.test(entry.name)
+    ))
     .map(entry => path.join(projectPath, entry.name));
   candidatePaths.push(...configGlobPatterns);
 

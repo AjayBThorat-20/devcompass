@@ -18,7 +18,7 @@ module.exports = function registerFixCommand(program) {
     .option('--verbose', 'Show detailed output')
     .option('--migrate-syntax', 'On major-version fixes, also rewrite source call-sites (built-in codemods, falling back to your configured AI provider) — nothing is committed; verify with your tests, or run `devcompass fix undo`')
     .option('--verify', 'Run the project test suite after applying fixes and automatically roll back on failure')
-    .option('--test-cmd <command>', 'Custom test command used with --verify (default: npm test)')
+    .option('--test-cmd <command>', 'Custom test command used with --verify (default: detected package manager test)')
     .action(async (action, options) => {
       try {
         if (action === 'undo') {
