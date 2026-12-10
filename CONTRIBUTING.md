@@ -66,7 +66,7 @@ the dashboard's HTML templating — see
 ```bash
 npm run lint          # syntax, JSON, line-ending, and safety checks (scripts/lint.js)
 npm test              # unit tests (node --test test/unit/*.test.js)
-npm run test:coverage # unit tests + c8 coverage check (--lines 80)
+npm run test:coverage # unit tests + c8 coverage check (--lines 85)
 npm run test:aggressive # offline fuzzing, policy-gate, SBOM/SARIF, and concurrency tests
 ```
 

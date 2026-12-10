@@ -69,7 +69,7 @@ breaking (major-version) change.
 # Install a specific previous version
 npm install -g devcompass@<version>
 
-# Restore package.json/package-lock.json from a DevCompass backup if needed
+# Restore package.json and lockfile from a DevCompass backup if needed
 devcompass backup list
 devcompass backup restore --name <backup-name>
 ```

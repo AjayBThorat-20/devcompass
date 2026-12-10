@@ -13,7 +13,8 @@ bin/devcompass.js  →  src/cli/commands/*.cmd.js  →  src/features/<name>/  �
 ```
 
 - **`bin/devcompass.js`** — the executable. Registers one commander command per
-  file in `src/cli/commands/`, plus a special case: run with **no arguments**
+  file in `src/cli/commands/`, invokes async commands via
+  `program.parseAsync(process.argv)`, plus a special case: run with **no arguments**
   and it skips commander entirely and calls
   `require('../src/features/analyze').runAnalyze({ mode: 'default' })`
   directly.
@@ -224,11 +225,12 @@ support tuned pragmas (`history.database.js`: `synchronous=NORMAL`, `cache_size=
 
 ## Fix sessions (`--migrate-syntax` undo trail)
 
-`devcompass backup` only ever snapshots `package.json`/`package-lock.json`
-(`shared/utils/backup-manager.js`), which is enough for a plain `fix` run.
+`devcompass backup` snapshots `package.json` and any present lockfile
+(`package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`, `bun.lock`, `bun.lockb`) via
+`shared/utils/backup-manager.js`, enforcing symlink/canonical-path containment
+and skipping `fix-sessions/` during cleanup (`cleanOldBackups`).
 `devcompass fix --migrate-syntax` (and `fix --verify` auto-rollback) additionally snapshot
-source files or lockfiles across `npm`, `pnpm`, `yarn`, and `bun`, so `fix` uses
-a dedicated undo trail:
+source files alongside manifests/lockfiles using a dedicated undo trail:
 
 1. `features/fix/services/fix-session.service.js`'s `FixSessionManager`
    starts a session (`.devcompass-backups/fix-sessions/fix-<timestamp>/`) and
@@ -320,7 +322,7 @@ mode, which printed "not yet available" and has been removed along with
   by relative path. Most files lead with a comment on *why* that path was
   worth testing (a prior bug, an easy-to-miss edge case) — follow that
   convention for new tests.
-- `npm run test:coverage` → `c8` coverage verification with `--lines 80` threshold across `src/**` (excluding static `src/dashboard/**` assets).
+- `npm run test:coverage` → `c8` coverage verification with `--lines 85` threshold across `src/**` (excluding static `src/dashboard/**` assets).
 - `npm run test:aggressive` → offline fuzzing, policy/baseline gates, SARIF/SBOM format checks, cycle pathfinding, traversal guards, and 20x concurrent CLI stress suite.
 - Manual/integration coverage lives in shell scripts under `test/integration/`
   (`test-all-commands.sh`, `test-production-scenarios.sh`,

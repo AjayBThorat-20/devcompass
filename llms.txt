@@ -41,12 +41,12 @@ DevCompass is a complement to `npm audit` and Dependabot for teams that also wan
 - `devcompass why <package>` — shows every path from the project root to an installed package across `package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`, and `bun.lock`.
 - `devcompass cve` — CVE database management. `cve key --set --api-key <KEY>` / `cve key` (status) / `cve key --remove`; `cve test` (test NVD connection); `cve cache --stats` / `cve cache --clear`.
 - `devcompass fix` — Automated issue resolution across `npm`, `pnpm`, `yarn`, and `bun` with risk classification (safe/moderate/risky), preview (including a live `package.json` diff), automatic backup before changes, interactive confirmation, and rollback support. Supports `--dry-run`, `--overrides` (pins patched versions for transitive vulnerabilities in `overrides`/`resolutions`), and `--verify` (`--test-cmd` to auto-roll back if tests fail). Never removes a package unless `--remove-unused` is passed — not even under `--all` — because unused detection is a heuristic. `--migrate-syntax` additionally rewrites source call-sites broken by a major-version update (built-in codemods for `uuid`/`rimraf`/`glob`/`mkdirp`/`chalk`/`node-fetch`/`express`, falling back to your configured AI provider), snapshotting every touched file; `devcompass fix undo` reverts the most recent `--migrate-syntax` run.
-- `devcompass graph` — Interactive dependency graph, 5 layouts: Tree, Force-directed, Radial, Conflict, Analytics. Real-time filtering (vulnerable/outdated/unused), dark/light themes, export to PNG/JSON/HTML. Flag: `--open`.
+- `devcompass graph` — Interactive dependency graph, 5 layouts: Tree, Force-directed, Radial, Conflict, Analytics. Real-time filtering (vulnerable/outdated/unused), dark/light themes, export to JSON/HTML. Flag: `--open`.
 - `devcompass snapshot` — Save/manage point-in-time dependency state snapshots (`snapshot save`, etc.), stored in a local SQLite database.
 - `devcompass compare` — Side-by-side diff between two snapshots: `devcompass compare <before-id> <after-id>`.
 - `devcompass history` — Historical analysis over saved snapshots: `history summary`, `history stats`.
 - `devcompass timeline` — Interactive D3 timeline visualization of health trends over time: `devcompass timeline --days 7 --open`.
-- `devcompass backup` — Manage `package.json`/`package-lock.json` backups: `backup list`, `backup restore --name <backup-name>`.
+- `devcompass backup` — Manage `package.json` and lockfile (`npm`/`pnpm`/`yarn`/`bun`) backups: `backup list`, `backup restore --name <backup-name>`.
 - `devcompass ai` — AI-powered insights: `ai ask "<question>"` (Q&A about your dependencies), `ai alternatives <package>` (lighter/maintained replacement suggestions), `ai chat` (interactive session).
 - `devcompass llm` — AI provider management: `llm add --provider <openai|anthropic|google|local> ...`, `llm test <provider>`. Local/Ollama example: `llm add --provider local --model llama3.2 --base-url http://localhost:11434`.
 - `devcompass config` — DevCompass configuration management.
@@ -66,7 +66,7 @@ Four providers: OpenAI, Anthropic, Google, and local Ollama (free, zero-cost, fu
   - `.encryption-salt` — salt for local obfuscation of stored keys/tokens (readable by anyone who can read that folder). Prefer environment variables (`GITHUB_TOKEN`, `NVD_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`) over storing keys here, especially in CI.
   - `cache/` — the `analyze` result cache (keyed by project path hash) and OSV/registry lookup cache. `analyze` writes nothing into the scanned project, and `--no-cache` skips writing `cache/` too.
 - `<project>/.devcompass/` — per-project output only when exporting graphs/reports (`devcompass graph` / `timeline --output`).
-- `<project>/.devcompass-backups/` — package.json/package-lock.json backups used by `fix` and `backup`; `clean --backups` removes this folder.
+- `<project>/.devcompass-backups/` — manifest and lockfile backups used by `fix` and `backup`; `clean --backups` removes this folder.
 - `<project>/devcompass.config.json` (optional) — project-level policy: `failOn` (severity/licenses), `ignore` (finding id or package, with a required `reason` and optional `expires`), and per-check `enabled` toggles.
 - `<project>/.devcompass-baseline.json` (optional, commit it) — written by `devcompass baseline save`; read by `analyze --baseline`.
 
