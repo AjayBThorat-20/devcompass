@@ -130,8 +130,8 @@ test_scenario "Security: Vulnerability graph" \
 test_scenario "Security: Export for compliance" \
   "devcompass analyze --json > security-report.json"
 
-test_scenario "Security: Fix critical only" \
-  "devcompass fix --batch-mode critical --preview"
+test_scenario "Security: Safe fix preview" \
+  "devcompass fix --preview"
 
 cd ../../
 
@@ -177,8 +177,8 @@ test_scenario "Upgrade: Identify outdated" \
 test_scenario "Upgrade: Outdated dependency graph" \
   "devcompass graph --filter outdated --output upgrade-plan.html"
 
-test_scenario "Upgrade: High priority fixes only" \
-  "devcompass fix --batch-mode high --preview"
+test_scenario "Upgrade: All fixes preview" \
+  "devcompass fix --all --preview"
 
 test_scenario "Upgrade: Create backup before major changes" \
   "devcompass analyze && devcompass backup list"

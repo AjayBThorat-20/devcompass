@@ -11,7 +11,16 @@
 // reads today's real total back from there, so the limit holds across
 // process boundaries.
 
-const { test } = require('node:test');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+const testHome = fs.mkdtempSync(path.join(os.tmpdir(), 'devcompass-ai-cost-test-'));
+process.env.DEVCOMPASS_HOME = testHome;
+process.env.HOME = testHome;
+process.env.USERPROFILE = testHome;
+
+const { test, after } = require('node:test');
 const assert = require('node:assert/strict');
 const aiDatabase = require('../../src/features/ai/ai.database');
 
@@ -43,4 +52,9 @@ test('getTodaySpend reflects a fresh $0 baseline once this test\'s rows are remo
 
   assert.ok(after >= before + 1.23 - 1e-9, 'spend must increase by the persisted cost');
   cleanup();
+});
+
+after(() => {
+  try { aiDatabase.close(); } catch { /* ignore */ }
+  fs.rmSync(testHome, { recursive: true, force: true });
 });

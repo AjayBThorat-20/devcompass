@@ -4,12 +4,18 @@
 // env-var-only provider resolution, context builder metadata reading, and lazy
 // DEVCOMPASS_HOME database initialization).
 
-const { test } = require('node:test');
-const assert = require('node:assert/strict');
-const { Readable } = require('stream');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+
+const testHome = fs.mkdtempSync(path.join(os.tmpdir(), 'devcompass-ai-db-test-'));
+process.env.DEVCOMPASS_HOME = testHome;
+process.env.HOME = testHome;
+process.env.USERPROFILE = testHome;
+
+const { test, after } = require('node:test');
+const assert = require('node:assert/strict');
+const { Readable } = require('stream');
 
 const BaseProvider = require('../../src/features/ai/providers/base.provider');
 const AnthropicProvider = require('../../src/features/ai/providers/anthropic.provider');
@@ -262,4 +268,9 @@ test('requiring DB modules with unwritable DEVCOMPASS_HOME does not throw until 
     if (saved === undefined) delete process.env.DEVCOMPASS_HOME;
     else process.env.DEVCOMPASS_HOME = saved;
   }
+});
+
+after(() => {
+  try { aiDatabase.close(); } catch { /* ignore */ }
+  fs.rmSync(testHome, { recursive: true, force: true });
 });

@@ -1,8 +1,14 @@
-const { describe, it } = require('node:test');
-const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+
+const testHome = fs.mkdtempSync(path.join(os.tmpdir(), 'devcompass-step15-home-'));
+process.env.DEVCOMPASS_HOME = testHome;
+process.env.HOME = testHome;
+process.env.USERPROFILE = testHome;
+
+const { describe, it, after } = require('node:test');
+const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
 const { Readable } = require('node:stream');
 const { spawnSync } = require('node:child_process');
@@ -267,7 +273,7 @@ describe('Step 15: history, ai/llm commands, preview renderer, security & proces
 
     it('cli ai subcommand validates required arguments and exposes -p/--path', () => {
       const bin = path.join(ROOT, 'bin/devcompass.js');
-      const env = { ...process.env, HOME: os.tmpdir() };
+      const env = { ...process.env, HOME: testHome, DEVCOMPASS_HOME: testHome };
 
       const helpRun = spawnSync(process.execPath, [bin, 'ai', '--help'], {
         encoding: 'utf8',
@@ -486,4 +492,10 @@ describe('Step 15: history, ai/llm commands, preview renderer, security & proces
       assert.equal(processManager.count, 0);
     });
   });
+});
+
+after(() => {
+  try { require(path.join(ROOT, 'src/features/ai/ai.database')).close(); } catch { /* ignore */ }
+  try { require(path.join(ROOT, 'src/features/history/history.database')).close(); } catch { /* ignore */ }
+  fs.rmSync(testHome, { recursive: true, force: true });
 });

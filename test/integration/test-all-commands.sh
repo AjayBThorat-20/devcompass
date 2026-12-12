@@ -135,7 +135,7 @@ PROJECT3="test/project3-outdated"
 
 test_command "P3: Analyze Outdated" "devcompass analyze" "$PROJECT3"
 test_command "P3: Graph Outdated Filter" "devcompass graph --filter outdated --output outdated-graph.html" "$PROJECT3"
-test_command "P3: Fix Batch Mode" "devcompass fix --batch-mode high --preview" "$PROJECT3"
+test_command "P3: Fix Safe Preview" "devcompass fix --preview" "$PROJECT3"
 
 # ============================================================
 # PHASE 6: Project 4 - Complex
@@ -168,7 +168,7 @@ PROJECT5="test/project5-deprecated"
 
 test_command "P5: Analyze Deprecated" "devcompass analyze" "$PROJECT5"
 test_command "P5: Graph Deprecated Filter" "devcompass graph --filter deprecated --output deprecated-graph.html" "$PROJECT5"
-test_command "P5: Fix Quality Only" "devcompass fix --only quality --preview" "$PROJECT5"
+test_command "P5: Fix All Preview" "devcompass fix --all --preview" "$PROJECT5"
 
 # ============================================================
 # PHASE 8: Cross-Project Commands
@@ -191,43 +191,27 @@ fi
 cd - > /dev/null
 
 # ============================================================
-# PHASE 9: Output Organization Test
+# PHASE 9: Read-Only Project & User-Home Cache Check (v5)
 # ============================================================
 echo -e "${MAGENTA}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
-echo -e "${MAGENTA}PHASE 9: Output Organization (.devcompass directory)${NC}"
+echo -e "${MAGENTA}PHASE 9: Read-Only Analysis & User-Home Cache${NC}"
 echo -e "${MAGENTA}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
 echo ""
 
 cd "$PROJECT1"
 
-# Check if .devcompass directory exists
-if [ -d ".devcompass" ]; then
-  echo -e "${GREEN}✓ .devcompass directory exists${NC}"
-  
-  # Check subdirectories
-  for dir in cache backups graphs reports exports temp; do
-    if [ -d ".devcompass/$dir" ]; then
-      echo -e "${GREEN}✓ .devcompass/$dir exists${NC}"
-    else
-      echo -e "${RED}✗ .devcompass/$dir missing${NC}"
-    fi
-  done
-  
-  # Check if .gitignore was updated
-  if grep -q ".devcompass/" .gitignore 2>/dev/null; then
-    echo -e "${GREEN}✓ .gitignore updated with .devcompass/${NC}"
-  else
-    echo -e "${YELLOW}⚠️  .devcompass/ not in .gitignore${NC}"
-  fi
-  
-  # Check README
-  if [ -f ".devcompass/README.md" ]; then
-    echo -e "${GREEN}✓ .devcompass/README.md exists${NC}"
-  else
-    echo -e "${YELLOW}⚠️  .devcompass/README.md missing${NC}"
-  fi
+# v5 analysis does not create .devcompass/ inside scanned projects; graphs are
+# written explicitly when `devcompass graph` is run, and caches live in $DEVCOMPASS_HOME.
+DEVCOMPASS_CACHE_DIR="${DEVCOMPASS_HOME:-$HOME/.devcompass}/cache"
+if [ -d "$DEVCOMPASS_CACHE_DIR" ]; then
+  echo -e "${GREEN}✓ User cache directory exists at $DEVCOMPASS_CACHE_DIR${NC}"
 else
-  echo -e "${RED}✗ .devcompass directory not created${NC}"
+  echo -e "${YELLOW}⚠️  User cache directory not created yet ($DEVCOMPASS_CACHE_DIR)${NC}"
+fi
+if [ -f ".devcompass/graphs/simple-graph.html" ]; then
+  echo -e "${GREEN}✓ Explicit graph output saved under .devcompass/graphs/simple-graph.html${NC}"
+else
+  echo -e "${YELLOW}⚠️  .devcompass/graphs/simple-graph.html not found${NC}"
 fi
 
 cd - > /dev/null

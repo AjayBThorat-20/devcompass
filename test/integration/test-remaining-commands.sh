@@ -133,7 +133,7 @@ echo ""
 
 test_command "Analyze: Silent Mode" "devcompass analyze --silent" "$PROJECT1"
 test_command "Analyze: No History Save" "devcompass analyze --no-history" "$PROJECT1"
-test_command "Analyze: AI Enabled" "devcompass analyze --ai" "$PROJECT1"
+test_command "Analyze: Markdown Format" "devcompass analyze --format markdown" "$PROJECT1"
 test_command "Analyze: CI Fail (High Threshold)" "! devcompass analyze --ci --threshold 11.0 2>/dev/null" "$PROJECT1" "false"
 test_command "Analyze: Deep + JSON" "devcompass analyze --deep --json" "$PROJECT2"
 
@@ -147,10 +147,9 @@ echo ""
 
 test_command "Fix: Dry Run" "devcompass fix --dry-run" "$PROJECT2"
 test_command "Fix: Verbose Mode" "devcompass fix --preview --verbose" "$PROJECT2"
-test_command "Fix: Skip Categories" "devcompass fix --skip supply-chain --preview" "$PROJECT2"
-test_command "Fix: Only Security" "devcompass fix --only security --preview" "$PROJECT2"
-test_command "Fix: Batch Mode Critical" "devcompass fix --batch-mode critical --preview" "$PROJECT2"
-test_command "Fix: Batch Mode All" "devcompass fix --batch-mode all --preview" "$PROJECT3"
+test_command "Fix: Safe Preview" "devcompass fix --preview" "$PROJECT2"
+test_command "Fix: Safe Overrides Preview" "devcompass fix --overrides --preview" "$PROJECT2"
+test_command "Fix: All Fixes Preview" "devcompass fix --all --preview" "$PROJECT3"
 
 # ============================================================
 # PHASE 6: Graph Command (Advanced Options)
