@@ -4,16 +4,30 @@ const semver = require('semver');
 const { categorizeFixes } = require('../../../core/services/risk-classifier');
 
 class FixPlanner {
-  constructor(issues, { directDependencies = null, removeUnused = false, includeOverrides = false } = {}) {
+  constructor(issues, { directDependencies = null, directPackageIds = null, removeUnused = false, includeOverrides = false, allowFallbackRemovals = false } = {}) {
     this.issues = issues;
     // Set of names declared in package.json; null means "unknown" (treat all as direct).
     this.directDependencies = directDependencies;
+    // Optional exact `name@version` set from the dependency graph so a
+    // vulnerable nested copy is not mistaken for a different direct major.
+    this.directPackageIds = directPackageIds;
     this.removeUnused = removeUnused;
     this.includeOverrides = includeOverrides;
+    // Low-confidence regex-fallback unused findings default to manual review.
+    this.allowFallbackRemovals = allowFallbackRemovals;
   }
 
-  isDirect(name) {
-    return !this.directDependencies || this.directDependencies.has(name);
+  isDirect(issueOrName) {
+    if (issueOrName && typeof issueOrName === 'object') {
+      if (issueOrName.metadata && typeof issueOrName.metadata.direct === 'boolean') {
+        return issueOrName.metadata.direct;
+      }
+      if (this.directPackageIds && issueOrName.version && issueOrName.version !== 'unknown') {
+        return this.directPackageIds.has(`${issueOrName.name}@${issueOrName.version}`);
+      }
+      return !this.directDependencies || this.directDependencies.has(issueOrName.name);
+    }
+    return !this.directDependencies || this.directDependencies.has(issueOrName);
   }
 
   // Installing a transitive package at top level adds a new direct dependency
@@ -23,7 +37,7 @@ class FixPlanner {
   markTransitive(issues) {
     return issues.map(issue => {
       const updatable = issue.type === 'security' || issue.type === 'outdated';
-      if (!updatable || this.isDirect(issue.name)) return issue;
+      if (!updatable || this.isDirect(issue)) return issue;
       return { ...issue, safeFix: false, metadata: { ...(issue.metadata || {}), transitive: true } };
     });
   }
@@ -57,10 +71,14 @@ class FixPlanner {
   // an unused package still needs a human to look at it.
   dedupeUnusedVsUpdate(issues) {
     if (!this.removeUnused) return issues;
-    const unusedNames = new Set(issues.filter(issue => issue.type === 'unused').map(issue => issue.name));
+    const unusedNames = new Set(
+      issues
+        .filter(issue => issue.type === 'unused' && !(issue.metadata?.fallbackHeuristic && !this.allowFallbackRemovals))
+        .map(issue => issue.name)
+    );
     if (unusedNames.size === 0) return issues;
     return issues.filter(issue => {
-      if (!unusedNames.has(issue.name)) return true;
+      if (!unusedNames.has(issue.name) || !this.isDirect(issue)) return true;
       const wouldUpdate = (issue.type === 'security' || issue.type === 'outdated') && this.extractTargetVersion(issue.fix);
       const wouldReplace = (issue.type === 'quality' || issue.type === 'license') && issue.metadata?.alternative;
       return !(wouldUpdate || wouldReplace);
@@ -85,7 +103,10 @@ class FixPlanner {
   }
 
   determineAction(issue, targetVersion) {
-    if (issue.type === 'unused') return 'remove';
+    if (issue.type === 'unused') {
+      if (issue.metadata?.fallbackHeuristic && !this.allowFallbackRemovals) return 'review';
+      return 'remove';
+    }
     if (issue.type === 'security' || issue.type === 'outdated') {
       // No concrete version to move to (npm audit's "Run npm audit fix", or
       // an advisory with no fixed release yet) — installing @latest instead

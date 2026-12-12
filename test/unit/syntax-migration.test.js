@@ -66,7 +66,7 @@ test('findPackageUsages: finds require/import usages, ignores node_modules and u
     'node_modules/uuid/index.js': "require('uuid/v4');\n" // must be ignored
   });
 
-  const matches = findPackageUsages(dir, 'uuid').map(f => path.relative(dir, f)).sort();
+  const matches = findPackageUsages(dir, 'uuid').map(f => path.relative(dir, f).replace(/\\/g, '/')).sort();
   assert.deepEqual(matches, ['src/a.js', 'src/b.js']);
 
   fs.rmSync(dir, { recursive: true, force: true });

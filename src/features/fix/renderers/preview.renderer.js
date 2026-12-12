@@ -178,6 +178,9 @@ function describeReview(action) {
   if (action.metadata?.transitive) {
     return `Transitive dependency${action.targetVersion ? `, fixed in ${action.targetVersion}` : ''} — see below`;
   }
+  if (action.type === 'unused' && action.metadata?.fallbackHeuristic) {
+    return 'Low-confidence fallback unused detection (Knip did not run) — verify usage before removing manually';
+  }
   if (action.type === 'security' && !action.targetVersion && /^(Update to latest|Run npm audit fix)$/i.test(action.fix || '')) {
     return `No version to pin to — ${chalk.cyan('npm audit fix')} applies a compatible fix if one exists; otherwise check the advisory`;
   }

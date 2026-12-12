@@ -8,7 +8,13 @@ function renderFixResult(executor, beforeScore, afterScore) {
 
   console.log('');
   console.log(chalk.dim(line));
-  console.log(chalk.bold.green('✅ Fix Complete'));
+  if (summary.successful === 0 && summary.failed > 0) {
+    console.log(chalk.bold.red('❌ Fix Failed'));
+  } else if (summary.failed > 0) {
+    console.log(chalk.bold.yellow('⚠️  Fix Completed with Failures'));
+  } else {
+    console.log(chalk.bold.green('✅ Fix Complete'));
+  }
   console.log(chalk.dim(line));
   console.log('');
 

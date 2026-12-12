@@ -174,7 +174,10 @@ test('runFix --verify rollback gracefully warns when npm install rollback fails 
     });
 
     assert.equal(result.verified, false);
-    assert.equal(result.rolledBack, true);
+    assert.equal(result.rolledBack, false);
+    assert.equal(result.manifestRolledBack, true);
+    assert.equal(result.dependencyRollbackComplete, false);
+    assert.equal(result.status, 'rollback_incomplete');
     assert.ok(errors.some(e => e.includes('offline registry unreachable')));
     assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8')).dependencies.minimist, '1.2.5');
   } finally {

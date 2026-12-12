@@ -34,8 +34,9 @@ class FixSessionManager {
   snapshotFile(absoluteFilePath) {
     if (!this.sessionDir) throw new Error('FixSessionManager.start() must be called before snapshotFile()');
 
-    const relativePath = path.relative(this.projectPath, absoluteFilePath);
-    if (!relativePath || relativePath.startsWith('..') || path.isAbsolute(relativePath)) return false; // outside the project — refuse
+    const rawRelative = path.relative(this.projectPath, absoluteFilePath);
+    if (!rawRelative || rawRelative.startsWith('..') || path.isAbsolute(rawRelative)) return false; // outside the project — refuse
+    const relativePath = rawRelative.replace(/\\/g, '/');
     if (this.snapshotted.has(relativePath)) return true;
     if (!fs.existsSync(absoluteFilePath)) return false;
     const lstat = fs.lstatSync(absoluteFilePath);

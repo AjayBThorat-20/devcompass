@@ -15,10 +15,77 @@ const { renderFixResult } = require('./renderers/result.renderer');
 const { renderMigrationSummary } = require('./renderers/migration.renderer');
 const { migrateSyntax } = require('./services/syntax-migrator.service');
 const { FixSessionManager, restoreLatestSession } = require('./services/fix-session.service');
+const semver = require('semver');
+const SemverValidator = require('../../shared/utils/semver-validator');
 const { runAnalyze } = require('../analyze');
-const { detectPackageManager } = require('../../core/graph');
+const { detectPackageManager, loadDependencyGraph } = require('../../core/graph');
 const processManager = require('../../shared/utils/process-manager');
 const logger = require('../../shared/utils/logger').default;
+
+function verifyTargetedVulnerabilities(targetedActions, afterAnalysis) {
+  if (!Array.isArray(targetedActions) || targetedActions.length === 0) {
+    return { checked: false, incomplete: false, targetedCount: 0, resolvedCount: 0, remaining: [] };
+  }
+  const cveIncomplete = Boolean(afterAnalysis?.metadata?.cveScanIncomplete || afterAnalysis?.metadata?.scanIncomplete?.cve);
+  const postSecurity = (Array.isArray(afterAnalysis?.issues) ? afterAnalysis.issues : [])
+    .filter(issue => issue && issue.type === 'security');
+
+  const remaining = [];
+  for (const action of targetedActions) {
+    const targetParsed = action.targetVersion ? SemverValidator.parsePreservingPrerelease(String(action.targetVersion)) : null;
+    const actionAdvisories = new Set(Array.isArray(action.advisoryIds) ? action.advisoryIds : []);
+
+    const stillVulnerable = postSecurity.find(issue => {
+      if (issue.name !== action.package) return false;
+      if (action.id && issue.id === action.id) return true;
+      if (actionAdvisories.size > 0 && Array.isArray(issue.advisoryIds) && issue.advisoryIds.some(id => actionAdvisories.has(id))) {
+        return true;
+      }
+      if (action.action === 'remove') return true;
+      if (targetParsed && issue.version && issue.version !== 'unknown') {
+        const currentParsed = SemverValidator.parsePreservingPrerelease(String(issue.version));
+        if (currentParsed && semver.lt(currentParsed, targetParsed)) return true;
+      }
+      return false;
+    });
+
+    if (stillVulnerable) {
+      remaining.push({
+        package: action.package,
+        id: stillVulnerable.id || action.id || null,
+        version: stillVulnerable.version || action.currentVersion || 'unknown',
+        targetVersion: action.targetVersion || null
+      });
+    }
+  }
+
+  return {
+    checked: !cveIncomplete,
+    incomplete: cveIncomplete,
+    targetedCount: targetedActions.length,
+    resolvedCount: targetedActions.length - remaining.length,
+    remaining
+  };
+}
+
+async function performVerifyRollback({ projectPath, fixSession, npmSucceeded, packageManager, rollbackInstallRunner }) {
+  const { restoreSession } = require('./services/fix-session.service');
+  const restoreResult = restoreSession(projectPath, fixSession.sessionId);
+  let dependencyRollbackComplete = !npmSucceeded;
+  if (npmSucceeded) {
+    try {
+      if (rollbackInstallRunner) await rollbackInstallRunner(projectPath);
+      else runPackageManager(packageManager, ['install'], { cwd: projectPath, timeout: 120000 });
+      dependencyRollbackComplete = true;
+    } catch (installErr) {
+      dependencyRollbackComplete = false;
+      console.error(chalk.yellow(`⚠️  Restored manifest files, but \`${packageManager} install\` rollback failed: ${installErr.message}`));
+    }
+  }
+  const manifestRolledBack = Boolean(restoreResult.success);
+  const rolledBack = manifestRolledBack && dependencyRollbackComplete;
+  return { restoreResult, manifestRolledBack, dependencyRollbackComplete, rolledBack };
+}
 
 async function runFix(options = {}) {
   const {
@@ -34,6 +101,7 @@ async function runFix(options = {}) {
     migrateSyntax: migrateSyntaxEnabled = false,
     verify = false,
     testCmd = null,
+    verifyVulnerabilities = null,
     // Optional dependency injection seams for tests
     executorOverride = null,
     analyzeOverride = null,
@@ -54,11 +122,19 @@ async function runFix(options = {}) {
       return;
     }
 
-    // Only packages declared in package.json can be updated in place; a
-    // vulnerable transitive one becomes a review item instead.
+    // Only packages declared in package.json (at the exact installed direct
+    // name@version when a lockfile graph is available) can be updated in place;
+    // a vulnerable nested copy becomes a review/override item instead.
     const pkg = JSON.parse(fs.readFileSync(path.join(projectPath, 'package.json'), 'utf8'));
     const directDependencies = new Set(Object.keys({ ...pkg.dependencies, ...pkg.devDependencies, ...pkg.optionalDependencies }));
-    const plan = createFixPlan(issues, { directDependencies, removeUnused, includeOverrides });
+    let directPackageIds = null;
+    try {
+      const graph = await loadDependencyGraph(projectPath);
+      if (graph && !graph.incomplete && graph.nodes instanceof Map && graph.nodes.size > 0) {
+        directPackageIds = new Set(Array.from(graph.nodes.values()).filter(n => n.direct).map(n => n.id));
+      }
+    } catch { /* graph unavailable: fall back to metadata.direct / directDependencies */ }
+    const plan = createFixPlan(issues, { directDependencies, directPackageIds, removeUnused, includeOverrides });
     renderFixPreview(plan, mode, projectPath, { removeUnused, includeOverrides });
 
     // Review items are listed in the preview but never executed.
@@ -128,7 +204,11 @@ async function runFix(options = {}) {
           const migrationResult = await migrateSyntax(updatedActions, {
             projectPath,
             session: fixSession,
-            getAIProvider: () => tokenManager.getProvider()
+            getAIProvider: () => tokenManager.getProvider(),
+            confirmExternalAI: async ({ packageName, files }) => {
+              if (skipConfirm) return true;
+              return confirmExternalAIConsent(packageName, files);
+            }
           });
 
           migratedCount = migrationResult.migrated.length;
@@ -142,8 +222,45 @@ async function runFix(options = {}) {
         }
       }
 
-      const npmSucceeded = executor.getResults().successful.length > 0;
-      if (verify && (npmSucceeded || migratedCount > 0)) {
+      const execResults = executor.getResults() || {};
+      const succeeded = execResults.successful || [];
+      const failed = execResults.failed || [];
+      const skipped = execResults.skipped || [];
+      const succeededCount = succeeded.length;
+      const failedCount = failed.length;
+      const npmSucceeded = succeededCount > 0;
+      const hasFailures = failedCount > 0;
+      const summary = {
+        total: actions.length,
+        succeeded: succeededCount,
+        failed: failedCount,
+        skipped: skipped.length
+      };
+
+      const executedSecurityActions = actions.filter(action => (
+        action.type === 'security'
+        && succeeded.some(res => res.package === action.package && (!res.action || res.action === action.action))
+      ));
+
+      if (!npmSucceeded && migratedCount === 0) {
+        if (fixSession && !fixSessionFinalized) cleanupTemporarySession(fixSession);
+        if (hasFailures) process.exitCode = 1;
+        const afterAnalysis = await analyzeFn({ projectPath, mode: 'silent', silent: true, json: false, noCache: true, saveHistory: false });
+        renderFixResult(executor, beforeScore, afterAnalysis.healthScore);
+        return {
+          status: hasFailures ? 'execution_failed' : 'verification_skipped',
+          verified: verify ? false : null,
+          securityVerified: verify ? false : null,
+          partialFailure: false,
+          rolledBack: false,
+          manifestRolledBack: null,
+          dependencyRollbackComplete: null,
+          remediationCheck: null,
+          summary
+        };
+      }
+
+      if (verify) {
         fixSession.finalize();
         fixSessionFinalized = true;
         const verifyLabel = testCmd || `${packageManager} test`;
@@ -155,18 +272,58 @@ async function runFix(options = {}) {
 
         if (!verifyOutcome.passed) {
           console.error(chalk.red(`\n❌ Verification failed (exit ${verifyOutcome.code ?? 1}) — rolling back changes...`));
-          const { restoreSession } = require('./services/fix-session.service');
-          const restoreResult = restoreSession(projectPath, fixSession.sessionId);
-          if (npmSucceeded) {
-            try {
-              if (rollbackInstallRunner) await rollbackInstallRunner(projectPath);
-              else runPackageManager(packageManager, ['install'], { cwd: projectPath, timeout: 120000 });
-            } catch (installErr) {
-              console.error(chalk.yellow(`⚠️  Restored manifest files, but \`${packageManager} install\` rollback failed: ${installErr.message}`));
-            }
-          }
+          const rb = await performVerifyRollback({ projectPath, fixSession, npmSucceeded, packageManager, rollbackInstallRunner });
+          const status = rb.rolledBack ? 'rolled_back' : 'rollback_incomplete';
           process.exitCode = 1;
-          return { verified: false, rolledBack: restoreResult.success, sessionId: fixSession.sessionId, restore: restoreResult };
+          return {
+            status,
+            verified: false,
+            securityVerified: null,
+            partialFailure: hasFailures,
+            rolledBack: rb.rolledBack,
+            manifestRolledBack: rb.manifestRolledBack,
+            dependencyRollbackComplete: rb.dependencyRollbackComplete,
+            remediationCheck: null,
+            sessionId: fixSession.sessionId,
+            restore: rb.restoreResult,
+            summary
+          };
+        }
+      }
+
+      const afterAnalysis = await analyzeFn({ projectPath, mode: 'silent', silent: true, json: false, noCache: true, saveHistory: false });
+      const remediationCheck = verifyTargetedVulnerabilities(executedSecurityActions, afterAnalysis);
+      const shouldEnforceSecurityRescan = Boolean(
+        executedSecurityActions.length > 0
+        && (verifyVulnerabilities === true || (verifyVulnerabilities !== false && (!analyzeOverride || afterAnalysis?.metadata?.scanIncomplete)))
+      );
+
+      let securityVerified = null;
+      if (executedSecurityActions.length > 0) {
+        securityVerified = remediationCheck.checked && remediationCheck.remaining.length === 0;
+      }
+
+      if (verify) {
+        if (shouldEnforceSecurityRescan && remediationCheck.incomplete) {
+          console.error(chalk.yellow('\n⚠️  Tests passed, but post-fix CVE rescan was incomplete — targeted vulnerabilities could not be confirmed fixed.\n'));
+        } else if (shouldEnforceSecurityRescan && remediationCheck.remaining.length > 0) {
+          const names = remediationCheck.remaining.map(r => `${r.package}@${r.version}`).join(', ');
+          console.error(chalk.red(`\n❌ Targeted security vulnerability(s) still remain after remediation (${names}) — rolling back changes...`));
+          const rb = await performVerifyRollback({ projectPath, fixSession, npmSucceeded, packageManager, rollbackInstallRunner });
+          process.exitCode = 1;
+          return {
+            status: rb.rolledBack ? 'verification_failed' : 'rollback_incomplete',
+            verified: false,
+            securityVerified: false,
+            partialFailure: hasFailures,
+            rolledBack: rb.rolledBack,
+            manifestRolledBack: rb.manifestRolledBack,
+            dependencyRollbackComplete: rb.dependencyRollbackComplete,
+            remediationCheck,
+            sessionId: fixSession.sessionId,
+            restore: rb.restoreResult,
+            summary
+          };
         }
 
         console.log(chalk.green('✔ Verification passed!\n'));
@@ -175,9 +332,22 @@ async function runFix(options = {}) {
         cleanupTemporarySession(fixSession);
       }
 
-      const afterAnalysis = await analyzeFn({ projectPath, mode: 'silent', silent: true, json: false, saveHistory: false });
+      if (hasFailures) process.exitCode = 1;
       renderFixResult(executor, beforeScore, afterAnalysis.healthScore);
-      return { verified: verify ? true : null, rolledBack: false };
+      const status = verify
+        ? (hasFailures ? 'partial_verified' : 'verified')
+        : (hasFailures ? 'partial_execution' : 'verification_skipped');
+      return {
+        status,
+        verified: verify ? true : null,
+        securityVerified,
+        partialFailure: hasFailures,
+        rolledBack: false,
+        manifestRolledBack: null,
+        dependencyRollbackComplete: null,
+        remediationCheck: executedSecurityActions.length > 0 ? remediationCheck : null,
+        summary
+      };
     } catch (sessionError) {
       if (fixSession && !fixSessionFinalized) cleanupTemporarySession(fixSession);
       throw sessionError;
@@ -226,6 +396,20 @@ async function confirmFix() {
       rl.close();
       const n = answer.toLowerCase().trim();
       resolve(n === 'y' || n === 'yes' || n === '');
+    });
+  });
+}
+
+async function confirmExternalAIConsent(packageName, files = []) {
+  if (!process.stdin.isTTY) return false;
+  const count = Array.isArray(files) ? files.length : 1;
+  console.log(chalk.yellow(`\n⚠️  No built-in codemod for "${packageName}". Sending ${count} source file(s) to your configured external AI provider requires approval.`));
+  const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+  return new Promise((resolve) => {
+    rl.question('Allow sending source file(s) to external AI? [y/N] > ', (answer) => {
+      rl.close();
+      const n = answer.toLowerCase().trim();
+      resolve(n === 'y' || n === 'yes');
     });
   });
 }
@@ -284,4 +468,4 @@ function runVerificationCommand(projectPath, testCmd, packageManager = 'npm') {
   return { passed: res.status === 0, code: res.status };
 }
 
-module.exports = { runFix, runFixUndo, runVerificationCommand };
+module.exports = { runFix, runFixUndo, runVerificationCommand, verifyTargetedVulnerabilities };

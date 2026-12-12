@@ -39,6 +39,15 @@ export interface AnalyzeOptions {
   onlyDirect?: boolean;
   failOnIncomplete?: boolean;
   baseline?: boolean;
+  summaryFile?: string | null;
+}
+
+export type CollectorStatusValue = 'complete' | 'partial' | 'failed' | 'skipped';
+
+export interface CollectorStatus {
+  status: CollectorStatusValue;
+  durationMs: number;
+  errors: string[];
 }
 
 export interface AnalyzeMetadata {
@@ -50,6 +59,7 @@ export interface AnalyzeMetadata {
   healthScore?: number;
   incomplete?: boolean;
   scanIncomplete?: Record<string, boolean>;
+  collectorStatus?: Record<string, CollectorStatus>;
   cveScanIncomplete?: boolean;
   predictiveScanIncomplete?: boolean;
   securityScanIncomplete?: boolean;
@@ -170,10 +180,26 @@ export interface BaselineFile {
   findings: BaselineFinding[];
 }
 
+export type RemediationStatus =
+  | 'verified'
+  | 'partial_verified'
+  | 'partial_execution'
+  | 'verification_failed'
+  | 'verification_skipped'
+  | 'execution_failed'
+  | 'rolled_back'
+  | 'rollback_incomplete';
+
 export function analyze(options?: AnalyzeOptions): Promise<AnalyzeResult>;
 export function createFixPlan(
   issues: Issue[],
-  options?: { directDependencies?: Set<string> | null; removeUnused?: boolean; includeOverrides?: boolean }
+  options?: {
+    directDependencies?: Set<string> | null;
+    directPackageIds?: Set<string> | null;
+    removeUnused?: boolean;
+    includeOverrides?: boolean;
+    allowFallbackRemovals?: boolean;
+  }
 ): FixPlan;
 export function loadProjectConfig(projectPath: string): ProjectConfig;
 export function applyIgnores(
