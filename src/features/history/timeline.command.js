@@ -42,7 +42,8 @@ async function timelineCommand(options) {
   } catch (error) {
     spinner.fail('Timeline generation failed');
     console.error(chalk.red(error.message));
-    process.exit(1);
+    process.exitCode = 1;
+    return;
   }
 }
 

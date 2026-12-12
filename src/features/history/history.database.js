@@ -16,10 +16,9 @@ class HistoryDatabase {
     const dbDir = getDevCompassHome();
     if (!fs.existsSync(dbDir)) fs.mkdirSync(dbDir, { recursive: true });
     this.dbPath = path.join(dbDir, 'history.db');
-    const isNewDb = !fs.existsSync(this.dbPath);
     try {
       this.db = new Database(this.dbPath, { verbose: process.env.DEBUG ? (msg) => logger.debug(msg) : null });
-      if (isNewDb) this.initialize();
+      this.initialize();
       this.optimizeDatabase();
       return this.db;
     } catch (error) {

@@ -15,7 +15,8 @@ async function compareCommand(options) {
   if (!id1 || !id2) {
     console.error(chalk.red('❌ Error: Two snapshot IDs required'));
     console.log(chalk.gray('\nUsage: devcompass compare <id1> <id2>\n'));
-    process.exit(1);
+    process.exitCode = 1;
+    return;
   }
 
   const parsedId1 = parseInt(id1);
@@ -23,25 +24,27 @@ async function compareCommand(options) {
 
   if (isNaN(parsedId1) || isNaN(parsedId2)) {
     console.error(chalk.red('❌ Invalid snapshot IDs. Must be numbers.\n'));
-    process.exit(1);
+    process.exitCode = 1;
+    return;
   }
 
   let snap1, snap2;
   try {
     snap1 = loader.getSnapshot(parsedId1);
     snap2 = loader.getSnapshot(parsedId2);
-    if (!snap1) { console.error(chalk.red(`❌ Snapshot #${parsedId1} not found\n`)); process.exit(1); }
-    if (!snap2) { console.error(chalk.red(`❌ Snapshot #${parsedId2} not found\n`)); process.exit(1); }
+    if (!snap1) { console.error(chalk.red(`❌ Snapshot #${parsedId1} not found\n`)); process.exitCode = 1; return; }
+    if (!snap2) { console.error(chalk.red(`❌ Snapshot #${parsedId2} not found\n`)); process.exitCode = 1; return; }
   } catch (error) {
     console.error(chalk.red('❌ Failed to load snapshots\n'), chalk.gray(error.message));
-    process.exit(1);
+    process.exitCode = 1;
+    return;
   }
 
   const spinner = ora('Comparing snapshots...').start();
 
   try {
     const result = comparator.compare(parsedId1, parsedId2, snap1, snap2);
-    if (!result) { spinner.fail('Comparison failed'); process.exit(1); }
+    if (!result) { spinner.fail('Comparison failed'); process.exitCode = 1; return; }
 
     spinner.succeed(`Comparison complete (${result.duration}ms)`);
     displayComparison(result, options);
@@ -56,7 +59,8 @@ async function compareCommand(options) {
     spinner.fail('Comparison failed');
     console.error(chalk.red('❌ Error:'), error.message);
     logger.debug(chalk.dim(error.stack));
-    process.exit(1);
+    process.exitCode = 1;
+    return;
   }
 }
 
@@ -78,7 +82,7 @@ function displayComparison(result, options) {
     console.log(chalk.bold.green(`\n✨ Added Packages (${added.length}):\n`));
     const showLimit = options.verbose ? added.length : Math.min(10, added.length);
     added.slice(0, showLimit).forEach(pkg => {
-      const hs = pkg.healthScore || 0;
+      const hs = pkg.healthScore ?? 0;
       const hc = hs >= 7 ? chalk.green : hs >= 5 ? chalk.yellow : chalk.red;
       console.log(`  + ${chalk.white(pkg.name)} (${pkg.version}) - Health: ${hc(hs.toFixed(1))}`);
     });

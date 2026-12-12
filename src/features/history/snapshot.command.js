@@ -43,7 +43,8 @@ async function listSnapshots(options = {}) {
   } catch (error) {
     console.error(chalk.red('\n❌ Failed to list snapshots\n'), chalk.gray(error.message));
     logger.debug(chalk.dim(error.stack));
-    process.exit(1);
+    process.exitCode = 1;
+    return;
   }
 }
 
@@ -61,10 +62,11 @@ async function viewSnapshot(snapshotId, options = {}) {
         console.log(chalk.bold('Recent snapshots:'));
         recent.forEach(s => console.log(chalk.gray(`   #${s.id} - ${s.project_name} (${DateParser.parseSqliteDate(s.timestamp).toLocaleDateString()})`)));
       }
-      process.exit(1);
+      process.exitCode = 1;
+      return;
     }
 
-    if (!data?.snapshot) { console.log(chalk.red(`❌ Snapshot #${snapshotId} not found\n`)); process.exit(1); }
+    if (!data?.snapshot) { console.log(chalk.red(`❌ Snapshot #${snapshotId} not found\n`)); process.exitCode = 1; return; }
 
     const { snapshot, packages = [] } = data;
     console.log(chalk.bold('Project Information:'));
@@ -98,7 +100,8 @@ async function viewSnapshot(snapshotId, options = {}) {
   } catch (error) {
     console.error(chalk.red('\n❌ Failed to view snapshot\n'), chalk.gray(error.message));
     logger.debug(chalk.dim(error.stack));
-    process.exit(1);
+    process.exitCode = 1;
+    return;
   }
 }
 
@@ -110,7 +113,8 @@ async function deleteSnapshot(snapshotId, options = {}) {
       snapshot = data.snapshot;
     } catch (error) {
       console.log(chalk.red(`❌ Snapshot #${snapshotId} not found\n`));
-      process.exit(1);
+      process.exitCode = 1;
+      return;
     }
 
     if (!options.yes) {
@@ -119,7 +123,7 @@ async function deleteSnapshot(snapshotId, options = {}) {
       const answer = await new Promise(resolve => {
         rl.question(chalk.yellow(`⚠️  Delete snapshot #${snapshotId} (${snapshot.project_name || 'Unknown'})? [y/N] `), answer => { rl.close(); resolve(answer); });
       });
-      if (answer.toLowerCase() !== 'y') { console.log(chalk.gray('\nCancelled.\n')); process.exit(0); }
+      if (answer.toLowerCase() !== 'y') { console.log(chalk.gray('\nCancelled.\n')); return; }
     }
 
     const db = require('./history.database');
@@ -134,7 +138,8 @@ async function deleteSnapshot(snapshotId, options = {}) {
   } catch (error) {
     console.error(chalk.red('\n❌ Failed to delete snapshot\n'), chalk.gray(error.message));
     logger.debug(chalk.dim(error.stack));
-    process.exit(1);
+    process.exitCode = 1;
+    return;
   }
 }
 

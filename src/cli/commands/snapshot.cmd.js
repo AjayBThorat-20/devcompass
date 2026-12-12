@@ -19,11 +19,11 @@ module.exports = function registerSnapshotCommand(program) {
         case 'save': await snapshotCommand.saveSnapshot(options); break;
         case 'list': await snapshotCommand.listSnapshots(options); break;
         case 'view':
-          if (!id) { console.log(chalk.red('❌ Snapshot ID is required')); process.exit(1); }
+          if (!id) { console.log(chalk.red('❌ Snapshot ID is required')); process.exitCode = 1; return; }
           await snapshotCommand.viewSnapshot(id, options);
           break;
         case 'delete':
-          if (!id) { console.log(chalk.red('❌ Snapshot ID is required')); process.exit(1); }
+          if (!id) { console.log(chalk.red('❌ Snapshot ID is required')); process.exitCode = 1; return; }
           await snapshotCommand.deleteSnapshot(id, options);
           break;
         default: snapshotCommand.showHelp();

@@ -51,7 +51,8 @@ function listSnapshots(options) {
       spinner.fail('Invalid date format');
       console.error(chalk.red(dateError.message));
       console.log('\nSupported date formats: DD-MM-YYYY, MM-YYYY, YYYY, YYYY-MM-DD, YYYY-MM\n');
-      process.exit(1);
+      process.exitCode = 1;
+      return;
     }
 
     spinner.succeed(`Found ${snapshots.length} snapshot(s) ${filterDescription}`);
@@ -69,7 +70,8 @@ function listSnapshots(options) {
   } catch (error) {
     spinner.fail('Failed to load snapshots');
     console.error(chalk.red(error.message));
-    process.exit(1);
+    process.exitCode = 1;
+    return;
   }
 }
 
@@ -120,7 +122,7 @@ function displaySnapshotTable(snapshots) {
 
 function showSnapshot(options) {
   const snapshotId = options._[2];
-  if (!snapshotId) { console.error(chalk.red('Error: Snapshot ID required')); process.exit(1); }
+  if (!snapshotId) { console.error(chalk.red('Error: Snapshot ID required')); process.exitCode = 1; return; }
 
   const spinner = ora('Loading snapshot...').start();
   try {
@@ -148,7 +150,8 @@ function showSnapshot(options) {
   } catch (error) {
     spinner.fail('Failed to load snapshot');
     console.error(chalk.red(error.message));
-    process.exit(1);
+    process.exitCode = 1;
+    return;
   }
 }
 
@@ -167,7 +170,8 @@ function cleanupSnapshots(options) {
   } catch (error) {
     spinner.fail('Cleanup failed');
     console.error(chalk.red(error.message));
-    process.exit(1);
+    process.exitCode = 1;
+    return;
   }
 }
 
@@ -191,7 +195,8 @@ function showStats(options) {
   } catch (error) {
     spinner.fail('Failed to calculate statistics');
     console.error(chalk.red(error.message));
-    process.exit(1);
+    process.exitCode = 1;
+    return;
   }
 }
 
@@ -213,7 +218,8 @@ function showMonthlySummary(options) {
   } catch (error) {
     spinner.fail('Failed to generate summary');
     console.error(chalk.red(error.message));
-    process.exit(1);
+    process.exitCode = 1;
+    return;
   }
 }
 
