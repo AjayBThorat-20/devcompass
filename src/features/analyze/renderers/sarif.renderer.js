@@ -110,8 +110,8 @@ function findLockfileLine(lines, lockName, packageName, version) {
     return firstMatch;
   }
 
-  const exactIdPattern = escapedVer ? new RegExp(`${escapedPkg}@[^\\s"']*${escapedVer}`) : null;
-  const namePattern = new RegExp(`["'/\\s]${escapedPkg}[@"':\\s]`);
+  const exactIdPattern = escapedVer ? new RegExp(`(?:^|[\\s"'/,])${escapedPkg}@[^\\s"']*${escapedVer}(?=$|[\\s"':(),])`) : null;
+  const namePattern = new RegExp(`(?:^|["'/\\s,])${escapedPkg}[@"':\\s]`);
   let fallback = null;
   for (let i = 0; i < lines.length; i++) {
     if (exactIdPattern && exactIdPattern.test(lines[i])) return i + 1;
@@ -199,7 +199,7 @@ function buildRules(issues) {
 
 function buildFingerprint(ruleId, issue, uri) {
   const advisories = Array.isArray(issue.advisoryIds) ? [...issue.advisoryIds].sort().join(',') : '';
-  const payload = `${ruleId}|${issue.name || 'unknown'}|${advisories}|${uri}`;
+  const payload = `${ruleId}|${issue.name || 'unknown'}|${issue.version || 'unknown'}|${advisories}|${uri}`;
   return crypto.createHash('sha256').update(payload).digest('hex').slice(0, 32);
 }
 

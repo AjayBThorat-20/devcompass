@@ -100,13 +100,41 @@ function buildCycloneDxBom(issues = [], metadata = {}, { graph = null, packageJs
     }
   }
 
+  const NON_VULN_SECURITY_RULES = new Set([
+    'typosquat',
+    'suspicious-script',
+    'maintainer-transfer',
+    'tarball-size-jump',
+    'unpinned-source',
+    'supply-chain'
+  ]);
+
+  const findComponentRef = (name, version) => {
+    const exactNodeRef = refByNodeId.get(`${name}@${version}`);
+    if (exactNodeRef) return exactNodeRef;
+    const candidatePurl = toNpmPurl(name, version);
+    if (componentMap.has(candidatePurl)) return candidatePurl;
+    if (!version || version === 'unknown' || !usableGraph) {
+      for (const comp of componentMap.values()) {
+        if (comp.name === name) return comp['bom-ref'];
+      }
+    }
+    return candidatePurl;
+  };
+
   const vulnerabilities = [];
   const pushIssueVulns = (issue, vexAnalysis = null) => {
-    if (!issue || issue.type !== 'security' || issue.ruleId === 'typosquat') return;
-    const targetRef = refByNodeId.get(`${issue.name}@${issue.version}`) || toNpmPurl(issue.name, issue.version);
+    if (!issue || issue.type !== 'security') return;
+    const hasAdvisoryId = Array.isArray(issue.advisoryIds)
+      && issue.advisoryIds.some(id => /^(CVE|GHSA|NPM)-/i.test(id));
+    if (NON_VULN_SECURITY_RULES.has(issue.ruleId) && !hasAdvisoryId) return;
+
+    const targetRef = findComponentRef(issue.name, issue.version);
     const ids = Array.isArray(issue.advisoryIds) && issue.advisoryIds.length > 0
       ? issue.advisoryIds
       : [issue.id || `vuln:${issue.name}@${issue.version || 'unknown'}`];
+    const hasCvssScore = typeof issue.score === 'number' && issue.score > 0 && issue.score <= 10
+      && (typeof issue.metadata?.cvss === 'number' || ['OSV', 'NVD', 'CVE'].includes(issue.source));
 
     for (const vulnId of ids) {
       vulnerabilities.push({
@@ -114,7 +142,7 @@ function buildCycloneDxBom(issues = [], metadata = {}, { graph = null, packageJs
         source: { name: issue.source || 'OSV' },
         ratings: [{
           severity: String(issue.severity || 'medium').toLowerCase(),
-          ...(typeof issue.score === 'number' && issue.score <= 10 ? { score: issue.score, method: 'CVSSv3' } : {})
+          ...(hasCvssScore ? { score: issue.score, method: 'CVSSv3' } : {})
         }],
         description: issue.message || '',
         ...(issue.fix ? { recommendation: issue.fix } : {}),

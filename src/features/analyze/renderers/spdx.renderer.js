@@ -4,11 +4,28 @@
 // reusing the dependency graph / PURL conventions from cyclonedx.renderer.js.
 
 const { randomUUID } = require('crypto');
+const crypto = require('crypto');
 const { version: toolVersion } = require('../../../../package.json');
 const { toNpmPurl } = require('./cyclonedx.renderer');
 
 function sanitizeSpdxId(raw) {
   return `SPDXRef-${String(raw || 'pkg').replace(/[^A-Za-z0-9.-]/g, '-')}`;
+}
+
+function allocateSpdxId(rawKey, usedIds) {
+  const base = sanitizeSpdxId(`pkg-${rawKey}`);
+  if (!usedIds.has(base)) {
+    usedIds.add(base);
+    return base;
+  }
+  const digest = crypto.createHash('sha256').update(String(rawKey)).digest('hex').slice(0, 8);
+  let candidate = `${base}-${digest}`;
+  let suffix = 2;
+  while (usedIds.has(candidate)) {
+    candidate = `${base}-${digest}-${suffix++}`;
+  }
+  usedIds.add(candidate);
+  return candidate;
 }
 
 function normalizeSpdxLicense(license) {
@@ -41,6 +58,7 @@ function buildSpdxBom(issues = [], metadata = {}, { graph = null, packageJson = 
   }];
 
   const spdxByKey = new Map();
+  const usedSpdxIds = new Set(['SPDXRef-DOCUMENT', rootId]);
   const seenRels = new Set();
   const addRel = (fromId, relType, toId) => {
     const key = `${fromId}|${relType}|${toId}`;
@@ -52,7 +70,7 @@ function buildSpdxBom(issues = [], metadata = {}, { graph = null, packageJson = 
   const addDepPackage = ({ name, version, license, optional = false, dev = false }) => {
     const key = `${name}@${version}`;
     if (spdxByKey.has(key)) return spdxByKey.get(key);
-    const spdxId = sanitizeSpdxId(`pkg-${key}`);
+    const spdxId = allocateSpdxId(key, usedSpdxIds);
     const spdxLicense = normalizeSpdxLicense(license);
     const purl = toNpmPurl(name, version);
     packages.push({
