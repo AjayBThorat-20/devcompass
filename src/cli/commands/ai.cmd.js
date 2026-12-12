@@ -19,14 +19,14 @@ module.exports = function registerAiCommand(program) {
       switch (subcommand) {
         case 'ask': {
           const question = args.join(' ');
-          if (!question) { console.log(chalk.red('❌ Question required')); return; }
+          if (!question) { console.log(chalk.red('❌ Question required')); process.exitCode = 1; return; }
           await aiCommand.askQuestion(question, projectPath, options);
           break;
         }
         case 'recommend': await aiCommand.getRecommendations(projectPath, options); break;
         case 'alternatives': {
           const packageName = args[0];
-          if (!packageName) { console.log(chalk.red('❌ Package name required')); return; }
+          if (!packageName) { console.log(chalk.red('❌ Package name required')); process.exitCode = 1; return; }
           await aiCommand.getAlternatives(packageName, projectPath, options);
           break;
         }

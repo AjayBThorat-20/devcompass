@@ -28,7 +28,8 @@ module.exports = function registerFixCommand(program) {
         }
         if (action) {
           console.error(chalk.red(`\n❌ Unknown fix action "${action}". Did you mean: devcompass fix undo?`));
-          process.exit(1);
+          process.exitCode = 1;
+          return;
         }
 
         const { runFix } = require('../../features/fix');
@@ -48,7 +49,7 @@ module.exports = function registerFixCommand(program) {
       } catch (error) {
         console.error(chalk.red('\n❌ Fix failed:'), error.message);
         logger.debug(error.stack);
-        process.exit(1);
+        process.exitCode = 1;
       }
     });
 };

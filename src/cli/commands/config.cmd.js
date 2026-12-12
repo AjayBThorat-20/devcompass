@@ -7,8 +7,8 @@ module.exports = function registerConfigCommand(program) {
     .option('--github-token <token>', 'Set GitHub Personal Access Token')
     .option('--remove-github-token', 'Remove GitHub token')
     .option('--show', 'Show current configuration')
-    .action((options) => {
+    .action(async (options) => {
       const config = require('../../features/config');
-      config(options);
+      await config(options);
     });
 };

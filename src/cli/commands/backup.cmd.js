@@ -11,8 +11,8 @@ module.exports = function registerBackupCommand(program) {
     .option('-n, --name <name>', 'Backup name (for restore/info commands)')
     .option('-f, --force', 'Skip confirmation prompts', false)
     .option('--keep <number>', 'Number of backups to keep (for clean command)', parseIntOption, 5)
-    .action((action, options) => {
+    .action(async (action, options) => {
       const backup = require('../../features/backup');
-      backup(action, options);
+      await backup(action, options);
     });
 };

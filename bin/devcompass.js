@@ -45,7 +45,10 @@ require('../src/cli/commands/ai.cmd')(program);
 require('../src/cli/commands/config.cmd')(program);
 require('../src/cli/commands/clean.cmd')(program);
 
-if (process.argv.length === 2) {
+const cliArgs = process.argv.slice(2);
+const isDefaultAnalyze = cliArgs.length === 0 || (cliArgs.length === 1 && cliArgs[0] === '--verbose');
+
+if (isDefaultAnalyze) {
   (async () => {
     try {
       const { runAnalyze } = require('../src/features/analyze');

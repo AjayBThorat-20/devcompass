@@ -15,6 +15,7 @@ async function cveCommand(subcommand, options = {}) {
     default:
       console.log(chalk.red(`\n❌ Unknown subcommand: ${subcommand}\n`));
       showHelp();
+      process.exitCode = 1;
   }
 }
 
@@ -26,6 +27,7 @@ async function handleKeyCommand(options) {
     if (!apiKey) {
       console.log(chalk.red('\n❌ API key is required\n'));
       console.log(chalk.gray('  devcompass cve key --set --api-key <your-key>\n'));
+      process.exitCode = 1;
       return;
     }
     const success = apiKeyManager.setAPIKey('nvd', apiKey);
@@ -35,6 +37,7 @@ async function handleKeyCommand(options) {
       console.log(chalk.gray('  Run analysis: ') + chalk.cyan('devcompass analyze\n'));
     } else {
       console.log(chalk.red('\n❌ Failed to save API key\n'));
+      process.exitCode = 1;
     }
     return;
   }

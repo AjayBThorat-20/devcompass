@@ -8,11 +8,11 @@ const costTracker = require('./cost.tracker');
 
 async function addProvider(options) {
   const { provider, token, model, baseUrl } = options;
-  if (!provider) { console.error(chalk.red('❌ Error: Provider name is required')); return; }
-  if (!token && provider !== 'local') { console.error(chalk.red('❌ Error: API token is required')); return; }
-  if (!model) { console.error(chalk.red('❌ Error: Model name is required')); return; }
+  if (!provider) { console.error(chalk.red('❌ Error: Provider name is required')); process.exitCode = 1; return; }
+  if (!token && provider !== 'local') { console.error(chalk.red('❌ Error: API token is required')); process.exitCode = 1; return; }
+  if (!model) { console.error(chalk.red('❌ Error: Model name is required')); process.exitCode = 1; return; }
   const validProviders = ['openai', 'anthropic', 'google', 'local'];
-  if (!validProviders.includes(provider)) { console.error(chalk.red(`❌ Invalid provider "${provider}". Supported: ${validProviders.join(', ')}`)); return; }
+  if (!validProviders.includes(provider)) { console.error(chalk.red(`❌ Invalid provider "${provider}". Supported: ${validProviders.join(', ')}`)); process.exitCode = 1; return; }
 
   try {
     const result = tokenManager.addProvider(provider, token, model, baseUrl);
@@ -23,9 +23,11 @@ async function addProvider(options) {
       console.log('\n💡 Test: devcompass llm test ' + provider);
     } else {
       console.error(chalk.red('❌ Error: ' + result.message));
+      process.exitCode = 1;
     }
   } catch (error) {
     console.error(chalk.red('❌ Error adding provider: ' + error.message));
+    process.exitCode = 1;
   }
 }
 
@@ -50,46 +52,53 @@ function listProviders() {
     });
   } catch (error) {
     console.error(chalk.red('❌ Error listing providers: ' + error.message));
+    process.exitCode = 1;
   }
 }
 
 function setDefaultProvider(provider) {
-  if (!provider) { console.error(chalk.red('❌ Provider name is required')); return; }
+  if (!provider) { console.error(chalk.red('❌ Provider name is required')); process.exitCode = 1; return; }
   try {
     const result = tokenManager.setDefault(provider);
-    console.log(result.success ? chalk.green('✅ ' + result.message) : chalk.red('❌ Error: ' + result.message));
+    if (result.success) console.log(chalk.green('✅ ' + result.message));
+    else { console.error(chalk.red('❌ Error: ' + result.message)); process.exitCode = 1; }
   } catch (error) {
     console.error(chalk.red('❌ Error: ' + error.message));
+    process.exitCode = 1;
   }
 }
 
 function updateProvider(provider, options) {
-  if (!provider) { console.error(chalk.red('❌ Provider name is required')); return; }
+  if (!provider) { console.error(chalk.red('❌ Provider name is required')); process.exitCode = 1; return; }
   try {
     const updates = {};
     if (options.token) updates.api_key = options.token;
     if (options.model) updates.model = options.model;
     if (options.baseUrl) updates.base_url = options.baseUrl;
-    if (Object.keys(updates).length === 0) { console.error(chalk.red('❌ No updates specified')); return; }
+    if (Object.keys(updates).length === 0) { console.error(chalk.red('❌ No updates specified')); process.exitCode = 1; return; }
     const result = tokenManager.updateProvider(provider, updates);
-    console.log(result.success ? chalk.green('✅ ' + result.message) : chalk.red('❌ Error: ' + result.message));
+    if (result.success) console.log(chalk.green('✅ ' + result.message));
+    else { console.error(chalk.red('❌ Error: ' + result.message)); process.exitCode = 1; }
   } catch (error) {
     console.error(chalk.red('❌ Error: ' + error.message));
+    process.exitCode = 1;
   }
 }
 
 function removeProvider(provider) {
-  if (!provider) { console.error(chalk.red('❌ Provider name is required')); return; }
+  if (!provider) { console.error(chalk.red('❌ Provider name is required')); process.exitCode = 1; return; }
   try {
     const result = tokenManager.removeProvider(provider);
-    console.log(result.success ? chalk.green('✅ ' + result.message) : chalk.red('❌ Error: ' + result.message));
+    if (result.success) console.log(chalk.green('✅ ' + result.message));
+    else { console.error(chalk.red('❌ Error: ' + result.message)); process.exitCode = 1; }
   } catch (error) {
     console.error(chalk.red('❌ Error: ' + error.message));
+    process.exitCode = 1;
   }
 }
 
 async function testProvider(provider) {
-  if (!provider) { console.error(chalk.red('❌ Provider name is required')); return; }
+  if (!provider) { console.error(chalk.red('❌ Provider name is required')); process.exitCode = 1; return; }
   try {
     console.log(chalk.gray(`Testing connection to ${provider}...`));
     const result = await tokenManager.testProvider(provider);
@@ -98,9 +107,11 @@ async function testProvider(provider) {
       if (result.response) console.log(chalk.gray(`   Response: ${result.response}`));
     } else {
       console.log(chalk.red('❌ Connection failed\n   ' + result.message));
+      process.exitCode = 1;
     }
   } catch (error) {
     console.error(chalk.red('❌ Test failed: ' + error.message));
+    process.exitCode = 1;
   }
 }
 
@@ -138,6 +149,7 @@ function showStats(options = {}) {
     console.log(chalk.bold(`Total Cost: $${totalCost.toFixed(4)}\n`));
   } catch (error) {
     console.error(chalk.red('❌ Error showing stats: ' + error.message));
+    process.exitCode = 1;
   }
 }
 
