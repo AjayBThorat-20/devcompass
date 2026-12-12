@@ -13,7 +13,7 @@ function formatPackageContext(issue) {
   return tags.length > 0 ? ` (${tags.join(', ')})` : '';
 }
 
-function renderMarkdownOutput(issues, metadata) {
+function renderMarkdownOutput(issues, metadata, { returnString = false } = {}) {
   const lines = [];
   const score = typeof metadata.healthScore === 'number' ? metadata.healthScore.toFixed(1) : 'n/a';
 
@@ -66,7 +66,10 @@ function renderMarkdownOutput(issues, metadata) {
   lines.push('');
   lines.push('Full reference: https://devcompass.ajaythorat.com');
 
-  console.log(lines.join('\n'));
+  const markdown = lines.join('\n');
+  if (returnString) return markdown;
+  console.log(markdown);
+  return markdown;
 }
 
 module.exports = { renderMarkdownOutput };

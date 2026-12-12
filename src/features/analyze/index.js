@@ -8,7 +8,7 @@ const { saveSnapshot } = require('../../core/services/snapshot-manager');
 const { saveAnalysisCache } = require('../../shared/utils/analysis-cache');
 const fileCache = require('../../shared/utils/file-cache');
 
-const { resolveEnabledCollectors } = require('./collectors');
+const { resolveEnabledCollectors, runCollector, COLLECTOR_STATUS } = require('./collectors');
 const { resolveInstalledVersions } = require('../alerts/version-resolver.service');
 const { loadDependencyGraph, listInstallScripts } = require('../../core/graph');
 const { loadWorkspacePackages, mergeRootAndWorkspaceDeps } = require('../../core/graph/workspaces');
@@ -52,7 +52,8 @@ async function runAnalyze(options = {}) {
     failOnIncomplete = false,
     // Only findings missing from a previously-saved baseline can fail the
     // policy gate.
-    baseline = false
+    baseline = false,
+    summaryFile = null
   } = options;
 
   const outputFormat = format || (json ? 'json' : 'console');
@@ -105,15 +106,13 @@ async function runAnalyze(options = {}) {
     if (skippedOffline.length > 0 && !quiet) {
       console.error(`\nℹ️  Offline: skipped the ${skippedOffline.join(', ')} check${skippedOffline.length > 1 ? 's' : ''}${skippedOffline.includes('cve') ? ' — vulnerabilities were not checked' : ''}.\n`);
     }
-    const results = await Promise.allSettled(activeCollectors.map(c => c.run(ctx)));
+    const settledResults = await Promise.all(activeCollectors.map(c => runCollector(c, ctx)));
 
-    const dataById = {};
-    results.forEach((result, i) => {
+    const resultById = {};
+    settledResults.forEach((res, i) => {
       const collectorDef = activeCollectors[i];
-      const data = result.status === 'fulfilled' ? result.value : [];
-      dataById[collectorDef.id] = data;
-      if (result.status === 'rejected') logger.debug(`${collectorDef.label} collector failed:`, result.reason?.message);
-      collectorDef.addTo(collector, data);
+      resultById[collectorDef.id] = res;
+      collectorDef.addTo(collector, res.findings);
     });
 
     const directDependencies = new Set(Object.keys({ ...collectorPackageJson.dependencies, ...collectorPackageJson.devDependencies, ...collectorPackageJson.optionalDependencies }));
@@ -158,13 +157,24 @@ async function runAnalyze(options = {}) {
     }).length;
 
     // One generic "scan incomplete" announcement per collector, driven by
-    // its own incompleteMessage.
+    // its own incompleteMessage. Never treat a rejected/failed collector as complete.
     const incompleteById = {};
+    const collectorStatus = {};
+    skippedOffline.forEach(id => {
+      collectorStatus[id] = { status: COLLECTOR_STATUS.SKIPPED, durationMs: 0, errors: [] };
+    });
     activeCollectors.forEach(collectorDef => {
-      const data = dataById[collectorDef.id];
-      incompleteById[collectorDef.id] = !!data?.incomplete;
-      if (data?.incomplete && !quiet) {
-        console.error(`\n⚠️  ${collectorDef.label} scan incomplete: ${data.incompleteReason}. ${collectorDef.incompleteMessage}\n`);
+      const res = resultById[collectorDef.id];
+      const isIncomplete = Boolean(res?.incomplete || res?.status === COLLECTOR_STATUS.FAILED || res?.status === COLLECTOR_STATUS.PARTIAL);
+      incompleteById[collectorDef.id] = isIncomplete;
+      collectorStatus[collectorDef.id] = {
+        status: res?.status || COLLECTOR_STATUS.FAILED,
+        durationMs: res?.durationMs ?? 0,
+        errors: res?.errors || []
+      };
+      if (isIncomplete && !quiet) {
+        const reason = res?.incompleteReason || res?.errors?.[0] || `${collectorDef.label} collector failed`;
+        console.error(`\n⚠️  ${collectorDef.label} scan incomplete: ${reason}. ${collectorDef.incompleteMessage}\n`);
       }
     });
 
@@ -177,10 +187,11 @@ async function runAnalyze(options = {}) {
       // scanIncomplete has every collector.
       cveScanIncomplete: !!incompleteById.cve,
       predictiveScanIncomplete: !!incompleteById.predictive,
-      securityScanIncomplete: !!incompleteById.security,
+      securityScanIncomplete: !!(incompleteById.security || incompleteById['security-local']),
       ecosystemScanIncomplete: !!incompleteById.ecosystem,
       outdatedScanIncomplete: !!incompleteById.outdated,
       scanIncomplete: incompleteById,
+      collectorStatus,
       healthScore,
       totalDependencies,
       // Informational only, never scored (see listInstallScripts + inspect script risks).
@@ -267,6 +278,13 @@ async function runAnalyze(options = {}) {
       } else {
         renderDefaultOutput(allIssues, metadata);
         if (baselineData) console.log(`📌 Baseline (${baselineData.savedAt.slice(0, 10)}): ${knownIssues.length} known, ${newIssues.length} new\n`);
+      }
+
+      if (summaryFile) {
+        const targetSummaryPath = path.resolve(summaryFile);
+        fs.mkdirSync(path.dirname(targetSummaryPath), { recursive: true });
+        const summaryMarkdown = renderMarkdownOutput(allIssues, metadata, { returnString: true });
+        fs.writeFileSync(targetSummaryPath, `${summaryMarkdown}\n`, 'utf8');
       }
     }
 

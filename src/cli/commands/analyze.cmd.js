@@ -30,6 +30,7 @@ module.exports = function registerAnalyzeCommand(program) {
     .option('--silent', 'Silent mode - no output')
     .option('--no-history', 'Skip saving snapshot to history database')
     .option('--no-cache', 'Bypass reading and writing analysis and registry caches under ~/.devcompass/cache')
+    .option('--summary-file <file>', 'Write a Markdown summary alongside primary output without scanning twice')
     .action(async (options) => {
       try {
         if (options.ci && options.threshold) {
@@ -67,7 +68,8 @@ module.exports = function registerAnalyzeCommand(program) {
           failOnIncomplete: !!options.failOnIncomplete,
           baseline: !!options.baseline,
           includeEcosystem: !!options.ecosystem,
-          offline: !!options.offline
+          offline: !!options.offline,
+          summaryFile: options.summaryFile || null
         });
         // A policy gate (a flag, or devcompass.config.json's failOn) sets the
         // exit code on its own, with or without --ci.

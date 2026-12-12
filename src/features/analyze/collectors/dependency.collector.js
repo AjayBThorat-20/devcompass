@@ -96,7 +96,10 @@ async function collectUnusedData(projectPath, packageJson = null) {
     return await analyzeUnusedDependencies(projectPath, packageJson);
   } catch (error) {
     logger.debug('Unused collection failed:', error.message);
-    return [];
+    const failed = [];
+    failed.incomplete = true;
+    failed.incompleteReason = error.message || 'Unused collection failed';
+    return failed;
   }
 }
 

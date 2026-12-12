@@ -5,6 +5,7 @@ const { execFile } = require('child_process');
 const { promisify } = require('util');
 const path = require('path');
 const fs = require('fs');
+const { loadWorkspacePackages } = require('../../../core/graph/workspaces');
 const logger = require('../../../shared/utils/logger').default;
 
 const execFileAsync = promisify(execFile);
@@ -53,7 +54,10 @@ async function analyzeUnusedDependencies(projectPath, packageJson = null) {
     }
   } catch (error) {
     logger.debug('Unused dependencies analysis failed:', error.message);
-    return [];
+    const failed = [];
+    failed.incomplete = true;
+    failed.incompleteReason = error.message || 'Unused dependency analysis failed';
+    return failed;
   }
 }
 
@@ -185,16 +189,69 @@ function readSources(files, configFiles = new Set()) {
   return sources;
 }
 
+const FALLBACK_SOURCE_DIRS = [
+  'src', 'app', 'pages', 'components', 'lib', 'server',
+  'utils', 'hooks', 'services', 'features', 'routes', 'api',
+  'bin', 'scripts', 'test', 'tests', 'packages', 'apps', 'workspaces'
+];
+
+function collectManifestEntryPaths(projectPath, manifest, outSet) {
+  if (!manifest || typeof manifest !== 'object') return;
+  const addTarget = target => {
+    if (typeof target !== 'string' || !target.trim()) return;
+    const cleaned = target.trim().replace(/^\.\//, '');
+    if (!cleaned || cleaned.includes('*')) return;
+    const resolved = path.resolve(projectPath, cleaned);
+    if (!resolved.startsWith(path.resolve(projectPath) + path.sep)) return;
+    if (fs.existsSync(resolved)) outSet.add(resolved);
+  };
+
+  for (const key of ['main', 'module', 'browser', 'types', 'typings']) {
+    addTarget(manifest[key]);
+  }
+  if (typeof manifest.bin === 'string') {
+    addTarget(manifest.bin);
+  } else if (manifest.bin && typeof manifest.bin === 'object') {
+    Object.values(manifest.bin).forEach(addTarget);
+  }
+  const visitExports = node => {
+    if (typeof node === 'string') addTarget(node);
+    else if (Array.isArray(node)) node.forEach(visitExports);
+    else if (node && typeof node === 'object') Object.values(node).forEach(visitExports);
+  };
+  visitExports(manifest.exports);
+}
+
 async function fallbackUnusedCheck(projectPath, dependencies) {
   const skipPackages = knipConfigData.skipPackages || [];
+  const candidateSet = new Set();
 
-  const srcDir = path.join(projectPath, 'src');
-  const candidatePaths = [
-    srcDir,
-    path.join(projectPath, 'index.js'),
-    path.join(projectPath, 'main.js'),
-    path.join(projectPath, 'scripts'),
-  ].filter(p => fs.existsSync(p));
+  for (const dirName of FALLBACK_SOURCE_DIRS) {
+    const dirPath = path.join(projectPath, dirName);
+    if (fs.existsSync(dirPath)) candidateSet.add(dirPath);
+  }
+
+  for (const base of ['index', 'main', 'server', 'app', 'cli']) {
+    for (const ext of ['.js', '.jsx', '.mjs', '.cjs', '.ts', '.tsx', '.mts', '.cts']) {
+      const filePath = path.join(projectPath, `${base}${ext}`);
+      if (fs.existsSync(filePath)) candidateSet.add(filePath);
+    }
+  }
+
+  let rootPackageJson = null;
+  try {
+    const pkgPath = path.join(projectPath, 'package.json');
+    if (fs.existsSync(pkgPath)) {
+      rootPackageJson = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
+      collectManifestEntryPaths(projectPath, rootPackageJson, candidateSet);
+    }
+  } catch { /* ignore unreadable package.json */ }
+
+  try {
+    for (const ws of loadWorkspacePackages(projectPath, rootPackageJson || {})) {
+      if (ws.dir && fs.existsSync(ws.dir)) candidateSet.add(ws.dir);
+    }
+  } catch { /* ignore workspace lookup errors */ }
 
   // Config files commonly reference a dependency (e.g. postcss.config.js,
   // vite.config.ts, .eslintrc.json) without it ever appearing under src/.
@@ -204,13 +261,28 @@ async function fallbackUnusedCheck(projectPath, dependencies) {
       /^\.[a-z0-9-]+rc(\.(js|cjs|mjs|ts|json|ya?ml))?$/i.test(entry.name)
     ))
     .map(entry => path.join(projectPath, entry.name));
-  candidatePaths.push(...configGlobPatterns);
+  configGlobPatterns.forEach(p => candidateSet.add(p));
 
-  if (candidatePaths.length === 0) return [];
+  const candidatePaths = Array.from(candidateSet);
+  const markFallback = arr => {
+    Object.defineProperty(arr, 'fallback', { value: true, enumerable: false, configurable: true });
+    return arr;
+  };
+  if (candidatePaths.length === 0) return markFallback([]);
 
   const depsToCheck = Object.keys(dependencies).filter(dep => !shouldSkipPackage(dep, skipPackages));
-  const sources = readSources(candidatePaths.flatMap(p => collectFiles(p)), new Set(configGlobPatterns));
-  return depsToCheck.filter(dep => !checkDependencyUsage(dep, sources).used);
+  const seenFiles = new Set();
+  const allFiles = [];
+  for (const p of candidatePaths) {
+    for (const file of collectFiles(p)) {
+      if (!seenFiles.has(file)) {
+        seenFiles.add(file);
+        allFiles.push(file);
+      }
+    }
+  }
+  const sources = readSources(allFiles, new Set(configGlobPatterns));
+  return markFallback(depsToCheck.filter(dep => !checkDependencyUsage(dep, sources).used));
 }
 
 module.exports = { analyzeUnusedDependencies, fallbackUnusedCheck };

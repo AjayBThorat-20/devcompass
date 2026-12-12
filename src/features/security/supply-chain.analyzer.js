@@ -28,12 +28,20 @@ function isNonBreakingFix(fixAvailable) {
   return typeof fixAvailable === 'object' && fixAvailable !== null && fixAvailable.isSemVerMajor === false;
 }
 
-async function analyzeSupplyChain(projectPath, dependencies = {}, options = {}) {
-  const packages = Object.keys(dependencies || {});
-  const { graph = null, packageJson = null, useCache = true, registryData = null } = options;
+function collectLocalSupplyChainWarnings(projectPath, dependencies = {}, packageJson = null, graph = null) {
   const manifestSourceWarnings = scanManifestSources(packageJson || { dependencies });
   const installScriptWarnings = scanInstallScripts(projectPath, graph, dependencies);
-  const localWarnings = [...manifestSourceWarnings, ...installScriptWarnings];
+  return [...manifestSourceWarnings, ...installScriptWarnings];
+}
+
+async function analyzeSupplyChain(projectPath, dependencies = {}, options = {}) {
+  const packages = Object.keys(dependencies || {});
+  const { graph = null, packageJson = null, useCache = true, registryData = null, includeLocal = true } = options;
+  const localWarnings = includeLocal
+    ? collectLocalSupplyChainWarnings(projectPath, dependencies, packageJson, graph)
+    : [];
+  const installScriptWarnings = localWarnings.filter(w => w.type === 'suspicious-script');
+  const manifestSourceWarnings = localWarnings.filter(w => w.type === 'unpinned-source');
   const emptyResult = {
     warnings: localWarnings,
     total: localWarnings.length,
@@ -148,4 +156,4 @@ async function analyzeSupplyChain(projectPath, dependencies = {}, options = {}) 
   }
 }
 
-module.exports = { analyzeSupplyChain, isNonBreakingFix, describeVulnerability };
+module.exports = { analyzeSupplyChain, collectLocalSupplyChainWarnings, isNonBreakingFix, describeVulnerability };

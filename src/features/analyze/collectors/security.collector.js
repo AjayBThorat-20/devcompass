@@ -17,7 +17,7 @@ async function collectSecurityData(projectPath, packageJson = null, graph = null
       ...(packageJson.optionalDependencies || {}),
       ...(packageJson.devDependencies || {})
     };
-    const result = await analyzeSupplyChain(projectPath, dependencies, { graph, packageJson, useCache });
+    const result = await analyzeSupplyChain(projectPath, dependencies, { graph, packageJson, useCache, includeLocal: false });
     const warnings = result.warnings || [];
     if (result.incomplete) {
       warnings.incomplete = true;

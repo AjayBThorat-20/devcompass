@@ -199,6 +199,7 @@ class IssueCollector {
 
   addUnusedIssues(unusedData) {
     if (!Array.isArray(unusedData)) return;
+    const isFallback = Boolean(unusedData.fallback);
     unusedData.forEach(pkg => {
       const name = typeof pkg === 'string' ? pkg : pkg.name;
       if (!name) return;
@@ -209,14 +210,14 @@ class IssueCollector {
         severity: 'LOW',
         confidence: 'low',
         score: 2,
-        message: 'Unused dependency',
+        message: isFallback ? 'Unused dependency (heuristic fallback scan)' : 'Unused dependency',
         risk: 'Package is not being used',
-        fix: 'Remove package',
+        fix: isFallback ? 'Verify framework or dynamic imports before removing' : 'Remove package',
         // Detection is a heuristic, so removal is never a safe fix — `fix`
         // only removes packages with --remove-unused.
         safeFix: false,
         source: 'Unused',
-        metadata: {}
+        metadata: { heuristic: true, ...(isFallback ? { fallbackHeuristic: true } : {}) }
       });
     });
   }
@@ -559,8 +560,8 @@ class IssueCollector {
   // Safe only within the caret range: same major for 1.x and up, but the
   // same minor for 0.x, where a minor bump is a breaking change.
   isSafeUpdate(pkg) {
-    const current = parseVersionPreservingPrerelease(pkg.current || pkg.version);
-    const target = parseVersionPreservingPrerelease(pkg.fixVersion || pkg.latest);
+    const current = SemverValidator.parsePreservingPrerelease(pkg.current || pkg.version);
+    const target = SemverValidator.parsePreservingPrerelease(pkg.fixVersion || pkg.latest);
     if (!current || !target) return false;
     return semver.satisfies(target, `^${current.version}`);
   }
@@ -570,12 +571,6 @@ function extractUpdateFixVersion(fixText) {
   if (typeof fixText !== 'string') return null;
   const match = fixText.match(/^Update to\s+v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)/i);
   return match ? match[1] : null;
-}
-
-function parseVersionPreservingPrerelease(raw) {
-  if (!raw || typeof raw !== 'string') return null;
-  const cleaned = raw.trim().replace(/^[\^~>=<\s]+/, '');
-  return semver.parse(cleaned, { loose: true }) || semver.coerce(cleaned, { includePrerelease: true });
 }
 
 function createIssueCollector() {

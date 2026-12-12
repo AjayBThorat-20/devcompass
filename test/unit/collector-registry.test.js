@@ -27,22 +27,22 @@ test('collector ids are unique', () => {
 // checks that call it are opt-in.
 test('by default the GitHub-API collectors are off and everything else runs', () => {
   const enabled = resolveEnabledCollectors().map(c => c.id);
-  assert.deepEqual(enabled, ['cve', 'license', 'quality', 'security', 'outdated', 'unused']);
+  assert.deepEqual(enabled, ['cve', 'license', 'quality', 'security-local', 'security', 'outdated', 'unused']);
 });
 
 test('includeEcosystem (--ecosystem) turns on the GitHub-API collectors', () => {
   const enabled = resolveEnabledCollectors({ includeEcosystem: true }).map(c => c.id);
-  assert.deepEqual(enabled, ['cve', 'license', 'quality', 'security', 'outdated', 'unused', 'ecosystem', 'predictive']);
+  assert.deepEqual(enabled, ['cve', 'license', 'quality', 'security-local', 'security', 'outdated', 'unused', 'ecosystem', 'predictive']);
 });
 
 test('devcompass.config.json checks.<id>.enabled overrides the default either way', () => {
   const enabled = resolveEnabledCollectors({ checksConfig: { unused: { enabled: false }, predictive: { enabled: true } } }).map(c => c.id);
-  assert.deepEqual(enabled, ['cve', 'license', 'quality', 'security', 'outdated', 'predictive']);
+  assert.deepEqual(enabled, ['cve', 'license', 'quality', 'security-local', 'security', 'outdated', 'predictive']);
 });
 
 test('offline skips every collector that needs the network, even one the config turned on', () => {
   const enabled = resolveEnabledCollectors({ offline: true, checksConfig: { ecosystem: { enabled: true } } }).map(c => c.id);
-  assert.deepEqual(enabled, ['unused']);
+  assert.deepEqual(enabled, ['security-local', 'unused']);
 });
 
 test('an unknown check id in the config is an error listing the valid ones', () => {

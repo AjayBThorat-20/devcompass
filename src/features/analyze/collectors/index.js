@@ -8,10 +8,80 @@
 const { collectCVEData } = require('./cve.collector');
 const { collectLicenseData } = require('./license.collector');
 const { collectQualityData } = require('./quality.collector');
+const { collectSecurityLocalData } = require('./security-local.collector');
 const { collectSecurityData } = require('./security.collector');
 const { collectOutdatedData, collectUnusedData } = require('./dependency.collector');
 const { collectEcosystemData } = require('./ecosystem.collector');
 const { collectPredictiveData } = require('./predictive.collector');
+const logger = require('../../../shared/utils/logger').default;
+
+const COLLECTOR_STATUS = Object.freeze({
+  COMPLETE: 'complete',
+  PARTIAL: 'partial',
+  FAILED: 'failed',
+  SKIPPED: 'skipped'
+});
+
+function normalizeCollectorResult(rawResult, label = 'Check', durationMs = 0) {
+  if (rawResult && !Array.isArray(rawResult) && typeof rawResult === 'object' && Array.isArray(rawResult.findings)) {
+    const errors = Array.isArray(rawResult.errors) ? rawResult.errors.filter(Boolean) : [];
+    const status = rawResult.status || (rawResult.incomplete ? COLLECTOR_STATUS.PARTIAL : COLLECTOR_STATUS.COMPLETE);
+    const incomplete = rawResult.incomplete !== undefined
+      ? Boolean(rawResult.incomplete)
+      : status !== COLLECTOR_STATUS.COMPLETE;
+    return {
+      findings: rawResult.findings,
+      status,
+      durationMs: Number.isFinite(rawResult.durationMs) ? rawResult.durationMs : durationMs,
+      errors,
+      incomplete,
+      incompleteReason: rawResult.incompleteReason || errors[0] || (incomplete ? `${label} scan incomplete` : null)
+    };
+  }
+
+  if (!Array.isArray(rawResult)) {
+    const reason = `${label} collector returned unexpected result`;
+    return {
+      findings: [],
+      status: COLLECTOR_STATUS.FAILED,
+      durationMs,
+      errors: [reason],
+      incomplete: true,
+      incompleteReason: reason
+    };
+  }
+
+  const incomplete = Boolean(rawResult.incomplete);
+  const incompleteReason = rawResult.incompleteReason || (incomplete ? `${label} scan incomplete` : null);
+  return {
+    findings: rawResult,
+    status: incomplete ? COLLECTOR_STATUS.PARTIAL : COLLECTOR_STATUS.COMPLETE,
+    durationMs,
+    errors: incomplete && incompleteReason ? [incompleteReason] : [],
+    incomplete,
+    incompleteReason
+  };
+}
+
+async function runCollector(collectorDef, ctx) {
+  const start = Date.now();
+  try {
+    const raw = await collectorDef.run(ctx);
+    return normalizeCollectorResult(raw, collectorDef.label, Date.now() - start);
+  } catch (error) {
+    const durationMs = Date.now() - start;
+    const message = error?.message || `${collectorDef.label} collector failed`;
+    logger.debug(`${collectorDef.label} collector failed:`, message);
+    return {
+      findings: [],
+      status: COLLECTOR_STATUS.FAILED,
+      durationMs,
+      errors: [message],
+      incomplete: true,
+      incompleteReason: message
+    };
+  }
+}
 
 /**
  * @typedef {object} Collector
@@ -53,6 +123,15 @@ const COLLECTORS = [
     run: (ctx) => collectQualityData(ctx.projectPath, ctx.packageJson, { useCache: ctx.useCache !== false }),
     addTo: (collector, data) => collector.addQualityIssues(data),
     incompleteMessage: 'Quality results below may be incomplete.'
+  },
+  {
+    id: 'security-local',
+    label: 'Local Security',
+    needsNetwork: false,
+    defaultEnabled: true,
+    run: (ctx) => collectSecurityLocalData(ctx.projectPath, ctx.packageJson, ctx.graph),
+    addTo: (collector, data) => collector.addSecurityIssues(data),
+    incompleteMessage: 'Local script and manifest source checks could not finish.'
   },
   {
     id: 'security',
@@ -126,4 +205,4 @@ function resolveEnabledCollectors({ checksConfig = {}, offline = false, includeE
   });
 }
 
-module.exports = { COLLECTORS, resolveEnabledCollectors };
+module.exports = { COLLECTORS, COLLECTOR_STATUS, resolveEnabledCollectors, normalizeCollectorResult, runCollector };
