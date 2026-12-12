@@ -25,6 +25,15 @@ class SemverValidator {
     return coerced ? coerced.version : null;
   }
 
+  // Parses exact or range-prefixed versions while retaining prerelease tags
+  // such as -beta.1 or -rc.2 (unlike semver.coerce() without includePrerelease).
+  static parsePreservingPrerelease(version) {
+    if (!version || typeof version !== 'string') return null;
+    const trimmed = version.trim().replace(/^[\^~>=<\s]+/, '');
+    if (!trimmed) return null;
+    return semver.parse(trimmed, { loose: true }) || semver.coerce(trimmed, { includePrerelease: true });
+  }
+
   static compare(version1, version2) {
     const v1 = this.coerce(version1);
     const v2 = this.coerce(version2);

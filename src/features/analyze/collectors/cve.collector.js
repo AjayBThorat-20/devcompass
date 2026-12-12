@@ -3,6 +3,7 @@
 const vulnerabilityChecker = require('../../cve/vulnerability-checker');
 const semver = require('semver');
 const { normalizeSeverity, getSeverityWeight } = require('../../../core/utils/severity');
+const SemverValidator = require('../../../shared/utils/semver-validator');
 const logger = require('../../../shared/utils/logger').default;
 
 // Picks the version a package needs to move to in order to resolve a
@@ -11,9 +12,13 @@ const logger = require('../../../shared/utils/logger').default;
 // normally happen but guards against bad data) the lowest known fix.
 function resolveNearestFix(fixedVersions, installedVersion) {
   if (!Array.isArray(fixedVersions) || fixedVersions.length === 0) return null;
-  const candidates = fixedVersions.map(v => semver.coerce(v)).filter(Boolean);
+  const candidates = fixedVersions
+    .map(v => SemverValidator.parsePreservingPrerelease(typeof v === 'string' ? v : String(v || '')))
+    .filter(Boolean);
   if (candidates.length === 0) return null;
-  const installed = semver.coerce(installedVersion);
+  const installed = SemverValidator.parsePreservingPrerelease(
+    typeof installedVersion === 'string' ? installedVersion : String(installedVersion || '')
+  );
   const above = installed ? candidates.filter(c => semver.gt(c, installed)) : candidates;
   const pool = above.length > 0 ? above : candidates;
   pool.sort(semver.compare);
@@ -91,8 +96,12 @@ function collapsePerPackage(vulns) {
 
     // A package needs to move to the highest fix version across all of its
     // vulnerabilities to actually resolve every one of them.
-    if (vulnFixVersion && (!existing.fixVersion || semver.gt(semver.coerce(vulnFixVersion), semver.coerce(existing.fixVersion)))) {
-      existing.fixVersion = vulnFixVersion;
+    if (vulnFixVersion) {
+      const nextParsed = SemverValidator.parsePreservingPrerelease(vulnFixVersion);
+      const currParsed = existing.fixVersion ? SemverValidator.parsePreservingPrerelease(existing.fixVersion) : null;
+      if (!currParsed || (nextParsed && semver.gt(nextParsed, currParsed))) {
+        existing.fixVersion = vulnFixVersion;
+      }
     }
 
     if (rank > existing.rank) {
