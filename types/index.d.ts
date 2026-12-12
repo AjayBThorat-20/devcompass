@@ -38,18 +38,36 @@ export interface AnalyzeOptions {
   failOnLicenses?: string[] | null;
   onlyDirect?: boolean;
   failOnIncomplete?: boolean;
-  useBaseline?: boolean;
+  baseline?: boolean;
 }
 
 export interface AnalyzeMetadata {
+  projectName?: string;
+  projectVersion?: string;
   projectPath?: string;
-  packageManager?: 'npm' | 'pnpm' | 'yarn' | 'bun' | null;
+  projectInfo?: string;
   totalDependencies?: number;
   healthScore?: number;
   incomplete?: boolean;
   scanIncomplete?: Record<string, boolean>;
+  cveScanIncomplete?: boolean;
+  predictiveScanIncomplete?: boolean;
+  securityScanIncomplete?: boolean;
+  ecosystemScanIncomplete?: boolean;
+  outdatedScanIncomplete?: boolean;
+  installScripts?: unknown[];
+  workspaces?: string[];
+  ignoredCount?: number;
+  expiringIgnoresCount?: number;
   skippedChecks?: string[];
-  packages?: PackageNode[];
+  baseline?: { savedAt: string | null; knownCount: number; newCount: number; newIds: string[] } | null;
+  policy?: {
+    failOn: FailOnLevel | null;
+    failOnLicenses: string[];
+    onlyDirect: boolean;
+    matched: Array<{ id: string | null; package: string; version?: string; reason: string }>;
+    exitCode: number;
+  };
   [key: string]: unknown;
 }
 
