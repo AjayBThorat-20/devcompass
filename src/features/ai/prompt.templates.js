@@ -23,7 +23,7 @@ IMPORTANT:
 - DO NOT speculate
 
 PROJECT: ${context.project?.name || 'unknown'} v${context.project?.version || 'unknown'}
-Health Score: ${analysis.healthScore || 0}/10
+Health Score: ${analysis.healthScore ?? 0}/10
 Total Issues: ${analysis.totalIssues || 0}
 
 OUTDATED:

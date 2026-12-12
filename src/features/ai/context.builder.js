@@ -42,7 +42,7 @@ function buildFromCache(cache) {
 
   return {
     project: { name: cache.projectName || 'unknown', version: cache.version || '1.0.0', path: cache.metadata?.projectPath || process.cwd() },
-    analysis: { healthScore: cache.healthScore || 8.0, totalIssues: issues.length, outdatedPackages, majorVersionRisks, securityIssues, deprecatedPackages, topIssues }
+    analysis: { healthScore: cache.healthScore ?? 8.0, totalIssues: issues.length, outdatedPackages, majorVersionRisks, securityIssues, deprecatedPackages, topIssues }
   };
 }
 

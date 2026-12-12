@@ -69,7 +69,7 @@ async function getProvider(providerName = null) {
 }
 
 async function askQuestion(question, projectPath = process.cwd(), options = {}) {
-  const cleanupSigint = withCancellationHandler();
+  const cleanupSigint = options.handleSigint === false ? () => {} : withCancellationHandler();
   try {
     if (!rateLimiter.tryAcquire()) {
       const wait = Math.ceil(rateLimiter.getTimeUntilReset() / 1000);
@@ -84,18 +84,12 @@ async function askQuestion(question, projectPath = process.cwd(), options = {}) 
     const context = options.context || await contextBuilder.buildContext(resolvedPath);
 
     const conversationId = options.conversationId || randomUUID();
-    // Prior turns for this conversationId, read *before* the current question is
-    // appended below — this is what actually gives multi-turn chat memory. It
-    // only has anything in it when the caller (startChat) reuses the same
-    // conversationId across turns instead of leaving it to default to a fresh
-    // uuid every call.
+    // Prior turns for this conversationId — read before this turn, and only
+    // persisted alongside the assistant reply once a non-empty response
+    // completes so failed/blocked turns never leave dangling user messages.
     const priorMessages = typeof conversationManager.getMessages === 'function'
       ? conversationManager.getMessages(conversationId).slice(-10).map(m => ({ role: m.role, content: m.content }))
       : [];
-
-    if (typeof conversationManager.addMessage === 'function') {
-      await conversationManager.addMessage(conversationId, 'user', question);
-    }
 
     const userContent = priorMessages.length === 0
       ? promptTemplates.buildAnalysisContext(context, question)
@@ -155,6 +149,7 @@ async function askQuestion(question, projectPath = process.cwd(), options = {}) 
     }
 
     if (typeof conversationManager.addMessage === 'function') {
+      await conversationManager.addMessage(conversationId, 'user', question);
       await conversationManager.addMessage(conversationId, 'assistant', fullResponse);
     }
 
@@ -198,38 +193,81 @@ async function getAlternatives(packageName, projectPath = process.cwd(), options
 }
 
 async function startChat(projectPath = process.cwd(), options = {}) {
+  const readline = require('readline');
+  let rl = null;
   try {
     const provider = await getProvider(options.provider || null);
     if (!provider) return;
     currentProvider = provider;
 
-    const readline = require('readline');
-    const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+    rl = readline.createInterface({
+      input: options.input || process.stdin,
+      output: options.output || process.stdout
+    });
 
     console.log(chalk.cyan('\n💬 DevCompass AI Chat\n'));
     console.log(chalk.gray('Type your questions. Type "exit" or press Ctrl+C to exit.\n'));
 
-    const chatOptions = { ...options, conversationId: options.conversationId || randomUUID() };
+    const chatOptions = { ...options, conversationId: options.conversationId || randomUUID(), handleSigint: false };
+    let closed = false;
+    let isAsking = false;
 
-    const askLoop = () => {
-      rl.question(chalk.green('You: '), async (input) => {
-        const trimmed = input.trim();
-        if (!trimmed) return askLoop();
-        if (trimmed === 'exit' || trimmed === 'quit') {
-          rl.close();
-          return;
-        }
-        await askQuestion(trimmed, projectPath, chatOptions);
-        askLoop();
-      });
-    };
+    rl.on('close', () => {
+      closed = true;
+    });
+
     rl.on('SIGINT', () => {
+      if (isAsking) {
+        if (currentProvider?.cancel) currentProvider.cancel();
+        return;
+      }
+      closed = true;
       rl.close();
     });
-    askLoop();
+
+    while (!closed) {
+      const input = await new Promise((resolve) => {
+        if (closed) {
+          resolve(null);
+          return;
+        }
+        const onClose = () => resolve(null);
+        rl.once('close', onClose);
+        try {
+          rl.question(chalk.green('You: '), (answer) => {
+            rl.off('close', onClose);
+            resolve(answer);
+          });
+        } catch {
+          rl.off('close', onClose);
+          resolve(null);
+        }
+      });
+
+      if (input === null || closed) break;
+      const trimmed = input.trim();
+      if (!trimmed) continue;
+      if (trimmed === 'exit' || trimmed === 'quit') {
+        closed = true;
+        rl.close();
+        break;
+      }
+
+      isAsking = true;
+      try {
+        await askQuestion(trimmed, projectPath, chatOptions);
+      } finally {
+        isAsking = false;
+      }
+    }
   } catch (error) {
     currentProvider = null;
     console.error(chalk.red('\n❌ Error:'), error.message);
+  } finally {
+    if (rl) {
+      try { rl.close(); } catch { /* ignore */ }
+    }
+    currentProvider = null;
   }
 }
 
