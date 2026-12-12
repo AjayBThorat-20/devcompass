@@ -376,12 +376,14 @@ async function main() {
 
   test('Security: Backup name with path traversal ../../ is rejected', () => {
     const BackupManager = require('../../src/shared/utils/backup-manager');
-    const mgr = new BackupManager('/tmp');
+    const baseTmp = os.tmpdir();
+    const mgr = new BackupManager(baseTmp);
     assert.strictEqual(mgr.resolveBackupPath('../../etc/passwd'), null);
     assert.strictEqual(mgr.resolveBackupPath('..'), null);
     assert.strictEqual(mgr.resolveBackupPath('.'), null);
     assert.strictEqual(mgr.resolveBackupPath('/absolute/path'), null);
-    assert.strictEqual(mgr.resolveBackupPath('backup-safe.123_45'), '/tmp/.devcompass-backups/backup-safe.123_45');
+    assert.strictEqual(mgr.resolveBackupPath(path.resolve(baseTmp, 'outside', 'file')), null);
+    assert.strictEqual(mgr.resolveBackupPath('backup-safe.123_45'), path.join(baseTmp, '.devcompass-backups', 'backup-safe.123_45'));
   });
 
   test('Security: AI Provider custom base URL rejects file:// and non-http schemes', () => {
