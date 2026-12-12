@@ -235,7 +235,7 @@ const LayoutEngine = {
     const conflicts = nodes.filter(n => 
       n.type === 'root' || 
       (n.issues && n.issues.length > 0) || 
-      (n.healthScore || 10) < 7 ||
+      (n.healthScore ?? 10) < 7 ||
       n.isVulnerable || n.isDeprecated || n.isOutdated
     );
     
@@ -354,7 +354,7 @@ const LayoutEngine = {
     const d = {excellent: 0, good: 0, caution: 0, warning: 0, critical: 0};
     nodes.forEach(n => {
       if (n.type === 'root') return;
-      const s = n.healthScore || 8;
+      const s = n.healthScore ?? 8;
       if (s >= 9) d.excellent++;
       else if (s >= 7) d.good++;
       else if (s >= 5) d.caution++;
@@ -416,7 +416,16 @@ const LayoutEngine = {
   },
   
   depthCard: function(d) {
-    const max = Math.max(...Object.values(d));
+    const values = Object.values(d);
+    if (values.length === 0) {
+      return `
+        <div class="analytics-card">
+          <h3 class="analytics-card-title">📏 Depth Distribution</h3>
+          <div class="analytics-depth-chart"><p style="color:var(--text-muted);text-align:center">No depth data</p></div>
+        </div>
+      `;
+    }
+    const max = Math.max(...values, 1);
     const items = Object.entries(d).sort((a, b) => +a[0] - +b[0]).map(([depth, count]) => `
       <div class="analytics-depth-item">
         <span class="analytics-depth-label">Depth ${depth}</span>
@@ -445,7 +454,7 @@ const LayoutEngine = {
     });
     const items = Object.entries(types).sort((a, b) => b[1] - a[1]).map(([type, count]) => `
       <div class="analytics-issue-item">
-        <span class="analytics-issue-type">${type}</span>
+        <span class="analytics-issue-type">${window.escapeHtml(type)}</span>
         <span class="analytics-issue-count">${count}</span>
       </div>
     `).join('');
@@ -459,12 +468,12 @@ const LayoutEngine = {
   
   topPackagesCard: function(nodes) {
     const sorted = nodes.filter(n => n.type !== 'root')
-      .sort((a, b) => (a.healthScore || 8) - (b.healthScore || 8))
+      .sort((a, b) => (a.healthScore ?? 8) - (b.healthScore ?? 8))
       .slice(0, 10);
     const items = sorted.map(n => `
       <div class="analytics-package-item">
         <div class="analytics-package-name">${window.escapeHtml(this.truncate(n.name || n.id, 25))}</div>
-        <div class="analytics-package-score" style="color:${window.getHealthColor(n)}">${n.healthScore || 8}/10</div>
+        <div class="analytics-package-score" style="color:${window.getHealthColor(n)}">${n.healthScore ?? 8}/10</div>
       </div>
     `).join('');
     return `
@@ -510,19 +519,37 @@ function switchLayout(name) {
   }
 }
 
+function paginateNodes(nodes, pagination) {
+  if (!pagination || !Array.isArray(nodes) || nodes.length <= (pagination.pageSize || 500)) {
+    return nodes;
+  }
+  const pageSize = Math.max(1, pagination.pageSize || 500);
+  const totalPages = Math.max(1, Math.ceil(nodes.length / pageSize));
+  const safePage = Math.min(Math.max(1, pagination.currentPage || 1), totalPages);
+  pagination.currentPage = safePage;
+  const start = (safePage - 1) * pageSize;
+  const slice = nodes.slice(start, start + pageSize);
+  const rootNode = nodes.find(n => n.type === 'root' || n.depth === 0);
+  if (rootNode && !slice.includes(rootNode)) {
+    return [rootNode, ...slice.slice(0, Math.max(0, pageSize - 1))];
+  }
+  return slice;
+}
+
 function renderCurrentLayout() {
   if (!window.graphData || currentLayout === 'analytics') return;
   
   const svg = d3.select('#graph');
   const filtered = window.getFilteredNodes(window.graphData.nodes);
-  const ids = new Set(filtered.map(n => n.id));
-  const filteredLinks = window.graphData.links.filter(l => {
+  const pagedNodes = paginateNodes(filtered, window.graphPagination);
+  const ids = new Set(pagedNodes.map(n => n.id));
+  const pagedLinks = window.graphData.links.filter(l => {
     const sid = typeof l.source === 'object' ? l.source.id : l.source;
     const tid = typeof l.target === 'object' ? l.target.id : l.target;
     return ids.has(sid) && ids.has(tid);
   });
   
-  LayoutEngine[currentLayout](svg, filtered, filteredLinks);
+  LayoutEngine[currentLayout](svg, pagedNodes, pagedLinks);
   
   const clusterArray = window.clusters || [];
   window.updateStats(window.graphData.nodes, filtered, clusterArray);

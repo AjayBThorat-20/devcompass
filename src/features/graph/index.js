@@ -29,19 +29,23 @@ async function graphCommand(options = {}) {
 
   if (!validLayouts.includes(layout)) {
     console.log(chalk.red(`\n❌ Invalid layout: "${layout}". Valid: ${validLayouts.join(', ')}\n`));
-    process.exit(1);
+    process.exitCode = 1;
+    return;
   }
   if (!validFilters.includes(filter)) {
     console.log(chalk.red(`\n❌ Invalid filter: "${filter}". Valid: ${validFilters.join(', ')}\n`));
-    process.exit(1);
+    process.exitCode = 1;
+    return;
   }
   if (width < 400 || width > 5000 || height < 300 || height > 5000) {
     console.log(chalk.red('\n❌ Width must be 400-5000, height must be 300-5000\n'));
-    process.exit(1);
+    process.exitCode = 1;
+    return;
   }
   if (depth !== Infinity && (depth < 1 || depth > 20)) {
     console.log(chalk.red('\n❌ Depth must be between 1 and 20\n'));
-    process.exit(1);
+    process.exitCode = 1;
+    return;
   }
 
   console.log(chalk.bold('\n📊 DevCompass - Dependency Graph\n'));
@@ -51,7 +55,8 @@ async function graphCommand(options = {}) {
 
   if (!fs.existsSync(packageJsonPath)) {
     console.log(chalk.red('❌ No package.json found in project directory\n'));
-    process.exit(1);
+    process.exitCode = 1;
+    return;
   }
 
   const isJSONExport = format === 'json' || output.endsWith('.json');
@@ -81,7 +86,7 @@ async function graphCommand(options = {}) {
     if (!graphData?.nodes?.length) {
       spinner.fail('No dependencies found');
       console.log(chalk.yellow('\n⚠️  No dependencies found to visualize\n'));
-      process.exit(0);
+      return;
     }
 
     graphData.metadata = { ...graphData.metadata, availableLayouts: ['tree', 'force', 'radial', 'conflict', 'analytics'], availableFilters: validFilters, defaultLayout: layout, defaultFilter: filter, defaultDepth: depth !== Infinity ? depth : 10, width, height };
@@ -93,7 +98,15 @@ async function graphCommand(options = {}) {
     if (!detectedFormat) { const ext = path.extname(output).toLowerCase(); detectedFormat = ext.substring(1) || 'html'; }
 
     const exportSpinner = ora(`Exporting to ${detectedFormat.toUpperCase()}...`).start();
-    const exporter = new GraphExporter(graphData, { layout, width: parseInt(width), height: parseInt(height), filter, unified: detectedFormat === 'html' });
+    const exporter = new GraphExporter(graphData, {
+      layout,
+      width: parseInt(width),
+      height: parseInt(height),
+      filter,
+      unified: detectedFormat === 'html',
+      projectName: graphData.metadata?.projectName,
+      projectVersion: graphData.metadata?.projectVersion || graphData.metadata?.version
+    });
 
     let outputPath;
     if (path.isAbsolute(output)) { outputPath = output; }
@@ -123,13 +136,15 @@ async function graphCommand(options = {}) {
       console.log(chalk.green('\n✓ Graph generation complete!\n'));
     } else {
       exportSpinner.fail(`Export failed: ${result.error}`);
-      process.exit(1);
+      process.exitCode = 1;
+      return;
     }
   } catch (error) {
     spinner.fail('Graph generation failed');
     console.error(chalk.red('\n✗ Error:'), error.message);
     logger.debug(chalk.gray(error.stack));
-    process.exit(1);
+    process.exitCode = 1;
+    return;
   }
 }
 

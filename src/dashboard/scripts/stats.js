@@ -34,7 +34,7 @@ class StatsManager {
       if (node.isOutdated) this.stats.outdated++;
       if (node.isUnused) this.stats.unused++;
       
-      const score = node.healthScore || 8;
+      const score = node.healthScore ?? 8;
       if (score >= 7 && !node.isVulnerable && !node.isDeprecated) {
         this.stats.healthy++;
       }
@@ -86,7 +86,7 @@ class StatsManager {
     nodes.forEach(node => {
       if (node.type === 'root') return;
       
-      const score = node.healthScore || 8;
+      const score = node.healthScore ?? 8;
       
       if (score >= 9) distribution.excellent++;
       else if (score >= 7) distribution.good++;
@@ -153,17 +153,18 @@ let statsManager;
 
 function initStats() {
   statsManager = new StatsManager();
+  window.statsManager = statsManager;
   return statsManager;
 }
 
 function updateStats(nodes, visibleNodes, clusters) {
-  if (!statsManager) statsManager = new StatsManager();
+  if (!statsManager) initStats();
   statsManager.calculate(nodes, visibleNodes, clusters);
   statsManager.updateDisplay();
 }
 
 function getStats() {
-  if (!statsManager) statsManager = new StatsManager();
+  if (!statsManager) initStats();
   return statsManager.getStats();
 }
 

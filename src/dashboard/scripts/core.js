@@ -111,8 +111,8 @@
       item.innerHTML = `
         <div class="cluster-header">
           <div class="cluster-title">
-            <span class="cluster-icon">${cluster.icon || '📦'}</span>
-            <span>${window.truncateText(cluster.name, 20)}</span>
+            <span class="cluster-icon">${window.escapeHtml(cluster.icon || '📦')}</span>
+            <span>${window.escapeHtml(window.truncateText(cluster.name, 20))}</span>
           </div>
           <span class="cluster-count">${cluster.stats.total}</span>
         </div>

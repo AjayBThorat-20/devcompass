@@ -4,7 +4,7 @@ function getHealthColor(node) {
     return 'var(--root-color)';
   }
   
-  const score = node.healthScore || 8;
+  const score = node.healthScore ?? 8;
   
   if (score >= 9) return 'var(--health-excellent)';
   if (score >= 7) return 'var(--health-good)';
@@ -89,8 +89,12 @@ function deepClone(obj) {
 }
 
 function nodeMatchesFilters(node, filters) {
-  if (node.type !== 'root' && filters.health && filters.health !== 'all') {
-    const score = node.healthScore || 8;
+  if (node.type === 'root') {
+    return true;
+  }
+
+  if (filters.health && filters.health !== 'all') {
+    const score = node.healthScore ?? 8;
     
     switch (filters.health) {
       case 'excellent':
@@ -142,7 +146,7 @@ function calculateStats(nodes) {
     if (node.isOutdated) stats.outdated++;
     if (node.isUnused) stats.unused++;
     
-    const score = node.healthScore || 8;
+    const score = node.healthScore ?? 8;
     if (score >= 7 && !node.isVulnerable && !node.isDeprecated) {
       stats.healthy++;
     }

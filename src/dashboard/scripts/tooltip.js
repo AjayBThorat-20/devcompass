@@ -9,7 +9,7 @@ class Tooltip {
     if (!this.element) return;
     
     const data = node.data || node;
-    const score = data.healthScore || 8;
+    const score = data.healthScore ?? 8;
     const issues = data.issues || [];
     
     let content = `<div class="tooltip-title">${window.escapeHtml(window.truncateText(data.name || data.id, 30))}</div>`;
@@ -33,7 +33,7 @@ class Tooltip {
     if (data.type) {
       content += `<div class="tooltip-row">
         <span class="tooltip-label">Type</span>
-        <span class="tooltip-value">${data.type}</span>
+        <span class="tooltip-value">${window.escapeHtml(data.type)}</span>
       </div>`;
     }
     

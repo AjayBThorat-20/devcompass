@@ -17,15 +17,16 @@ function safeInlineJson(value) {
 class GraphExporter {
   constructor(graphData, options = {}) {
     this.graphData = this.validateGraphData(graphData);
+    const metadata = this.graphData.metadata || {};
     this.options = {
       width: options.width || 1400,
       height: options.height || 900,
       layout: options.layout || 'tree',
-      projectName: options.projectName || 'Project',
-      projectVersion: options.projectVersion || '1.0.0',
       filter: options.filter || 'all',
       unified: options.unified !== false,
-      ...options
+      ...options,
+      projectName: options.projectName || metadata.projectName || 'Project',
+      projectVersion: options.projectVersion || metadata.projectVersion || metadata.version || '1.0.0'
     };
   }
 
@@ -159,7 +160,7 @@ class GraphExporter {
         .on("end", e => { if (!e.active) simulation.alphaTarget(0); e.subject.fx = null; e.subject.fy = null; }))
       .on("mouseover", (ev, d) => {
         const t = document.getElementById('tooltip');
-        t.innerHTML = \`<div style="color:#60a5fa;font-weight:600">\${esc(d.name || d.id)}</div><div>Version: \${esc(d.version || 'N/A')}</div><div>Health: \${esc(d.healthScore || 8)}/10</div>\`;
+        t.innerHTML = \`<div style="color:#60a5fa;font-weight:600">\${esc(d.name || d.id)}</div><div>Version: \${esc(d.version || 'N/A')}</div><div>Health: \${esc(d.healthScore ?? 8)}/10</div>\`;
         t.style.left = (ev.pageX + 10) + 'px'; t.style.top = (ev.pageY + 10) + 'px'; t.classList.add('visible');
       })
       .on("mouseout", () => document.getElementById('tooltip').classList.remove('visible'));
