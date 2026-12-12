@@ -10,6 +10,17 @@ function makeTempDir(prefix = 'devcompass-step20-') {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
 }
 
+function cleanupTempDir(dir, ...dbModules) {
+  for (const mod of dbModules) {
+    try { mod?.close?.(); } catch { /* ignore close errors */ }
+  }
+  try {
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  } catch (err) {
+    if (err?.code !== 'EPERM' && err?.code !== 'EBUSY') throw err;
+  }
+}
+
 function captureConsole(fn) {
   const origLog = console.log;
   const origErr = console.error;
@@ -403,8 +414,8 @@ describe('Step 20: Section 5 remediation, TypeScript AST, SPDX edges, benchmark 
       const errCtx = await buildContext(aiDir);
       assert.equal(errCtx.project.name, 'unknown');
     } finally {
-      fs.rmSync(aiDir, { recursive: true, force: true });
-      fs.rmSync(process.env.DEVCOMPASS_HOME, { recursive: true, force: true });
+      cleanupTempDir(aiDir);
+      cleanupTempDir(process.env.DEVCOMPASS_HOME);
       if (origDevHome === undefined) delete process.env.DEVCOMPASS_HOME;
       else process.env.DEVCOMPASS_HOME = origDevHome;
     }
@@ -487,7 +498,8 @@ describe('Step 20: Section 5 remediation, TypeScript AST, SPDX edges, benchmark 
       });
     } finally {
       process.exitCode = prevExit;
-      fs.rmSync(histHome, { recursive: true, force: true });
+      const historyDb = require(path.join(ROOT, 'src/features/history/history.database'));
+      cleanupTempDir(histHome, historyDb);
       if (prevDevHome === undefined) delete process.env.DEVCOMPASS_HOME;
       else process.env.DEVCOMPASS_HOME = prevDevHome;
     }
@@ -615,7 +627,8 @@ describe('Step 20: Section 5 remediation, TypeScript AST, SPDX edges, benchmark 
         assert.equal(resVuln.vulnerabilities.some(v => v.package === 'pre' && v.packageVersion === '2.0.0-rc.1'), true);
       } finally {
         osvClient.batchQuery = origBatch;
-        fs.rmSync(tmpHome, { recursive: true, force: true });
+        const cveDb = require(path.join(ROOT, 'src/features/cve/database'));
+        cleanupTempDir(tmpHome, cveDb);
         if (prevHome === undefined) delete process.env.DEVCOMPASS_HOME;
         else process.env.DEVCOMPASS_HOME = prevHome;
       }
@@ -675,8 +688,9 @@ describe('Step 20: Section 5 remediation, TypeScript AST, SPDX edges, benchmark 
           await progSnap.parseAsync(['node', 'devcompass', 'snapshot', 'unknown']);
         });
       } finally {
-        fs.rmSync(backupDir, { recursive: true, force: true });
-        fs.rmSync(histTempHome, { recursive: true, force: true });
+        const historyDb = require(path.join(ROOT, 'src/features/history/history.database'));
+        cleanupTempDir(backupDir);
+        cleanupTempDir(histTempHome, historyDb);
         if (savedDevHome === undefined) delete process.env.DEVCOMPASS_HOME;
         else process.env.DEVCOMPASS_HOME = savedDevHome;
       }
@@ -788,8 +802,9 @@ describe('Step 20: Section 5 remediation, TypeScript AST, SPDX edges, benchmark 
       }
     } finally {
       process.exitCode = prevExit;
-      fs.rmSync(gDir, { recursive: true, force: true });
-      fs.rmSync(hHome, { recursive: true, force: true });
+      const historyDb = require(path.join(ROOT, 'src/features/history/history.database'));
+      cleanupTempDir(gDir);
+      cleanupTempDir(hHome, historyDb);
       if (prevDevHome === undefined) delete process.env.DEVCOMPASS_HOME;
       else process.env.DEVCOMPASS_HOME = prevDevHome;
     }
