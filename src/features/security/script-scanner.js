@@ -181,14 +181,16 @@ function scanRegistrySignals(registryDataMap, { nowMs = Date.now() } = {}) {
 
     if (sc.maintainerTransfer) {
       const publishedMs = sc.latestPublishedAt ? new Date(sc.latestPublishedAt).getTime() : NaN;
-      const isRecent = !Number.isFinite(publishedMs) || (nowMs - publishedMs <= MAINTAINER_TRANSFER_WINDOW_MS);
+      const isRecent = Number.isFinite(publishedMs) && nowMs - publishedMs >= 0 && nowMs - publishedMs <= MAINTAINER_TRANSFER_WINDOW_MS;
       if (isRecent) {
         const provNote = sc.hasProvenance ? 'with npm provenance' : 'without npm provenance attestations';
         warnings.push({
           package: name,
           version: data.version || 'latest',
           type: 'maintainer-transfer',
-          severity: sc.hasProvenance ? 'medium' : 'high',
+          // Heuristic publisher changes are kept below high-gate failure severity
+          // so routine multi-maintainer handoffs do not break --fail-on high.
+          severity: sc.hasProvenance ? 'low' : 'medium',
           publisher: sc.latestPublisher,
           previousPublishers: sc.previousPublishers || [],
           hasProvenance: !!sc.hasProvenance,

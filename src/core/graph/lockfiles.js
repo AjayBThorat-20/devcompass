@@ -89,7 +89,7 @@ function buildGraphFromRootDeps({ packageManager, rootSpecs, resolveEdgeTarget, 
   const edgeKeys = new Set();
   const roots = [];
 
-  function ensureNode(id, name, version, { direct = false, dev = true, optional = true, license = null, hasInstallScript = false } = {}) {
+  function ensureNode(id, name, version, { direct = false, dev = true, optional = true, license = null, hasInstallScript = false, paths = [] } = {}) {
     if (!nodes.has(id)) {
       nodes.set(id, {
         id,
@@ -104,6 +104,11 @@ function buildGraphFromRootDeps({ packageManager, rootSpecs, resolveEdgeTarget, 
       });
     }
     const node = nodes.get(id);
+    if (Array.isArray(paths)) {
+      for (const p of paths) {
+        if (p && !node.paths.includes(p)) node.paths.push(p);
+      }
+    }
     if (direct) node.direct = true;
     if (!dev) node.dev = false;
     if (!optional) node.optional = false;
@@ -136,7 +141,8 @@ function buildGraphFromRootDeps({ packageManager, rootSpecs, resolveEdgeTarget, 
       dev: isDev,
       optional: isOptional,
       license: details.license || target.license || null,
-      hasInstallScript: details.hasInstallScript || target.hasInstallScript || false
+      hasInstallScript: details.hasInstallScript || target.hasInstallScript || false,
+      paths: details.paths || target.paths || (isDirect ? [`node_modules/${target.name}`] : [])
     });
 
     addEdge(parentId, id);
@@ -287,14 +293,22 @@ function parseYarnLock(content, rootPkg = {}) {
   return buildGraphFromRootDeps({
     packageManager: 'yarn',
     rootSpecs,
-    resolveEdgeTarget(_parentKey, depName, depRange) {
+    resolveEdgeTarget(parentKey, depName, depRange) {
       const cleanRange = String(depRange || '').replace(/^npm:/, '');
-      const exact = bySpec.get(`${depName}@${cleanRange}`) || bySpec.get(`${depName}@${depRange}`);
-      if (exact) return { key: `${depName}@${exact.version}`, name: depName, version: exact.version, dependencies: exact.dependencies, optionalDependencies: exact.optionalDependencies };
-      const candidates = byName.get(depName);
-      if (!candidates?.length) return null;
-      const first = candidates[0];
-      return { key: `${depName}@${first.version}`, name: depName, version: first.version, dependencies: first.dependencies, optionalDependencies: first.optionalDependencies };
+      const resolved = bySpec.get(`${depName}@${cleanRange}`) || bySpec.get(`${depName}@${depRange}`) || byName.get(depName)?.[0];
+      if (!resolved) return null;
+      const parentName = parentKey ? parentKey.slice(0, parentKey.lastIndexOf('@')) : null;
+      const candidatePaths = parentName && parentName !== depName
+        ? [`node_modules/${depName}`, `node_modules/${parentName}/node_modules/${depName}`]
+        : [`node_modules/${depName}`];
+      return {
+        key: `${depName}@${resolved.version}`,
+        name: depName,
+        version: resolved.version,
+        dependencies: resolved.dependencies,
+        optionalDependencies: resolved.optionalDependencies,
+        paths: candidatePaths
+      };
     }
   });
 }
@@ -422,6 +436,7 @@ function parsePnpmLock(content, rootPkg = {}) {
           const pkg = packageMeta.get(currentPkgKey);
           if (trimmed === 'dev: true') pkg.dev = true;
           else if (trimmed === 'optional: true') pkg.optional = true;
+          else if (trimmed === 'requiresBuild: true') pkg.hasInstallScript = true;
           else if (trimmed.startsWith('hasBin:') && trimmed.includes('true')) pkg.hasInstallScript = false; // bin != install script
         }
         continue;
@@ -493,15 +508,20 @@ function parsePnpmLock(content, rootPkg = {}) {
   return buildGraphFromRootDeps({
     packageManager: 'pnpm',
     rootSpecs,
-    resolveEdgeTarget(_parentKey, depName, rawVer) {
+    resolveEdgeTarget(parentKey, depName, rawVer) {
       const cleanVer = normalizePnpmVersion(rawVer);
       if (!cleanVer) return null;
       const snapMatch = snapshotDeps.get(`${depName}@${rawVer}`) || snapshotDeps.get(`${depName}@${cleanVer}`);
       const pkgMatch = byFullKey.get(`${depName}@${rawVer}`) || byCleanId.get(`${depName}@${cleanVer}`);
+      const pnpmStoreDir = `${depName.replace(/\//g, '+')}@${cleanVer}`;
+      const storePath = `node_modules/.pnpm/${pnpmStoreDir}/node_modules/${depName}`;
+      const candidatePaths = parentKey ? [storePath, `node_modules/${depName}`] : [`node_modules/${depName}`, storePath];
       return {
         key: pkgMatch?.key || `${depName}@${rawVer}`,
         name: depName,
         version: cleanVer,
+        hasInstallScript: !!pkgMatch?.hasInstallScript,
+        paths: candidatePaths,
         dependencies: snapMatch?.dependencies || pkgMatch?.dependencies || {},
         optionalDependencies: snapMatch?.optionalDependencies || pkgMatch?.optionalDependencies || {}
       };
@@ -589,6 +609,22 @@ function parseBunLock(content, rootPkg = {}) {
     : collectRootPackageSpecs(rootPkg);
 
   const entries = data.packages;
+  const trustedDeps = new Set(Array.isArray(data.trustedDependencies) ? data.trustedDependencies : []);
+  const keyToInstallPath = (candidateKey, depName) => {
+    if (!candidateKey.includes('/')) return [`node_modules/${depName}`];
+    const parts = [];
+    const tokens = candidateKey.split('/');
+    for (let i = 0; i < tokens.length; i++) {
+      if (tokens[i].startsWith('@') && i + 1 < tokens.length) {
+        parts.push(`${tokens[i]}/${tokens[i + 1]}`);
+        i++;
+      } else {
+        parts.push(tokens[i]);
+      }
+    }
+    const nested = parts.map(p => `node_modules/${p}`).join('/');
+    return nested === `node_modules/${depName}` ? [nested] : [nested, `node_modules/${depName}`];
+  };
   const popLastBunPackage = (pathKey) => {
     const parts = pathKey.split('/');
     // Scoped packages occupy two slash segments: "@scope/name".
@@ -616,7 +652,8 @@ function parseBunLock(content, rootPkg = {}) {
             version: parsed.version,
             dependencies: meta.dependencies || {},
             optionalDependencies: meta.optionalDependencies || {},
-            hasInstallScript: false,
+            hasInstallScript: !!(meta.hasInstallScript || trustedDeps.has(parsed.name)),
+            paths: keyToInstallPath(candidateKey, parsed.name),
             license: meta.license || null
           };
         }
