@@ -3,6 +3,7 @@
 const path = require('path');
 const fs = require('fs');
 const registryClient = require('../../shared/services/registry-client');
+const { parseSpdxExpression, evaluateSpdxAst } = require('../../core/utils/spdx');
 const logger = require('../../shared/utils/logger').default;
 
 const LICENSE_RISKS = JSON.parse(
@@ -29,41 +30,42 @@ function extractLicenseString(license) {
   return 'Unknown';
 }
 
+function lookupLicenseRisk(id, exception) {
+  if (exception) {
+    const withExpr = `${id} WITH ${exception}`;
+    if (LICENSE_RISKS[withExpr]) return { id: withExpr, info: LICENSE_RISKS[withExpr] };
+  }
+  const baseId = id.replace(/(\+|-(?:only|or-later))$/i, '');
+  const info = LICENSE_RISKS[id] || LICENSE_RISKS[baseId] || { level: 'unknown', risk: 'License terms unclear' };
+  return { id: exception ? `${id} WITH ${exception}` : id, info };
+}
+
 function evaluateLicenseExpression(license) {
   const raw = extractLicenseString(license);
   if (raw === 'Unknown') {
     return { license: 'Unknown', riskInfo: { level: 'unknown', risk: 'License terms unclear' } };
   }
 
-  // Dual-licensed `A OR B` is usable under whichever alternative has the
-  // lowest risk; `A AND B` requires complying with all parts (highest risk).
-  const alternatives = raw.replace(/[()]/g, ' ').split(/\s+OR\s+/i).map(s => s.trim()).filter(Boolean);
-  if (alternatives.length === 0) {
+  const ast = parseSpdxExpression(raw);
+  if (!ast) {
     return { license: 'Unknown', riskInfo: { level: 'unknown', risk: 'License terms unclear' } };
   }
 
-  let bestAlt = null;
-  for (const alt of alternatives) {
-    const parts = alt.split(/\s+AND\s+/i).map(s => s.trim()).filter(Boolean);
-    let worstPart = null;
-    for (const part of parts) {
-      const info = LICENSE_RISKS[part] || { level: 'unknown', risk: 'License terms unclear' };
-      if (!worstPart || RISK_RANK[info.level] > RISK_RANK[worstPart.info.level]) {
-        worstPart = { id: part, info };
-      }
-    }
-    if (worstPart && (!bestAlt || RISK_RANK[worstPart.info.level] < RISK_RANK[bestAlt.info.level])) {
-      bestAlt = worstPart;
-    }
-  }
+  // Dual-licensed `A OR B` is usable under whichever alternative has the
+  // lowest risk; `A AND B` requires complying with all parts (highest risk).
+  const evaluated = evaluateSpdxAst(ast, {
+    onLicense: ({ id, exception }) => lookupLicenseRisk(id, exception),
+    onAnd: (left, right) => (RISK_RANK[left.info.level] >= RISK_RANK[right.info.level] ? left : right),
+    onOr: (left, right) => (RISK_RANK[left.info.level] <= RISK_RANK[right.info.level] ? left : right)
+  });
 
-  if (!bestAlt) {
+  if (!evaluated) {
     return { license: raw, riskInfo: { level: 'unknown', risk: 'License terms unclear' } };
   }
 
   return {
-    license: alternatives.length === 1 && !/\s+AND\s+/i.test(alternatives[0]) ? bestAlt.id : raw,
-    riskInfo: bestAlt.info
+    license: ast.type === 'license' ? evaluated.id : raw,
+    riskInfo: evaluated.info
   };
 }
 

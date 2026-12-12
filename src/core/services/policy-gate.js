@@ -7,6 +7,7 @@
 // ("no HIGH or CRITICAL findings"), whatever that does to the score.
 
 const { getSeverityWeight } = require('../utils/severity');
+const { parseSpdxExpression, evaluateSpdxAst } = require('../utils/spdx');
 
 const EXIT_CODES = {
   PASS: 0,
@@ -45,12 +46,11 @@ function licenseId(license) {
 }
 
 // Whether a package's license (an SPDX expression: "MIT", "(MIT OR
-// GPL-3.0-only)", "Apache-2.0 AND BSD-3-Clause") is blocked by the list. A
-// dual-licensed "MIT OR GPL-3.0" can be used under MIT, so a package is only
-// blocked when every OR-alternative includes a blocked license. A listed
+// GPL-3.0-only)", "MIT AND (Apache-2.0 OR GPL-3.0-only)", "Apache-2.0 WITH
+// LLVM-exception") is blocked by the list. A dual-licensed "MIT OR GPL-3.0"
+// can be used under MIT, so an OR-branch is only blocked when *both* sides are
+// blocked; an AND-branch is blocked if *either* side is blocked. A listed
 // "GPL-3.0" also covers "GPL-3.0-only", "GPL-3.0-or-later" and "GPL-3.0+".
-// Parentheses are dropped rather than parsed — exact for the expressions
-// npm packages actually use.
 function isLicenseBlocked(license, blockedLicenses) {
   const expression = licenseId(license);
   if (!expression || !blockedLicenses || blockedLicenses.length === 0) return false;
@@ -59,10 +59,16 @@ function isLicenseBlocked(license, blockedLicenses) {
     const lower = id.toLowerCase();
     return blocked.some(b => lower === b || lower === `${b}-only` || lower === `${b}-or-later` || lower === `${b}+`);
   };
-  return expression
-    .replace(/[()]/g, ' ')
-    .split(/\s+OR\s+/i)
-    .every(alternative => alternative.split(/\s+AND\s+/i).map(s => s.trim()).filter(Boolean).some(isBlockedId));
+  const ast = parseSpdxExpression(expression);
+  if (!ast) return false;
+  return Boolean(evaluateSpdxAst(ast, {
+    onLicense: ({ id, exception }) => {
+      if (isBlockedId(id)) return true;
+      return exception ? isBlockedId(`${id} WITH ${exception}`) : false;
+    },
+    onAnd: (left, right) => left || right,
+    onOr: (left, right) => left && right
+  }));
 }
 
 /**
