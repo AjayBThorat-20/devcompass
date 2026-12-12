@@ -14,9 +14,8 @@ function escapeRegExp(value) {
 
 function buildUsageRegex(packageName) {
   const escaped = escapeRegExp(packageName);
-  // Matches require('pkg'), require('pkg/sub/path'), and static/dynamic
-  // import ... from 'pkg' — bounded so "pkg-extra" doesn't match "pkg".
-  return new RegExp(`(require\\(\\s*['"]${escaped}(?:/[^'"]*)?['"]\\s*\\)|from\\s+['"]${escaped}(?:/[^'"]*)?['"])`);
+  // Matches require('pkg'), from 'pkg', side-effect `import 'pkg'`, and dynamic `import('pkg')`.
+  return new RegExp(`(require\\(\\s*['"]${escaped}(?:/[^'"]*)?['"]\\s*\\)|from\\s+['"]${escaped}(?:/[^'"]*)?['"]|import\\s*\\(?\\s*['"]${escaped}(?:/[^'"]*)?['"]\\s*\\)?)`);
 }
 
 // Walks the project (skipping node_modules/build output/backups) and returns

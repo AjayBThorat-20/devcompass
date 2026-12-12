@@ -6,6 +6,8 @@
 // Anything not listed here falls back to the configured AI provider
 // (see ai-migrator.js), which is why this list doesn't need to be exhaustive.
 
+const path = require('path');
+
 function escapeRegExp(str) {
   return String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
@@ -109,7 +111,7 @@ const REGISTRY = {
       maxFromMajor: 4,
       minToMajor: 5,
       description: 'chalk v5+ removed chalk.keyword() and moved exclusively to ESM imports',
-      transform(content) {
+      transform(content, context = {}) {
         const CSS_HEX = {
           orange: '#FFA500',
           gray: '#808080',
@@ -127,7 +129,13 @@ const REGISTRY = {
         );
         const hasOtherCommonJs = /\bmodule\.exports\b|\bexports\./.test(next)
           || /(?:^|[^\w$.])require\(\s*['"](?!chalk['"])/.test(next);
-        if (!hasOtherCommonJs) {
+        const fileExt = context?.filePath ? path.extname(context.filePath).toLowerCase() : '';
+        const hasEsmSyntax = /^\s*import\s+/m.test(next) || /\bexport\s+(default|const|let|var|function|class|\{)/.test(next);
+        const allowEsmConversion = !context?.filePath
+          ? !hasOtherCommonJs
+          : (fileExt === '.mjs' || fileExt === '.ts' || fileExt === '.tsx' || fileExt === '.jsx'
+            || (fileExt !== '.cjs' && (context.isEsmPackage || hasEsmSyntax) && !hasOtherCommonJs));
+        if (allowEsmConversion) {
           next = next.replace(
             /(const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*require\(\s*['"]chalk['"]\s*\)\s*;?/g,
             (_, _decl, varName) => `import ${varName} from 'chalk';`

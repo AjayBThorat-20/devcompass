@@ -164,7 +164,7 @@ function collapseUpdates(actions) {
     const current = best.get(key);
     const nextVer = semver.valid(action.targetVersion) || semver.coerce(action.targetVersion);
     const currVer = current ? (semver.valid(current.targetVersion) || semver.coerce(current.targetVersion)) : null;
-    if (!current || (nextVer && currVer && semver.gt(nextVer, currVer))) {
+    if (!current || (nextVer && (!currVer || semver.gt(nextVer, currVer)))) {
       best.set(key, action);
     }
   }

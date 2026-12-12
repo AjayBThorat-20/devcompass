@@ -1,6 +1,7 @@
 // src/features/fix/services/syntax-migrator.service.js
 
 const fs = require('fs');
+const path = require('path');
 const SemverValidator = require('../../../shared/utils/semver-validator');
 const { findBuiltInTransform } = require('../migrations/registry');
 const { findPackageUsages } = require('../migrations/usage-scanner');
@@ -21,6 +22,14 @@ async function migrateSyntax(actions, { projectPath, session, getAIProvider }) {
 
   const majorBumps = (actions || []).filter(a => a.action === 'update' && isMajorBump(a.currentVersion, a.targetVersion));
   if (majorBumps.length === 0) return result;
+
+  let isEsmPackage = false;
+  try {
+    const pkgPath = path.join(projectPath, 'package.json');
+    if (fs.existsSync(pkgPath)) {
+      isEsmPackage = JSON.parse(fs.readFileSync(pkgPath, 'utf8')).type === 'module';
+    }
+  } catch { /* default to CJS-safe check */ }
 
   let aiProvider;
   let aiUnavailableReason = null;
@@ -55,7 +64,7 @@ async function migrateSyntax(actions, { projectPath, session, getAIProvider }) {
 
       if (builtIn) {
         try {
-          newContent = builtIn.transform(content);
+          newContent = builtIn.transform(content, { filePath: file, isEsmPackage });
           if (newContent) via = 'built-in';
         } catch (error) {
           result.errors.push({ file, package: action.package, error: `Built-in codemod failed: ${error.message}` });

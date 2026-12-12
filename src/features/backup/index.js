@@ -15,7 +15,8 @@ async function backup(action, options = {}) {
 
   if (!fs.existsSync(packageJsonPath)) {
     console.error(chalk.red('\n❌ No package.json found in project directory\n'));
-    process.exit(1);
+    process.exitCode = 1;
+    return;
   }
 
   const outputManager = new OutputManager(projectPath);
@@ -33,7 +34,8 @@ async function backup(action, options = {}) {
   } catch (error) {
     console.error(chalk.red('\n❌ Backup operation failed:'), error.message);
     logger.debug(chalk.dim(error.stack));
-    process.exit(1);
+    process.exitCode = 1;
+    return;
   }
 }
 
@@ -71,7 +73,8 @@ async function restoreBackup(backupRestorer, projectPath, options) {
   if (!backupName) {
     console.error(chalk.red('\n❌ Please specify a backup name'));
     console.log(chalk.gray('\n  devcompass backup restore --name <backup-name>\n'));
-    process.exit(1);
+    process.exitCode = 1;
+    return;
   }
 
   console.log(chalk.bold.cyan('\n🔄 DevCompass Backup Restore\n'));
@@ -80,7 +83,8 @@ async function restoreBackup(backupRestorer, projectPath, options) {
   if (!backupExists) {
     console.error(chalk.red(`❌ Backup not found: ${backupName}`));
     console.log(chalk.gray('\nRun "devcompass backup list" to see available backups\n'));
-    process.exit(1);
+    process.exitCode = 1;
+    return;
   }
 
   const backupInfo = await backupRestorer.getBackupInfo(backupName);
@@ -89,7 +93,14 @@ async function restoreBackup(backupRestorer, projectPath, options) {
   console.log(`  ${chalk.gray('Created:')} ${formatDate(new Date(backupInfo.metadata.timestamp))}`);
 
   const pm = detectPackageManager(projectPath) || 'npm';
-  const lockfileByPm = { npm: 'package-lock.json', pnpm: 'pnpm-lock.yaml', yarn: 'yarn.lock', bun: 'bun.lock' };
+  const lockfileByPm = {
+    npm: 'package-lock.json',
+    pnpm: 'pnpm-lock.yaml',
+    yarn: 'yarn.lock',
+    bun: !fs.existsSync(path.join(projectPath, 'bun.lock')) && fs.existsSync(path.join(projectPath, 'bun.lockb'))
+      ? 'bun.lockb'
+      : 'bun.lock'
+  };
   const lockfile = lockfileByPm[pm] || 'package-lock.json';
   console.log(chalk.yellow(`\n⚠️  WARNING: This will overwrite your current package.json and ${lockfile}`));
 
@@ -114,7 +125,8 @@ async function restoreBackup(backupRestorer, projectPath, options) {
     console.log(chalk.yellow(`\n⚠️  IMPORTANT: Run "${pm} install" to sync node_modules\n`));
   } else {
     console.error(chalk.red('\n❌ Restore failed:'), result.error);
-    process.exit(1);
+    process.exitCode = 1;
+    return;
   }
 }
 
@@ -160,13 +172,14 @@ async function showBackupInfo(backupManager, outputManager, options) {
   if (!backupName) {
     console.error(chalk.red('\n❌ Please specify a backup name'));
     console.log(chalk.gray('\n  devcompass backup info --name <backup-name>\n'));
-    process.exit(1);
+    process.exitCode = 1;
+    return;
   }
 
   console.log(chalk.bold.cyan('\n📋 DevCompass Backup Info\n'));
   const backup = await backupManager.getBackupInfo(backupName);
 
-  if (!backup) { console.error(chalk.red(`❌ Backup not found: ${backupName}\n`)); process.exit(1); }
+  if (!backup) { console.error(chalk.red(`❌ Backup not found: ${backupName}\n`)); process.exitCode = 1; return; }
 
   const metadata = backup.metadata;
   const timestamp = new Date(metadata.timestamp);

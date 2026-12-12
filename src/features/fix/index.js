@@ -96,7 +96,7 @@ async function runFix(options = {}) {
       fixSession = new FixSessionManager(projectPath);
       fixSession.start({ mode, migrateSyntax: migrateSyntaxEnabled, verify });
       fixSession.snapshotFile(path.join(projectPath, 'package.json'));
-      for (const lockName of ['package-lock.json', 'pnpm-lock.yaml', 'yarn.lock', 'bun.lock']) {
+      for (const lockName of ['package-lock.json', 'pnpm-lock.yaml', 'yarn.lock', 'bun.lock', 'bun.lockb']) {
         const lockPath = path.join(projectPath, lockName);
         if (fs.existsSync(lockPath)) fixSession.snapshotFile(lockPath);
       }
@@ -211,7 +211,9 @@ async function runFixUndo(options = {}) {
     npm: 'package-lock.json',
     pnpm: 'pnpm-lock.yaml',
     yarn: 'yarn.lock',
-    bun: 'bun.lock'
+    bun: !fs.existsSync(path.join(projectPath, 'bun.lock')) && fs.existsSync(path.join(projectPath, 'bun.lockb'))
+      ? 'bun.lockb'
+      : 'bun.lock'
   };
   const lockfile = lockfileByPm[pm] || 'package-lock.json';
   console.log(chalk.gray(`\nRun \`${pm} install\` if package.json/${lockfile} were reverted.\n`));
@@ -245,14 +247,40 @@ function runVerificationCommand(projectPath, testCmd, packageManager = 'npm') {
     const res = spawn.sync(bin, ['test'], { cwd: projectPath, stdio: 'inherit', timeout: 120000, windowsHide: true });
     return { passed: res.status === 0, code: res.status };
   }
-  const tokens = testCmd.match(/"[^"]*"|'[^']*'|\S+/g) || [];
-  const hasShellSyntax = /[&|;<>]/.test(testCmd);
+  const hasShellSyntax = /[&|;<>`]|\$\(/.test(testCmd);
+  const tokens = testCmd.match(/(?:[^\s=]+=(?:"[^"]*"|'[^']*'))|"[^"]*"|'[^']*'|\S+/g) || [];
   if (hasShellSyntax || tokens.length === 0) {
     const res = spawn.sync(testCmd, [], { cwd: projectPath, stdio: 'inherit', shell: true, timeout: 120000 });
     return { passed: res.status === 0, code: res.status };
   }
-  const [bin, ...args] = tokens.map(t => t.replace(/^["']|["']$/g, ''));
-  const res = spawn.sync(bin, args, { cwd: projectPath, stdio: 'inherit', timeout: 120000 });
+
+  const envOverrides = {};
+  const cmdTokens = [];
+  let parsingEnv = true;
+  for (const token of tokens) {
+    if (parsingEnv) {
+      const envMatch = token.match(/^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/);
+      if (envMatch) {
+        envOverrides[envMatch[1]] = envMatch[2].replace(/^["']|["']$/g, '');
+        continue;
+      }
+      parsingEnv = false;
+    }
+    cmdTokens.push(token.replace(/^["']|["']$/g, ''));
+  }
+
+  if (cmdTokens.length === 0) {
+    const res = spawn.sync(testCmd, [], { cwd: projectPath, stdio: 'inherit', shell: true, timeout: 120000 });
+    return { passed: res.status === 0, code: res.status };
+  }
+
+  const [bin, ...args] = cmdTokens;
+  const res = spawn.sync(bin, args, {
+    cwd: projectPath,
+    stdio: 'inherit',
+    env: Object.keys(envOverrides).length > 0 ? { ...process.env, ...envOverrides } : process.env,
+    timeout: 120000
+  });
   return { passed: res.status === 0, code: res.status };
 }
 
