@@ -372,14 +372,14 @@ test('CLI baseline show and invalid actions behave cleanly offline', () => {
     fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'bl-proj', version: '1.0.0' }));
 
     const noBaseline = spawnSync(process.execPath, [BIN, 'baseline', 'show', '-p', dir], {
-      env: { ...process.env, HOME: homeDir },
+      env: { ...process.env, HOME: homeDir, FORCE_COLOR: '0', NO_COLOR: '1' },
       encoding: 'utf8'
     });
     assert.equal(noBaseline.status, 0);
     assert.match(noBaseline.stdout, /No baseline yet/i);
 
     const invalid = spawnSync(process.execPath, [BIN, 'baseline', 'bogus', '-p', dir], {
-      env: { ...process.env, HOME: homeDir },
+      env: { ...process.env, HOME: homeDir, FORCE_COLOR: '0', NO_COLOR: '1' },
       encoding: 'utf8'
     });
     assert.equal(invalid.status, 1);

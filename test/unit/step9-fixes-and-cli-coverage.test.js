@@ -114,7 +114,7 @@ test('FixExecutor dispatches update, override, remove, replace, review, and inva
 test('CLI cve, config, and fix --help commands execute full workflows against isolated HOME', () => {
   const homeDir = makeTempDir('devcompass-cli-home-');
   const run = (args) => spawnSync(process.execPath, [BIN_PATH, ...args], {
-    env: { ...process.env, HOME: homeDir, GITHUB_TOKEN: '', NVD_API_KEY: '' },
+    env: { ...process.env, HOME: homeDir, GITHUB_TOKEN: '', NVD_API_KEY: '', FORCE_COLOR: '0', NO_COLOR: '1' },
     encoding: 'utf8'
   });
 

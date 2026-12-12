@@ -79,8 +79,14 @@ echo -e "${MAGENTA}━━━━━━━━━━━━━━━━━━━━�
 echo ""
 
 test_command "LLM List Providers" "devcompass llm list" ""
-test_command "LLM Add Local Provider" "devcompass llm add --provider local --model qwen2.5:0.5b --base-url http://localhost:11434" ""
-test_command "LLM Test Provider" "devcompass llm test local" ""
+if curl -s http://localhost:11434/api/tags > /dev/null 2>&1; then
+  test_command "LLM Add Local Provider" "devcompass llm add --provider local --model qwen2.5:0.5b --base-url http://localhost:11434" ""
+  test_command "LLM Test Provider" "devcompass llm test local" ""
+  devcompass llm remove local > /dev/null 2>&1 || true
+else
+  echo -e "${YELLOW}⚠️  Ollama not running - skipping live LLM add/test checks${NC}"
+  echo ""
+fi
 
 # ============================================================
 # PHASE 3: Project 1 - Simple (Healthy)

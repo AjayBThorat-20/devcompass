@@ -109,7 +109,7 @@ test('CLI backup list, info, restore --force, clean --force, and invalid --keep 
 
     const b1Name = path.basename(b1);
     const run = (args) => spawnSync(process.execPath, [BIN_PATH, ...args], {
-      env: { ...process.env, HOME: homeDir },
+      env: { ...process.env, HOME: homeDir, FORCE_COLOR: '0', NO_COLOR: '1' },
       encoding: 'utf8'
     });
 
@@ -162,7 +162,7 @@ test('CLI graph exports JSON and HTML files with --dev and analysis cache enrich
     const outHtml = path.join(dir, 'out.html');
 
     const resJson = spawnSync(process.execPath, [BIN_PATH, 'graph', '-p', dir, '--dev', '--format', 'json', '-o', outJson], {
-      env: { ...process.env, HOME: homeDir },
+      env: { ...process.env, HOME: homeDir, FORCE_COLOR: '0', NO_COLOR: '1' },
       encoding: 'utf8'
     });
     assert.equal(resJson.status, 0, resJson.stderr);
@@ -170,7 +170,7 @@ test('CLI graph exports JSON and HTML files with --dev and analysis cache enrich
     assert.ok(graphObj.nodes.some(n => n.name === 'jest'));
 
     const resHtml = spawnSync(process.execPath, [BIN_PATH, 'graph', '-p', dir, '-o', outHtml], {
-      env: { ...process.env, HOME: homeDir },
+      env: { ...process.env, HOME: homeDir, FORCE_COLOR: '0', NO_COLOR: '1' },
       encoding: 'utf8'
     });
     assert.equal(resHtml.status, 0, resHtml.stderr);
@@ -207,7 +207,7 @@ test('CLI history, snapshot, compare, and llm commands operate end-to-end agains
     const { id1, id2 } = JSON.parse(seed.stdout.trim());
 
     const run = (args) => spawnSync(process.execPath, [BIN_PATH, ...args], {
-      env: { ...process.env, HOME: homeDir },
+      env: { ...process.env, HOME: homeDir, FORCE_COLOR: '0', NO_COLOR: '1' },
       encoding: 'utf8'
     });
 

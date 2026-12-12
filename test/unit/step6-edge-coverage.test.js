@@ -201,7 +201,7 @@ test('CLI devcompass why traces transitive dependencies across yarn.lock project
     ].join('\n'));
 
     const res = spawnSync(process.execPath, [BIN_PATH, 'why', 'qs', '-p', dir], {
-      env: { ...process.env, HOME: homeDir },
+      env: { ...process.env, HOME: homeDir, FORCE_COLOR: '0', NO_COLOR: '1' },
       encoding: 'utf8'
     });
     assert.equal(res.status, 0, res.stderr);

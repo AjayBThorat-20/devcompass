@@ -569,7 +569,7 @@ describe('Step 16: edge fixes & coverage hardening', () => {
 
       try {
         fs.writeFileSync(path.join(tmpDir, 'package.json'), JSON.stringify({ name: 'cli-edge', version: '1.0.0', dependencies: {} }));
-        const env = { ...process.env, HOME: tmpDir };
+        const env = { ...process.env, HOME: tmpDir, FORCE_COLOR: '0', NO_COLOR: '1' };
 
         const baseShowEmpty = spawnSync(process.execPath, [bin, 'baseline', 'show', '-p', tmpDir], { encoding: 'utf8', env });
         assert.equal(baseShowEmpty.status, 0);

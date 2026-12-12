@@ -14,7 +14,7 @@ const ROOT = path.resolve(__dirname, '..', '..');
 const BIN = path.join(ROOT, 'bin', 'devcompass.js');
 
 function runCli(args, { cwd = ROOT, home } = {}) {
-  const env = { ...process.env, NO_COLOR: '1' };
+  const env = { ...process.env, FORCE_COLOR: '0', NO_COLOR: '1' };
   if (home) {
     env.HOME = home;
     env.DEVCOMPASS_HOME = home;
@@ -103,6 +103,39 @@ test('fix undo and backup restore show bun.lockb when project uses binary Bun lo
     assert.equal(restoreRes.status, 0, restoreRes.stderr);
     assert.match(restoreRes.stdout, /bun\.lockb/);
     assert.match(restoreRes.stdout, /bun install/);
+  } finally {
+    fs.rmSync(projectDir, { recursive: true, force: true });
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('graph --output with relative subdirectory path writes directly to that path without nesting under .devcompass/graphs', () => {
+  const projectDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dc-graph-relpath-'));
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'dc-graph-home-'));
+  try {
+    fs.writeFileSync(path.join(projectDir, 'package.json'), JSON.stringify({
+      name: 'rel-graph',
+      version: '1.0.0',
+      dependencies: { ms: '2.1.3' }
+    }, null, 2));
+    fs.writeFileSync(path.join(projectDir, 'package-lock.json'), JSON.stringify({
+      name: 'rel-graph',
+      version: '1.0.0',
+      lockfileVersion: 3,
+      packages: {
+        '': { name: 'rel-graph', version: '1.0.0', dependencies: { ms: '2.1.3' } },
+        'node_modules/ms': { version: '2.1.3' }
+      }
+    }, null, 2));
+
+    const relOut = '.devcompass/graphs/integration-graph.json';
+    const res = runCli(['graph', '--format', 'json', '--output', relOut], { cwd: projectDir, home });
+    assert.equal(res.status, 0, res.stderr);
+    assert.ok(fs.existsSync(path.join(projectDir, relOut)), 'expected file directly at relative output path');
+    assert.ok(
+      !fs.existsSync(path.join(projectDir, '.devcompass/graphs/.devcompass/graphs/integration-graph.json')),
+      'must not double-nest under .devcompass/graphs'
+    );
   } finally {
     fs.rmSync(projectDir, { recursive: true, force: true });
     fs.rmSync(home, { recursive: true, force: true });

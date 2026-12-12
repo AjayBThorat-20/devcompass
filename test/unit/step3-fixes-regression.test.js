@@ -220,14 +220,14 @@ test('devcompass fix accepts pnpm lockfile projects cleanly and graph --help acc
     fs.writeFileSync(path.join(dir, 'pnpm-lock.yaml'), 'lockfileVersion: 9.0\n');
 
     const fixRes = spawnSync(process.execPath, [BIN_PATH, 'fix', '--path', dir, '--yes'], {
-      env: { ...process.env, HOME: homeDir },
+      env: { ...process.env, HOME: homeDir, FORCE_COLOR: '0', NO_COLOR: '1' },
       encoding: 'utf8'
     });
     assert.equal(fixRes.status, 0);
     assert.match(fixRes.stdout, /No issues to fix/i);
 
     const helpRes = spawnSync(process.execPath, [BIN_PATH, 'graph', '--help'], {
-      env: { ...process.env, HOME: homeDir },
+      env: { ...process.env, HOME: homeDir, FORCE_COLOR: '0', NO_COLOR: '1' },
       encoding: 'utf8'
     });
     assert.equal(helpRes.status, 0);
@@ -257,7 +257,7 @@ test('devcompass clean --cache --force clears CVE cache DB rows alongside regist
     assert.equal(seedRes.status, 0, seedRes.stderr);
 
     const cleanRes = spawnSync(process.execPath, [BIN_PATH, 'clean', '--path', dir, '--cache', '--force'], {
-      env: { ...process.env, HOME: homeDir },
+      env: { ...process.env, HOME: homeDir, FORCE_COLOR: '0', NO_COLOR: '1' },
       encoding: 'utf8'
     });
     assert.equal(cleanRes.status, 0, cleanRes.stderr);

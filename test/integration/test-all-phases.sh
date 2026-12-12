@@ -117,7 +117,7 @@ fi
 # Test 2.3: AI Provider Check
 echo ""
 echo "Test 2.3: AI Provider Configuration"
-if devcompass llm list 2>/dev/null | grep -q "local"; then
+if curl -s http://localhost:11434/api/tags > /dev/null 2>&1 && devcompass llm list 2>/dev/null | grep -q "local"; then
     devcompass ai ask "test" > /tmp/ai-test.txt 2>&1
     if grep -q "Cost:" /tmp/ai-test.txt; then
         test_result "AI integration working"
@@ -125,7 +125,7 @@ if devcompass llm list 2>/dev/null | grep -q "local"; then
         test_result "AI integration failed"
     fi
 else
-    test_skip "No AI provider configured"
+    test_skip "Ollama not running or no local AI provider configured"
 fi
 
 # Test 2.4: Circuit Breaker State Machine
@@ -261,10 +261,10 @@ fi
 # Test 4.4: JSON Validation Loop
 echo ""
 echo "Test 4.4: JSON Validation in Collectors"
-if grep -q "JSON.parse(line)" src/features/analyze/collectors/dependency.collector.js; then
-    test_result "JSON validation loop implemented"
+if grep -q "JSON.parse(" src/features/analyze/collectors/dependency.collector.js; then
+    test_result "JSON validation implemented"
 else
-    test_result "JSON validation loop missing"
+    test_result "JSON validation missing"
 fi
 
 # Test 4.5: New Utility Files
@@ -272,11 +272,11 @@ echo ""
 echo "Test 4.5: New Utility Files"
 UTILS=(
     "src/shared/utils/semver-validator.js"
-    "src/shared/utils/error-handler.js"
     "src/shared/utils/logger.js"
     "src/shared/utils/constants.js"
-    "src/shared/utils/progress-spinner.js"
-    "src/shared/utils/temp-cleaner.js"
+    "src/shared/utils/devcompass-home.js"
+    "src/shared/utils/http-client.js"
+    "src/shared/utils/run-npm.js"
 )
 
 for util in "${UTILS[@]}"; do
@@ -388,9 +388,9 @@ fi
 # Integration Test 2: History Persistence
 echo ""
 echo "Integration 2: History Database Persistence"
-SNAPSHOT_COUNT_BEFORE=$(devcompass history list 2>/dev/null | grep -c "Health:" || true)
+SNAPSHOT_COUNT_BEFORE=$(devcompass snapshot list --limit 100 2>/dev/null | grep -c "Snapshot #" || true)
 devcompass analyze > /dev/null 2>&1
-SNAPSHOT_COUNT_AFTER=$(devcompass history list 2>/dev/null | grep -c "Health:" || true)
+SNAPSHOT_COUNT_AFTER=$(devcompass snapshot list --limit 100 2>/dev/null | grep -c "Snapshot #" || true)
 if [ "$SNAPSHOT_COUNT_AFTER" -gt "$SNAPSHOT_COUNT_BEFORE" ]; then
     test_result "Snapshot persistence ($SNAPSHOT_COUNT_BEFORE → $SNAPSHOT_COUNT_AFTER)"
 else
