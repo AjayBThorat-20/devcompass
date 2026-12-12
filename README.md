@@ -115,7 +115,7 @@ const gate = evaluatePolicy(result.issues, { failOn: 'high', onlyDirect: true })
 
 ```bash
 npm run lint             # zero-dependency syntax, JSON, LF, and safety checks
-npm run test:coverage    # 387 unit tests via node:test + c8 (--lines 85 gate; ~90.6% coverage)
+npm run test:coverage    # 394 unit tests via node:test + c8 (--lines 85 gate; ~91.0% coverage)
 npm run test:aggressive  # 22 fuzzing, policy-gate, SARIF/SBOM, traversal, and concurrency checks
 ```
 
