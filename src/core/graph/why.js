@@ -6,30 +6,86 @@
 const MAX_PATHS_PER_NODE = 10;
 const MAX_DEPTH = 20; // guards against a malformed/cyclic lockfile
 
-// Every path from 'root' to `targetId`, as arrays of node ids
-// (['root', 'express@4.17.1', 'qs@6.7.0']), depth-first with a visited set
-// per path so a cycle can't loop forever.
-function findPaths(edges, targetId) {
-  const adjacency = new Map();
+const EDGE_INDEX_CACHE = new WeakMap();
+
+function buildGraphIndex(edges) {
+  const forward = new Map();
+  const reverse = new Map();
   for (const [from, to] of edges) {
-    if (!adjacency.has(from)) adjacency.set(from, []);
-    adjacency.get(from).push(to);
+    if (!forward.has(from)) forward.set(from, []);
+    forward.get(from).push(to);
+    if (!reverse.has(to)) reverse.set(to, []);
+    reverse.get(to).push(from);
   }
+
+  // Shortest hop count from 'root' so dead/unreachable targets exit in O(1)
+  // and depth-limited search can prune branches beyond MAX_DEPTH.
+  const distFromRoot = new Map([['root', 0]]);
+  const queue = ['root'];
+  for (let head = 0; head < queue.length; head++) {
+    const node = queue[head];
+    const d = distFromRoot.get(node);
+    if (d >= MAX_DEPTH) continue;
+    for (const child of forward.get(node) || []) {
+      if (!distFromRoot.has(child)) {
+        distFromRoot.set(child, d + 1);
+        queue.push(child);
+      }
+    }
+  }
+
+  return { forward, reverse, distFromRoot };
+}
+
+function getGraphIndex(edges) {
+  if (!Array.isArray(edges)) return buildGraphIndex([]);
+  const cached = EDGE_INDEX_CACHE.get(edges);
+  if (cached && cached.length === edges.length) return cached.index;
+  const index = buildGraphIndex(edges);
+  EDGE_INDEX_CACHE.set(edges, { length: edges.length, index });
+  return index;
+}
+
+// Every path from 'root' to `targetId` (up to MAX_PATHS_PER_NODE, shortest first).
+// Reverse-BFS prunes nodes that cannot reach `targetId` before walking forward.
+function findPaths(edges, targetId) {
+  const { forward, reverse, distFromRoot } = getGraphIndex(edges);
+  if (!distFromRoot.has(targetId) || targetId === 'root') return [];
+
+  const distToTarget = new Map([[targetId, 0]]);
+  const revQueue = [targetId];
+  for (let head = 0; head < revQueue.length; head++) {
+    const node = revQueue[head];
+    const d = distToTarget.get(node);
+    for (const parent of reverse.get(node) || []) {
+      const rootDist = distFromRoot.get(parent);
+      if (rootDist === undefined || rootDist + d + 1 > MAX_DEPTH) continue;
+      if (!distToTarget.has(parent)) {
+        distToTarget.set(parent, d + 1);
+        revQueue.push(parent);
+      }
+    }
+  }
+
+  if (!distToTarget.has('root')) return [];
 
   const paths = [];
 
   function walk(currentId, trail, visited) {
     if (paths.length >= MAX_PATHS_PER_NODE) return;
-    if (trail.length > MAX_DEPTH) return;
+    if (trail.length > MAX_DEPTH + 1) return;
 
     if (currentId === targetId && trail.length > 1) {
       paths.push([...trail]);
       return;
     }
 
-    const next = adjacency.get(currentId) || [];
+    const remainingBudget = MAX_DEPTH - (trail.length - 1);
+    const next = (forward.get(currentId) || [])
+      .filter(child => !visited.has(child) && distToTarget.has(child) && distToTarget.get(child) <= remainingBudget)
+      .sort((a, b) => distToTarget.get(a) - distToTarget.get(b));
+
     for (const child of next) {
-      if (visited.has(child)) continue; // cycle guard
       if (paths.length >= MAX_PATHS_PER_NODE) return;
       visited.add(child);
       trail.push(child);

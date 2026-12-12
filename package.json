@@ -30,6 +30,7 @@
     "test:coverage": "c8 --all --src src --include \"src/**\" --exclude \"src/dashboard/**\" --reporter=text --reporter=lcov --check-coverage --lines 85 node --test test/unit/*.test.js",
     "test:aggressive": "node test/integration/aggressive-suite.js",
     "test:integration": "bash test/integration/test-complete-suite.sh",
+    "benchmark": "node scripts/benchmark.js",
     "prepublishOnly": "npm run lint && npm test"
   },
   "keywords": [
