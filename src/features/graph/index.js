@@ -110,6 +110,7 @@ async function graphCommand(options = {}) {
 
     let outputPath;
     if (path.isAbsolute(output)) { outputPath = output; }
+    else if (output.includes('/') || output.includes('\\')) { outputPath = path.resolve(projectPath, output); }
     else { outputPath = outputManager.getGraphPath(output); }
     if (!output.endsWith(`.${detectedFormat}`)) {
       const basename = path.basename(output, path.extname(output));
@@ -120,7 +121,9 @@ async function graphCommand(options = {}) {
 
     if (result.success) {
       exportSpinner.succeed(`Graph exported: ${chalk.cyan(outputManager.getRelativePath(result.path))}`);
-      if (!path.isAbsolute(output)) printGitignoreTipIfNeeded(projectPath);
+      const resolvedOut = path.resolve(result.path);
+      const baseDir = path.resolve(outputManager.baseDir);
+      if (resolvedOut === baseDir || resolvedOut.startsWith(baseDir + path.sep)) printGitignoreTipIfNeeded(projectPath);
       displaySummary(graphData, result, !!analysisResults, options, outputManager);
 
       if (result.format === 'HTML' && shouldOpen) {
