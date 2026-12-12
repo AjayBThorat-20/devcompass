@@ -151,12 +151,13 @@ test('CLI supports --format sbom alias (CycloneDX 1.5) and --format spdx (SPDX 2
   }
 });
 
-test('action.yml uses upload-sarif@v4 and supports sticky PR comments via env inputs', () => {
+test('action.yml pins upload-sarif & github-script by commit SHA, installs once, and supports sticky PR comments', () => {
   const yml = fs.readFileSync(path.resolve(__dirname, '../../action.yml'), 'utf8');
-  assert.match(yml, /github\/codeql-action\/upload-sarif@v4/);
+  assert.match(yml, /github\/codeql-action\/upload-sarif@[0-9a-f]{40}\s+#\s+v4/);
   assert.match(yml, /pr-comment:/);
   assert.match(yml, /<!-- devcompass-pr-comment -->/);
-  assert.match(yml, /actions\/github-script@v7/);
+  assert.match(yml, /actions\/github-script@[0-9a-f]{40}\s+#\s+v7/);
+  assert.match(yml, /npm install\b[^\n]*devcompass@\$\{INPUT_VERSION\}/);
   assert.match(yml, /INPUT_PR_COMMENT:\s*\$\{\{\s*inputs\.pr-comment\s*\}\}/);
 });
 
