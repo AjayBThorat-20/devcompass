@@ -15,7 +15,7 @@ async function collectQualityData(projectPath, packageJson = null, { useCache = 
     if (packages.length === 0) return [];
 
     const analyses = await dynamicQuality.analyzeBatch(packages, { useCache });
-    return analyses.filter(pkg => pkg.status !== 'healthy').map(pkg => ({
+    const issues = analyses.filter(pkg => pkg.status !== 'healthy').map(pkg => ({
       package: pkg.package,
       version: pkg.version,
       status: pkg.status,
@@ -25,9 +25,17 @@ async function collectQualityData(projectPath, packageJson = null, { useCache = 
       deprecated: pkg.deprecated,
       alternative: pkg.alternative ? { replacement: pkg.alternative.replacement || pkg.alternative, reason: pkg.alternative.reason } : null
     }));
+    if (analyses.incomplete) {
+      issues.incomplete = true;
+      issues.incompleteReason = analyses.incompleteReason;
+    }
+    return issues;
   } catch (error) {
     logger.debug('Quality collection failed:', error.message);
-    return [];
+    const result = [];
+    result.incomplete = true;
+    result.incompleteReason = error.message || 'Quality collection failed';
+    return result;
   }
 }
 

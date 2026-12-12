@@ -84,17 +84,22 @@ function extractSupplyChainMetadata(data, latest) {
 
 function minimizePackageData(data) {
   if (!data) return null;
-  const latest = data['dist-tags']?.latest;
+  const latest = data['dist-tags']?.latest || data.version;
+  const latestMeta = latest && data.versions && typeof data.versions === 'object' ? data.versions[latest] : null;
   // `versions` lets the outdated check work out what a declared range would
   // actually install (the highest version satisfying it), not just "latest".
+  // Deprecation and per-version license live under `versions[latest]` in npm
+  // packuments, while keeping top-level fallbacks for synthetic/partial fixtures.
   return {
     name: data.name,
-    version: latest || data.version,
+    version: latest,
     versions: Object.keys(data.versions || {}),
-    license: data.license,
-    time: { modified: data.time?.modified, [latest || data.version]: data.time?.[latest || data.version] },
-    deprecated: data.deprecated,
-    supplyChain: extractSupplyChainMetadata(data, latest || data.version)
+    license: latestMeta?.license ?? data.license,
+    time: latest
+      ? { modified: data.time?.modified, [latest]: data.time?.[latest] }
+      : { modified: data.time?.modified },
+    deprecated: latestMeta?.deprecated ?? data.deprecated,
+    supplyChain: extractSupplyChainMetadata(data, latest)
   };
 }
 
@@ -167,13 +172,18 @@ async function fetchBatch(packageNames, useCache = true) {
   return results;
 }
 
+function isRegistryCacheFile(file) {
+  // Keep shared analysis caches and CISA KEV cache intact when clearing registry packuments.
+  return file.endsWith('.json') && !file.endsWith('-analysis-cache.json') && file !== 'cisa-kev.json';
+}
+
 function clearCache() {
   memoryCache.clear();
   try {
     const dir = getCacheDir();
     if (fs.existsSync(dir)) {
       fs.readdirSync(dir).forEach(file => {
-        if (file.endsWith('.json') && !file.endsWith('-analysis-cache.json')) {
+        if (isRegistryCacheFile(file)) {
           try { fs.unlinkSync(path.join(dir, file)); } catch (e) { /* silent */ }
         }
       });
@@ -187,7 +197,7 @@ function getCacheStats() {
   try {
     if (fs.existsSync(dir)) {
       fs.readdirSync(dir).forEach(file => {
-        if (file.endsWith('.json') && !file.endsWith('-analysis-cache.json')) {
+        if (isRegistryCacheFile(file)) {
           diskCount++; diskSize += fs.statSync(path.join(dir, file)).size;
         }
       });

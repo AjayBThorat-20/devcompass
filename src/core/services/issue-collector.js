@@ -74,7 +74,7 @@ class IssueCollector {
         type: 'quality',
         severity: this.mapQualitySeverity(pkg.status),
         confidence: 'medium',
-        score: 10 - (pkg.healthScore || 5),
+        score: 10 - (pkg.healthScore ?? 5),
         message: this.getQualityMessage(pkg.status),
         risk: pkg.deprecated ? 'Package is deprecated' : `Last updated ${pkg.ageMonths} months ago`,
         fix: pkg.alternative ? `Replace with ${pkg.alternative.replacement}` : 'Find alternative',
@@ -429,7 +429,7 @@ class IssueCollector {
       // *its* fix — npm audit's "fixable" means `npm audit fix` can resolve
       // it, not that the version picked here (e.g. axios 0.21 -> 0.33) is
       // non-breaking.
-      safeFix: this.isSafeUpdate({ version, fixVersion: (preferredFix.match(/(\d+\.\d+\.\d+)/) || [])[1] }),
+      safeFix: this.isSafeUpdate({ version, fixVersion: extractUpdateFixVersion(preferredFix) }),
       source: sourceList.join('+') || 'Security',
       metadata: cveEntry ? cveEntry.metadata : (best.metadata || {})
     });
@@ -559,11 +559,23 @@ class IssueCollector {
   // Safe only within the caret range: same major for 1.x and up, but the
   // same minor for 0.x, where a minor bump is a breaking change.
   isSafeUpdate(pkg) {
-    const current = semver.coerce(String(pkg.current || pkg.version || ''));
-    const target = semver.coerce(String(pkg.fixVersion || pkg.latest || ''));
+    const current = parseVersionPreservingPrerelease(pkg.current || pkg.version);
+    const target = parseVersionPreservingPrerelease(pkg.fixVersion || pkg.latest);
     if (!current || !target) return false;
     return semver.satisfies(target, `^${current.version}`);
   }
+}
+
+function extractUpdateFixVersion(fixText) {
+  if (typeof fixText !== 'string') return null;
+  const match = fixText.match(/^Update to\s+v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)/i);
+  return match ? match[1] : null;
+}
+
+function parseVersionPreservingPrerelease(raw) {
+  if (!raw || typeof raw !== 'string') return null;
+  const cleaned = raw.trim().replace(/^[\^~>=<\s]+/, '');
+  return semver.parse(cleaned, { loose: true }) || semver.coerce(cleaned, { includePrerelease: true });
 }
 
 function createIssueCollector() {

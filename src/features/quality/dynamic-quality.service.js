@@ -24,9 +24,12 @@ function analyzePackageData(packageData, installedVersion = null) {
     const registryVersion = packageData.version;
     const normalizedVersion = semver.coerce(installedVersion || registryVersion)?.version || installedVersion || registryVersion || 'unknown';
     const time = packageData.time || {};
-    const modified = time.modified || time[registryVersion] || Date.now();
-    const lastPublish = new Date(modified);
-    const ageMs = Date.now() - lastPublish;
+    // Prefer the resolved version's publish timestamp so packument metadata edits
+    // (such as deprecations) do not reset apparent package age to today.
+    const modified = time[registryVersion] || time.modified || Date.now();
+    let lastPublish = new Date(modified);
+    if (Number.isNaN(lastPublish.getTime())) lastPublish = new Date();
+    const ageMs = Math.max(0, Date.now() - lastPublish);
     const deprecated = packageData.deprecated || false;
     const isAbandoned = ageMs > ABANDONED_THRESHOLD;
     const isStale = ageMs > STALE_THRESHOLD && ageMs <= ABANDONED_THRESHOLD;
@@ -60,11 +63,19 @@ async function analyzeBatch(packages, { useCache = true } = {}) {
   const packageNames = packages.map(p => p.name);
   const packageDataMap = await registryClient.fetchBatch(packageNames, useCache);
   const results = [];
+  let missingCount = 0;
   for (const pkg of packages) {
     const data = packageDataMap.get(pkg.name);
-    if (!data) continue;
+    if (!data) {
+      missingCount++;
+      continue;
+    }
     const analysis = analyzePackageData(data, pkg.version);
     if (analysis) results.push(analysis);
+  }
+  if (missingCount > 0) {
+    results.incomplete = true;
+    results.incompleteReason = `Could not resolve quality metadata for ${missingCount} of ${packages.length} package(s)`;
   }
   return results;
 }

@@ -83,11 +83,17 @@ class OSVClient {
 
     const allIds = new Set();
     rawResults.forEach(r => (r.vulns || []).forEach(v => v.id && allIds.add(v.id)));
-    const detailsById = allIds.size > 0
-      ? await this.hydrateVulnDetails(Array.from(allIds).slice(0, MAX_HYDRATE_IDS))
+    const hydrationTruncated = allIds.size > MAX_HYDRATE_IDS;
+    const idsToHydrate = Array.from(allIds).slice(0, MAX_HYDRATE_IDS);
+    const detailsById = idsToHydrate.length > 0
+      ? await this.hydrateVulnDetails(idsToHydrate)
       : new Map();
 
-    return rawResults.map(r => (r.error
+    if (hydrationTruncated) {
+      logger.debug(`OSV detail hydration capped at ${idsToHydrate.length} of ${allIds.size} advisories`);
+    }
+
+    const results = rawResults.map(r => (r.error
       ? { package: r.package, version: r.version, vulnerabilities: [], error: r.error }
       : {
         package: r.package,
@@ -95,6 +101,12 @@ class OSVClient {
         vulnerabilities: r.vulns.map(v => this.parseVulnerability(detailsById.get(v.id) || v)),
         source: 'OSV'
       }));
+    if (hydrationTruncated) {
+      results.hydrationTruncated = true;
+      results.totalAdvisories = allIds.size;
+      results.hydratedAdvisories = idsToHydrate.length;
+    }
+    return results;
   }
 
   async hydrateVulnDetails(ids) {
@@ -178,18 +190,26 @@ class OSVClient {
   // implement, so those are left unscored rather than misreported.
   computeCVSSFromVuln(vuln) {
     if (!vuln.severity || !Array.isArray(vuln.severity)) return null;
-    const cvss = vuln.severity.find(s => s.type === 'CVSS_V3' || s.type === 'CVSS_V4');
-    if (!cvss || !cvss.score) return null;
+    // Prefer CVSS v3 (which we score accurately) over CVSS v4 even if a CVSS_V4
+    // entry appears earlier in the severity array.
+    const v3Entries = vuln.severity.filter(s => s.type === 'CVSS_V3' && s.score !== undefined && s.score !== null && s.score !== '');
+    const candidates = v3Entries.length > 0
+      ? v3Entries
+      : vuln.severity.filter(s => s.type === 'CVSS_V4' && s.score !== undefined && s.score !== null && s.score !== '');
 
-    const scoreStr = String(cvss.score);
-    if (scoreStr.startsWith('CVSS:3')) {
-      const metrics = this.parseCVSSv3Vector(scoreStr);
-      return metrics ? this.computeCVSSv3Score(metrics) : null;
+    for (const cvss of candidates) {
+      const scoreStr = String(cvss.score);
+      if (scoreStr.startsWith('CVSS:3')) {
+        const metrics = this.parseCVSSv3Vector(scoreStr);
+        if (metrics) return this.computeCVSSv3Score(metrics);
+        continue;
+      }
+      if (scoreStr.startsWith('CVSS:')) continue; // CVSS v4+ vector, not scorable here
+
+      const numericScore = parseFloat(scoreStr);
+      if (!isNaN(numericScore)) return numericScore;
     }
-    if (scoreStr.startsWith('CVSS:')) return null; // CVSS v4+ vector, not scorable here
-
-    const numericScore = parseFloat(scoreStr);
-    return isNaN(numericScore) ? null : numericScore;
+    return null;
   }
 
   parseCVSSv3Vector(vectorString) {
