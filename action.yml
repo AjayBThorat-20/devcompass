@@ -67,24 +67,33 @@ runs:
           DC_BIN=""
         fi
 
+        NEED_SUMMARY="false"
+        if [ "$INPUT_PR_COMMENT" = "true" ] || [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+          NEED_SUMMARY="true"
+        fi
+
         if [ -n "$DC_BIN" ]; then
-          "$DC_BIN" "${COMMON_ARGS[@]}" --format sarif > devcompass.sarif
-          EXIT_CODE=$?
+          if [ "$NEED_SUMMARY" = "true" ] && "$DC_BIN" analyze --help 2>/dev/null | grep -q -- '--summary-file'; then
+            "$DC_BIN" "${COMMON_ARGS[@]}" --format sarif --summary-file devcompass-summary.md > devcompass.sarif
+            EXIT_CODE=$?
+          else
+            "$DC_BIN" "${COMMON_ARGS[@]}" --format sarif > devcompass.sarif
+            EXIT_CODE=$?
+            if [ "$NEED_SUMMARY" = "true" ]; then
+              "$DC_BIN" "${COMMON_ARGS[@]}" --format markdown --no-history > devcompass-summary.md || true
+            fi
+          fi
         else
           npx --yes --quiet "devcompass@${INPUT_VERSION}" "${COMMON_ARGS[@]}" --format sarif > devcompass.sarif
           EXIT_CODE=$?
+          if [ "$NEED_SUMMARY" = "true" ]; then
+            npx --yes --quiet "devcompass@${INPUT_VERSION}" "${COMMON_ARGS[@]}" --format markdown --no-history > devcompass-summary.md || true
+          fi
         fi
         echo "exit-code=$EXIT_CODE" >> "$GITHUB_OUTPUT"
 
-        if [ "$INPUT_PR_COMMENT" = "true" ] || [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
-          if [ -n "$DC_BIN" ]; then
-            "$DC_BIN" "${COMMON_ARGS[@]}" --format markdown --no-history > devcompass-summary.md || true
-          else
-            npx --yes --quiet "devcompass@${INPUT_VERSION}" "${COMMON_ARGS[@]}" --format markdown --no-history > devcompass-summary.md || true
-          fi
-          if [ -s devcompass-summary.md ] && [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
-            cat devcompass-summary.md >> "$GITHUB_STEP_SUMMARY"
-          fi
+        if [ "$NEED_SUMMARY" = "true" ] && [ -s devcompass-summary.md ] && [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+          cat devcompass-summary.md >> "$GITHUB_STEP_SUMMARY"
         fi
     - if: inputs.sarif == 'true' && hashFiles('devcompass.sarif') != ''
       name: Verify non-empty SARIF output

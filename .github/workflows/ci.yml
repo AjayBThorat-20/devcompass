@@ -80,13 +80,13 @@ jobs:
         # '20' resolves to the latest 20.x, which satisfies engines' ^20.19.0
         # (the oldest Node with require(esm), needed for ESM-only open@11).
         node: ['20', '22', '24']
+        exclude:
+          # windows-latest (Windows Server 2025 / VS 18 / Python 3.15) breaks Node 20's
+          # bundled node-gyp when better-sqlite3 has no matching v115 prebuild; Node 20
+          # remains tested on ubuntu-latest and macos-latest, while Windows gates 22 & 24.
+          - os: windows-latest
+            node: '20'
     runs-on: ${{ matrix.os }}
-    # CL-05 has landed (npm calls go through cross-spawn, and the
-    # unused-dependency fallback is a pure-JS scan instead of shelling out to
-    # grep), so both known Windows blockers are gone — but this matrix has
-    # never actually run on Windows yet. Drop this line once the first
-    # windows-latest run comes back green, making Windows a real gate.
-    continue-on-error: ${{ matrix.os == 'windows-latest' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
