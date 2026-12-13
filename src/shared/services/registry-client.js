@@ -25,6 +25,7 @@ class LRUCache {
 }
 
 const memoryCache = new LRUCache(MAX_MEMORY_CACHE_SIZE);
+const notFoundSet = new Set();
 
 function ensureCacheDir() { try { const dir = getCacheDir(); if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true }); } catch (e) { /* silent */ } }
 
@@ -56,10 +57,13 @@ function extractSupplyChainMetadata(data, latest) {
 
   const latestPublisher = latestMeta?._npmUser?.name || null;
   const priorPublishers = [];
+  let priorHasProvenance = false;
   for (const vKey of versionKeys) {
     if (vKey === latestKey) continue;
-    const pub = versionMap[vKey]?._npmUser?.name;
+    const verMeta = versionMap[vKey];
+    const pub = verMeta?._npmUser?.name;
     if (pub && !priorPublishers.includes(pub)) priorPublishers.push(pub);
+    if (verMeta?.dist?.attestations) priorHasProvenance = true;
   }
 
   const latestSize = typeof latestMeta?.dist?.unpackedSize === 'number' ? latestMeta.dist.unpackedSize : null;
@@ -68,13 +72,24 @@ function extractSupplyChainMetadata(data, latest) {
   const sizeJumpRatio = latestSize !== null && prevSize !== null && prevSize >= 5000
     ? Number((latestSize / prevSize).toFixed(2))
     : null;
+  const hasProvenance = !!(latestMeta?.dist?.attestations);
+  const rawRepo = latestMeta?.repository ?? data.repository ?? null;
+  const repositoryUrl = typeof rawRepo === 'string' ? rawRepo : (rawRepo?.url || null);
 
   return {
     latestPublisher,
     previousPublishers: priorPublishers.slice(-5),
     maintainerTransfer: !!(latestPublisher && priorPublishers.length > 0 && !priorPublishers.includes(latestPublisher)),
     latestPublishedAt: latestKey ? (timeMap[latestKey] || timeMap.modified || null) : (timeMap.modified || null),
-    hasProvenance: !!(latestMeta?.dist?.attestations),
+    hasProvenance,
+    provenanceDowngrade: !hasProvenance && priorHasProvenance,
+    attestationUrl: latestMeta?.dist?.attestations?.url || null,
+    integrity: latestMeta?.dist?.integrity || null,
+    tarballUrl: latestMeta?.dist?.tarball || null,
+    hasRepository: Boolean(repositoryUrl),
+    repositoryUrl,
+    createdAt: timeMap.created || null,
+    versionCount: Object.keys(versionMap).length,
     unpackedSize: latestSize,
     prevUnpackedSize: prevSize,
     sizeJumpRatio,
@@ -144,6 +159,7 @@ async function fetchPackage(packageName, useCache = true) {
     const encodedName = encodeURIComponent(packageName).replace('%40', '@');
     const data = await fetchWithRetry(`https://registry.npmjs.org/${encodedName}`);
     if (data) {
+      notFoundSet.delete(packageName);
       const minimized = minimizePackageData(data);
       if (useCache) {
         memoryCache.set(packageName, minimized);
@@ -151,6 +167,7 @@ async function fetchPackage(packageName, useCache = true) {
       }
       return minimized;
     }
+    if (data === null) notFoundSet.add(packageName);
     return data;
   } catch (error) { return null; }
 }
@@ -179,6 +196,7 @@ function isRegistryCacheFile(file) {
 
 function clearCache() {
   memoryCache.clear();
+  notFoundSet.clear();
   try {
     const dir = getCacheDir();
     if (fs.existsSync(dir)) {
@@ -220,6 +238,10 @@ async function fetchRawPackument(packageName) {
   }
 }
 
+function wasNotFound(packageName) {
+  return notFoundSet.has(packageName);
+}
+
 module.exports = {
   fetchPackage,
   fetchBatch,
@@ -227,5 +249,6 @@ module.exports = {
   getCacheStats,
   minimizePackageData,
   fetchRawPackument,
-  extractSupplyChainMetadata
+  extractSupplyChainMetadata,
+  wasNotFound
 };

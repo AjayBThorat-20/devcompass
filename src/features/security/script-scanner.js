@@ -217,6 +217,19 @@ function scanRegistrySignals(registryDataMap, { nowMs = Date.now() } = {}) {
         fix: `Inspect published files of ${name}@${data.version || 'latest'} before installing`
       });
     }
+
+    if (sc.provenanceDowngrade) {
+      warnings.push({
+        package: name,
+        version: data.version || 'latest',
+        type: 'provenance-downgrade',
+        severity: 'high',
+        hasProvenance: false,
+        description: `Provenance attestations disappeared in ${name}@${data.version || 'latest'} despite prior signed releases`,
+        risk: 'An unattested publish on a previously CI-provenanced package can indicate stolen maintainer tokens or manual tampering',
+        fix: `Verify why CI provenance stopped for ${name}@${data.version || 'latest'} before upgrading`
+      });
+    }
   }
 
   return warnings;
