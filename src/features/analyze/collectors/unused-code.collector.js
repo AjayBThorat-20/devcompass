@@ -20,10 +20,13 @@ async function collectUnusedCodeData(projectPath, options = {}) {
       includeEntryExports: Boolean(options.includeEntryExports),
       ignoreTests: Boolean(options.ignoreTests),
       useKnip: options.useKnip !== false,
-      includeAst: options.includeAst !== false
+      includeAst: options.includeAst !== false,
+      useCache: options.useCache !== false,
+      astCache: options.astCache || null
     });
 
     const issues = Array.isArray(report.issues) ? [...report.issues] : [];
+    if (report.astCache) issues.astCache = report.astCache;
     if (report.incomplete) {
       issues.incomplete = true;
       issues.incompleteReason = report.incompleteReason || 'Unused-code scan incomplete';

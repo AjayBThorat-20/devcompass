@@ -7,6 +7,8 @@
 
 const VALID_SPDX_ID_RE = /^(?:LicenseRef-[A-Za-z0-9.-]+|DocumentRef-[A-Za-z0-9.-]+:LicenseRef-[A-Za-z0-9.-]+|[A-Za-z0-9][A-Za-z0-9.-]*\+?)$/;
 const VALID_EXCEPTION_RE = /^[A-Za-z0-9][A-Za-z0-9.-]*$/;
+const MAX_SPDX_CACHE = 2000;
+const spdxAstCache = new Map();
 
 function isValidSpdxId(id) {
   return typeof id === 'string' && VALID_SPDX_ID_RE.test(id);
@@ -45,6 +47,10 @@ function parseSpdxExpression(expression) {
   if (typeof expression !== 'string') return null;
   const trimmed = expression.trim();
   if (!trimmed) return null;
+
+  if (spdxAstCache.has(trimmed)) {
+    return spdxAstCache.get(trimmed);
+  }
 
   const tokens = tokenizeSpdx(trimmed);
   if (tokens.length === 0) return null;
@@ -107,16 +113,23 @@ function parseSpdxExpression(expression) {
     return { type: 'license', id: tok.value, exception };
   }
 
+  let resultAst;
   try {
     const ast = parseOr();
     if (pos !== tokens.length) {
       throw new Error(`Unexpected trailing token "${tokens[pos].value}"`);
     }
-    return ast;
+    resultAst = ast;
   } catch {
     // Graceful fallback for malformed/non-SPDX strings like "SEE LICENSE IN LICENSE"
-    return { type: 'license', id: trimmed, exception: null, malformed: true };
+    resultAst = { type: 'license', id: trimmed, exception: null, malformed: true };
   }
+
+  if (spdxAstCache.size >= MAX_SPDX_CACHE) {
+    spdxAstCache.delete(spdxAstCache.keys().next().value);
+  }
+  spdxAstCache.set(trimmed, resultAst);
+  return resultAst;
 }
 
 function evaluateSpdxAst(ast, { onLicense, onAnd, onOr }) {

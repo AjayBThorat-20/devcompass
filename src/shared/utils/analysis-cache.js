@@ -5,6 +5,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { version } = require('../../../package.json');
 const { getCacheDir } = require('./devcompass-home');
+const { clearAstCaches } = require('./ast-cache');
 const logger = require('./logger').default;
 
 function projectHash(projectPath) {
@@ -66,18 +67,24 @@ function loadAnalysisCache(projectPath = process.cwd()) {
   }
 }
 
-// Used by `devcompass clean --cache`, which clears every project's analysis
-// cache from the shared home-directory location, not just the current one.
+// Used by `devcompass clean --cache`, which clears every project's analysis,
+// AST, and incremental caches from the shared home-directory location.
 function clearAllAnalysisCaches() {
   try {
     const dir = getCacheDir();
-    if (!fs.existsSync(dir)) return 0;
     let count = 0;
-    fs.readdirSync(dir).forEach(file => {
-      if (file.endsWith('-analysis-cache.json') || file.endsWith('-analysis-cache.json.tmp')) {
-        try { fs.unlinkSync(path.join(dir, file)); count++; } catch (error) { /* ignore */ }
-      }
-    });
+    if (fs.existsSync(dir)) {
+      fs.readdirSync(dir).forEach(file => {
+        if (file.endsWith('-analysis-cache.json') || file.endsWith('-analysis-cache.json.tmp')) {
+          try { fs.unlinkSync(path.join(dir, file)); count++; } catch (error) { /* ignore */ }
+        }
+      });
+    }
+    count += clearAstCaches();
+    try {
+      const { clearIncrementalCaches } = require('../../core/services/incremental-cache');
+      count += clearIncrementalCaches();
+    } catch { /* ignore */ }
     return count;
   } catch (error) { return 0; }
 }

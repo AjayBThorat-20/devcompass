@@ -190,8 +190,15 @@ async function fetchBatch(packageNames, useCache = true) {
 }
 
 function isRegistryCacheFile(file) {
-  // Keep shared analysis caches and CISA KEV cache intact when clearing registry packuments.
-  return file.endsWith('.json') && !file.endsWith('-analysis-cache.json') && file !== 'cisa-kev.json';
+  // Keep shared analysis/ast/incremental caches and CISA KEV cache intact when clearing registry packuments.
+  if (!file.endsWith('.json') || file.endsWith('-analysis-cache.json') || file === 'cisa-kev.json') {
+    return false;
+  }
+  try {
+    return fs.statSync(path.join(getCacheDir(), file)).isFile();
+  } catch {
+    return false;
+  }
 }
 
 function clearCache() {

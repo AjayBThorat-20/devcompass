@@ -691,9 +691,11 @@ function enrichIssuesWithReachability(issues, {
   packageJson = {},
   production = false,
   inspectNodeModules = true,
+  useCache = true,
+  astCache = null,
   sourceGraph = null
 } = {}) {
-  const sg = sourceGraph || buildSourceImportGraph(projectPath, { packageJson, production });
+  const sg = sourceGraph || buildSourceImportGraph(projectPath, { packageJson, production, useCache, astCache });
   const pkgCache = new Map();
 
   let vulnerabilitiesAnalyzed = 0;
@@ -746,6 +748,7 @@ function enrichIssuesWithReachability(issues, {
     functionReachableCount,
     unreachableCount,
     unknownCount,
+    astCache: sg.astCache || sg.stats?.astCache || null,
     sourceGraph: sg
   };
 }
@@ -779,7 +782,7 @@ async function analyzeReachability(projectPath = process.cwd(), options = {}) {
   }
 
   const graph = providedGraph || await loadDependencyGraph(root).catch(() => null);
-  const sourceGraph = buildSourceImportGraph(root, { packageJson: pkg, production });
+  const sourceGraph = buildSourceImportGraph(root, { packageJson: pkg, production, useCache });
   const pkgCache = new Map();
   const explicitSymbols = Array.isArray(symbols)
     ? symbols

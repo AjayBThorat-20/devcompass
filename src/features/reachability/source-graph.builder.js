@@ -7,6 +7,7 @@
 const fs = require('fs');
 const path = require('path');
 const oxc = require('oxc-parser');
+const { createAstProjectCache } = require('../../shared/utils/ast-cache');
 const {
   TEST_FILE_RE,
   buildLineStarts,
@@ -398,11 +399,41 @@ function analyzeSourceFileAst(fullPath, content, rootDir, workspaceByName) {
   };
 }
 
+function dehydrateAstAnalysis(rec) {
+  return {
+    localImports: rec.localImports,
+    packageUsages: (rec.packageUsages || []).map(u => ({
+      ...u,
+      namedImports: Array.from(u.namedImports || []),
+      accessedSymbols: Array.from(u.accessedSymbols || [])
+    })),
+    hasDynamicImport: Boolean(rec.hasDynamicImport)
+  };
+}
+
+function hydrateAstAnalysis(raw) {
+  return {
+    localImports: raw.localImports || [],
+    packageUsages: (raw.packageUsages || []).map(u => ({
+      ...u,
+      namedImports: new Set(u.namedImports || []),
+      accessedSymbols: new Set(u.accessedSymbols || [])
+    })),
+    hasDynamicImport: Boolean(raw.hasDynamicImport)
+  };
+}
+
 /**
  * Builds the project source import graph, tracking live entry-reachable files,
  * shortest entrypoint-to-file paths, external package imports, and call sites.
  */
-function buildSourceImportGraph(projectPath, { packageJson = null, production = false, ignoreTests = false } = {}) {
+function buildSourceImportGraph(projectPath, {
+  packageJson = null,
+  production = false,
+  ignoreTests = false,
+  useCache = true,
+  astCache = null
+} = {}) {
   const root = path.resolve(projectPath);
   let pkg = packageJson;
   if (!pkg) {
@@ -426,13 +457,28 @@ function buildSourceImportGraph(projectPath, { packageJson = null, production = 
     workspaceByName.set(ws.name, { ...ws, dir: wsDir, entryRelPath: resolved ? resolved.relPath : null });
   }
 
+  const workspaceExtraKey = Array.from(workspaceByName.entries())
+    .map(([k, v]) => `${k}=${v.entryRelPath || ''}`)
+    .sort()
+    .join(';');
+  const ownCache = !astCache;
+  const cacheSession = astCache || createAstProjectCache(root, { useCache });
+
   const files = new Map();
   const dynamicImportFiles = [];
 
   for (const file of sourceFiles) {
-    let content;
-    try { content = fs.readFileSync(file.fullPath, 'utf8'); } catch { continue; }
-    const analyzed = analyzeSourceFileAst(file.fullPath, content, root, workspaceByName);
+    const { value: analyzed } = cacheSession.getOrCompute(
+      'reachability',
+      file.relPath,
+      file.fullPath,
+      (content) => analyzeSourceFileAst(file.fullPath, content, root, workspaceByName),
+      {
+        dehydrate: dehydrateAstAnalysis,
+        hydrate: hydrateAstAnalysis,
+        extraKey: workspaceExtraKey
+      }
+    );
     if (!analyzed) continue;
     if (analyzed.hasDynamicImport) dynamicImportFiles.push(file.relPath);
     files.set(file.relPath, {
@@ -446,6 +492,7 @@ function buildSourceImportGraph(projectPath, { packageJson = null, production = 
       entryPath: null
     });
   }
+  if (ownCache) cacheSession.flush();
 
   const entries = discoverAstEntries(root, pkg, sourceFiles, { production });
   for (const ws of workspaceByName.values()) {
@@ -498,17 +545,20 @@ function buildSourceImportGraph(projectPath, { packageJson = null, production = 
     }
   }
 
+  const astCacheStats = cacheSession.getStats();
   return {
     projectPath: root,
     files,
     entries: Array.from(entries),
     dynamicImportFiles,
     usagesByPackage,
+    astCache: astCacheStats,
     stats: {
       filesScanned: files.size,
       entryFiles: entries.size,
       sourceEdges,
-      dynamicImportFiles: dynamicImportFiles.length
+      dynamicImportFiles: dynamicImportFiles.length,
+      astCache: astCacheStats
     }
   };
 }

@@ -194,11 +194,23 @@ function evaluatePolicy(issues, policy = {}) {
     const candidates = packages
       ? packages.filter(pkg => !onlyDirect || pkg.direct).map(pkg => ({ name: pkg.name, version: pkg.version, license: pkg.license }))
       : inScope.filter(issue => issue.type === 'license').map(issue => ({ name: issue.name, version: issue.version, license: issue.metadata?.license }));
+    const verdictCache = new Map();
     for (const candidate of candidates) {
-      const { status, expression } = classifyLicenseStatus(candidate.license);
-      const blockedMatch = licenses.length > 0 && isLicenseBlocked(candidate.license, licenses);
-      const invalidMatch = failOnInvalidLicense && status === 'invalid';
-      const unknownMatch = failOnUnknownLicense && status === 'unknown';
+      const cacheKey = typeof candidate.license === 'string'
+        ? `s:${candidate.license}`
+        : (candidate.license && typeof candidate.license === 'object' && typeof candidate.license.type === 'string'
+          ? `o:${candidate.license.type}`
+          : null);
+      let cachedVerdict = cacheKey ? verdictCache.get(cacheKey) : undefined;
+      if (!cachedVerdict) {
+        const { status, expression } = classifyLicenseStatus(candidate.license);
+        const blockedMatch = licenses.length > 0 && isLicenseBlocked(candidate.license, licenses);
+        const invalidMatch = failOnInvalidLicense && status === 'invalid';
+        const unknownMatch = failOnUnknownLicense && status === 'unknown';
+        cachedVerdict = { status, expression, blockedMatch, invalidMatch, unknownMatch };
+        if (cacheKey) verdictCache.set(cacheKey, cachedVerdict);
+      }
+      const { status, expression, blockedMatch, invalidMatch, unknownMatch } = cachedVerdict;
       if (!blockedMatch && !invalidMatch && !unknownMatch) continue;
       if (alreadyMatched.has(`${candidate.name}@${candidate.version}`)) continue;
       const policyReason = invalidMatch

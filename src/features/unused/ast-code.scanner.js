@@ -12,6 +12,7 @@ const fs = require('fs');
 const path = require('path');
 const { builtinModules } = require('module');
 const oxc = require('oxc-parser');
+const { createAstProjectCache } = require('../../shared/utils/ast-cache');
 
 const CODE_FILE_RE = /\.(?:js|jsx|mjs|cjs|ts|tsx|mts|cts)$/i;
 const DECLARATION_FILE_RE = /\.d\.(?:ts|mts|cts)$/i;
@@ -291,9 +292,9 @@ function collectIdentifierReferences(program) {
  * Finds unexported top-level functions, arrow/function expressions, and helper
  * classes that are never referenced anywhere in the file outside their own body.
  */
-function findUnusedFunctionsInFile(filePath, content, { includeUnderscore = false, relPath = null } = {}) {
+function findUnusedFunctionsInFile(filePath, content, { includeUnderscore = false, relPath = null, parsedAst = null } = {}) {
   if (!content || DECLARATION_FILE_RE.test(filePath)) return [];
-  const parsed = parseCodeAst(filePath, content);
+  const parsed = parsedAst || parseCodeAst(filePath, content);
   if (!parsed || !parsed.program || !Array.isArray(parsed.program.body)) return [];
 
   const lineStarts = buildLineStarts(content);
@@ -593,6 +594,49 @@ function discoverAstEntries(projectPath, packageJson, sourceFiles, { production 
   return entries;
 }
 
+function extractUnusedFileRecord(filePath, relPath, content, { includeFunctions = true } = {}) {
+  const parsed = parseCodeAst(filePath, content);
+  if (!parsed) return null;
+
+  const deadFns = includeFunctions
+    ? findUnusedFunctionsInFile(filePath, content, { relPath, parsedAst: parsed })
+    : [];
+
+  const esm = extractEsmMetadata(parsed, content);
+  const cjs = extractCjsMetadata(parsed, content);
+  const allExports = [...esm.exports];
+  const exportNamesSeen = new Set(allExports.map(e => e.name));
+  for (const ce of cjs.cjsExports) {
+    if (!exportNamesSeen.has(ce.name)) {
+      exportNamesSeen.add(ce.name);
+      allExports.push(ce);
+    }
+  }
+
+  const importSpecs = esm.imports.map(imp => ({
+    specifier: imp.specifier,
+    names: Array.from(imp.names || []),
+    line: imp.line,
+    col: imp.col
+  }));
+  for (const req of cjs.requires) {
+    const boundNames = cjs.importBindings.get(req.specifier) || new Set(['*']);
+    importSpecs.push({
+      specifier: req.specifier,
+      names: Array.from(boundNames),
+      line: req.line,
+      col: req.col
+    });
+  }
+
+  return {
+    deadFns,
+    exports: allExports,
+    types: esm.types,
+    importSpecs
+  };
+}
+
 /**
  * Full pure-AST dead-code scan powered by `oxc-parser` (used as fallback when
  * Knip fails or is disabled, and merged for unexported dead functions).
@@ -603,7 +647,9 @@ function scanAstUnusedCode(projectPath, {
   includeEntryExports = false,
   ignoreTests = false,
   includeFunctions = true,
-  functionsOnly = false
+  functionsOnly = false,
+  useCache = true,
+  astCache = null
 } = {}) {
   const root = path.resolve(projectPath);
   let pkg = packageJson;
@@ -617,20 +663,23 @@ function scanAstUnusedCode(projectPath, {
   }
 
   const sourceFiles = collectSourceFiles(root, { production, ignoreTests: functionsOnly ? ignoreTests : false });
+  const ownCache = !astCache;
+  const cacheSession = astCache || createAstProjectCache(root, { useCache });
   const functions = [];
 
-  if (includeFunctions || functionsOnly) {
+  if (functionsOnly) {
     for (const file of sourceFiles) {
       if (ignoreTests && TEST_FILE_RE.test(file.relPath)) continue;
-      let content;
-      try { content = fs.readFileSync(file.fullPath, 'utf8'); } catch { continue; }
-      const deadFns = findUnusedFunctionsInFile(file.fullPath, content, { relPath: file.relPath });
-      functions.push(...deadFns);
+      const { value: deadFns } = cacheSession.getOrCompute(
+        'unused-fn',
+        file.relPath,
+        file.fullPath,
+        (content) => findUnusedFunctionsInFile(file.fullPath, content, { relPath: file.relPath })
+      );
+      if (Array.isArray(deadFns)) functions.push(...deadFns);
     }
-  }
-
-  if (functionsOnly) {
-    return { functions };
+    if (ownCache) cacheSession.flush();
+    return { functions, astCache: cacheSession.getStats() };
   }
 
   const fileRecords = new Map();
@@ -646,32 +695,24 @@ function scanAstUnusedCode(projectPath, {
   const unresolved = [];
   const seenUnlisted = new Set();
   const seenUnresolved = new Set();
+  const fnFlagKey = includeFunctions ? 'fn:1' : 'fn:0';
 
   for (const file of sourceFiles) {
-    let content;
-    try { content = fs.readFileSync(file.fullPath, 'utf8'); } catch { continue; }
-    const parsed = parseCodeAst(file.fullPath, content);
-    if (!parsed) continue;
+    const { value: extracted } = cacheSession.getOrCompute(
+      'unused-full',
+      file.relPath,
+      file.fullPath,
+      (content) => extractUnusedFileRecord(file.fullPath, file.relPath, content, { includeFunctions }),
+      { extraKey: fnFlagKey }
+    );
+    if (!extracted) continue;
 
-    const esm = extractEsmMetadata(parsed, content);
-    const cjs = extractCjsMetadata(parsed, content);
-    const allExports = [...esm.exports];
-    const exportNamesSeen = new Set(allExports.map(e => e.name));
-    for (const ce of cjs.cjsExports) {
-      if (!exportNamesSeen.has(ce.name)) {
-        exportNamesSeen.add(ce.name);
-        allExports.push(ce);
-      }
-    }
-
-    const importSpecs = [...esm.imports];
-    for (const req of cjs.requires) {
-      const boundNames = cjs.importBindings.get(req.specifier) || new Set(['*']);
-      importSpecs.push({ specifier: req.specifier, names: boundNames, line: req.line, col: req.col });
+    if (includeFunctions && !(ignoreTests && TEST_FILE_RE.test(file.relPath))) {
+      functions.push(...(extracted.deadFns || []));
     }
 
     const localDeps = [];
-    for (const imp of importSpecs) {
+    for (const imp of extracted.importSpecs || []) {
       if (imp.specifier.startsWith('.')) {
         const resolved = resolveRelativeTarget(file.fullPath, imp.specifier, root);
         if (!resolved) {
@@ -684,7 +725,7 @@ function scanAstUnusedCode(projectPath, {
         }
         localDeps.push(resolved.relPath);
         const targetSet = importedSymbolsByTarget.get(resolved.relPath) || new Set();
-        for (const sym of imp.names) targetSet.add(sym);
+        for (const sym of (imp.names || [])) targetSet.add(sym);
         importedSymbolsByTarget.set(resolved.relPath, targetSet);
       } else {
         const pkgName = packageNameFromSpecifier(imp.specifier);
@@ -700,11 +741,12 @@ function scanAstUnusedCode(projectPath, {
 
     fileRecords.set(file.relPath, {
       relPath: file.relPath,
-      exports: allExports,
-      types: esm.types,
+      exports: extracted.exports || [],
+      types: extracted.types || [],
       localDeps
     });
   }
+  if (ownCache) cacheSession.flush();
 
   const entries = discoverAstEntries(root, pkg, sourceFiles, { production });
   const visited = new Set();
@@ -758,7 +800,8 @@ function scanAstUnusedCode(projectPath, {
     unlisted,
     unresolved,
     enumMembers: [],
-    duplicates: []
+    duplicates: [],
+    astCache: cacheSession.getStats()
   };
 }
 

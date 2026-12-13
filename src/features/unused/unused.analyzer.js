@@ -341,6 +341,8 @@ async function analyzeUnusedCode(projectPath = process.cwd(), options = {}) {
     maxUnused = null,
     strict = false,
     failOnIncomplete = false,
+    useCache = true,
+    astCache = null,
     runKnip = runKnipAnalysis
   } = options;
 
@@ -393,7 +395,9 @@ async function analyzeUnusedCode(projectPath = process.cwd(), options = {}) {
         includeEntryExports,
         ignoreTests,
         includeFunctions: includeAst,
-        functionsOnly: Boolean(knipResults)
+        functionsOnly: Boolean(knipResults),
+        useCache,
+        astCache
       });
     } catch (error) {
       logger.debug('AST unused code scan failed:', error.message);
@@ -511,6 +515,7 @@ async function analyzeUnusedCode(projectPath = process.cwd(), options = {}) {
     incompleteReason,
     durationMs: Date.now() - start,
     selectedTypes: Array.from(selectedTypes),
+    ...(astResults?.astCache ? { astCache: astResults.astCache } : {}),
     summary,
     ...reportData
   };
