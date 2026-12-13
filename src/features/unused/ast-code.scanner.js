@@ -765,9 +765,16 @@ function scanAstUnusedCode(projectPath, {
 module.exports = {
   CODE_FILE_RE,
   TEST_FILE_RE,
+  DECLARATION_FILE_RE,
   buildLineStarts,
   offsetToLineCol,
+  collectPatternBindingNames,
+  collectStatementBindingNames,
+  parseCodeAst,
   collectSourceFiles,
+  resolveRelativeTarget,
+  packageNameFromSpecifier,
+  discoverAstEntries,
   findUnusedFunctionsInFile,
   scanAstUnusedCode
 };

@@ -1,0 +1,329 @@
+{
+  "version": "1.0.0",
+  "advisories": {
+    "GHSA-35jh-r3h4-6jhm": {
+      "package": "lodash",
+      "symbols": ["template"],
+      "subpaths": ["template"],
+      "exhaustivelyScoped": true,
+      "summary": "Command injection via lodash.template"
+    },
+    "CVE-2021-23337": {
+      "package": "lodash",
+      "symbols": ["template"],
+      "subpaths": ["template"],
+      "exhaustivelyScoped": true,
+      "summary": "Command injection via lodash.template"
+    },
+    "GHSA-p6mc-m468-83gw": {
+      "package": "lodash",
+      "symbols": ["zipObjectDeep"],
+      "subpaths": ["zipObjectDeep"],
+      "exhaustivelyScoped": true,
+      "summary": "Prototype pollution in lodash.zipObjectDeep"
+    },
+    "CVE-2020-8203": {
+      "package": "lodash",
+      "symbols": ["zipObjectDeep"],
+      "subpaths": ["zipObjectDeep"],
+      "exhaustivelyScoped": true,
+      "summary": "Prototype pollution in lodash.zipObjectDeep"
+    },
+    "GHSA-29mw-wpgm-hmr9": {
+      "package": "lodash",
+      "symbols": ["trim", "trimEnd"],
+      "subpaths": ["trim", "trimEnd"],
+      "exhaustivelyScoped": true,
+      "summary": "ReDoS in lodash.trim and lodash.trimEnd"
+    },
+    "CVE-2020-28500": {
+      "package": "lodash",
+      "symbols": ["trim", "trimEnd"],
+      "subpaths": ["trim", "trimEnd"],
+      "exhaustivelyScoped": true,
+      "summary": "ReDoS in lodash.trim and lodash.trimEnd"
+    },
+    "GHSA-jf85-cpcp-j695": {
+      "package": "lodash",
+      "symbols": ["defaultsDeep"],
+      "subpaths": ["defaultsDeep"],
+      "exhaustivelyScoped": true,
+      "summary": "Prototype pollution in lodash.defaultsDeep"
+    },
+    "CVE-2019-10744": {
+      "package": "lodash",
+      "symbols": ["defaultsDeep"],
+      "subpaths": ["defaultsDeep"],
+      "exhaustivelyScoped": true,
+      "summary": "Prototype pollution in lodash.defaultsDeep"
+    },
+    "GHSA-fvqr-27wr-82fm": {
+      "package": "lodash",
+      "symbols": ["merge", "mergeWith", "defaultsDeep", "set", "setWith"],
+      "subpaths": ["merge", "mergeWith", "defaultsDeep", "set", "setWith"],
+      "exhaustivelyScoped": true,
+      "summary": "Prototype pollution in lodash object merge/set helpers"
+    },
+    "GHSA-x5rq-j2xg-h7qm": {
+      "package": "lodash",
+      "symbols": ["merge", "mergeWith", "defaultsDeep"],
+      "subpaths": ["merge", "mergeWith", "defaultsDeep"],
+      "exhaustivelyScoped": true,
+      "summary": "Prototype pollution in lodash merge/defaultsDeep"
+    },
+    "CVE-2018-16487": {
+      "package": "lodash",
+      "symbols": ["merge", "mergeWith", "defaultsDeep"],
+      "subpaths": ["merge", "mergeWith", "defaultsDeep"],
+      "exhaustivelyScoped": true,
+      "summary": "Prototype pollution in lodash merge/defaultsDeep"
+    },
+    "CVE-2018-3721": {
+      "package": "lodash",
+      "symbols": ["merge", "mergeWith", "defaultsDeep"],
+      "subpaths": ["merge", "mergeWith", "defaultsDeep"],
+      "exhaustivelyScoped": true,
+      "summary": "Prototype pollution in lodash"
+    },
+    "GHSA-cf4h-3jhx-xvhq": {
+      "package": "underscore",
+      "symbols": ["template"],
+      "subpaths": ["modules/template"],
+      "exhaustivelyScoped": true,
+      "summary": "Arbitrary code execution in underscore.template"
+    },
+    "CVE-2021-23358": {
+      "package": "underscore",
+      "symbols": ["template"],
+      "subpaths": ["modules/template"],
+      "exhaustivelyScoped": true,
+      "summary": "Arbitrary code execution in underscore.template"
+    },
+    "GHSA-8j8c-7jfh-h6hx": {
+      "package": "js-yaml",
+      "symbols": ["load", "loadAll"],
+      "exhaustivelyScoped": true,
+      "summary": "Code execution / DoS in js-yaml load/loadAll"
+    },
+    "CVE-2019-1010266": {
+      "package": "js-yaml",
+      "symbols": ["load", "loadAll"],
+      "exhaustivelyScoped": true,
+      "summary": "Denial of Service in js-yaml load/loadAll"
+    },
+    "GHSA-2pr6-76vf-7546": {
+      "package": "js-yaml",
+      "symbols": ["load", "loadAll"],
+      "exhaustivelyScoped": true,
+      "summary": "Unsafe YAML parsing in load/loadAll"
+    },
+    "GHSA-qwph-4952-7xr6": {
+      "package": "jsonwebtoken",
+      "symbols": ["verify"],
+      "exhaustivelyScoped": true,
+      "summary": "Insecure key retrieval in jsonwebtoken.verify"
+    },
+    "CVE-2022-23540": {
+      "package": "jsonwebtoken",
+      "symbols": ["verify"],
+      "exhaustivelyScoped": true,
+      "summary": "Signature verification bypass in jsonwebtoken.verify"
+    },
+    "GHSA-8cf7-32gw-wr33": {
+      "package": "jsonwebtoken",
+      "symbols": ["verify"],
+      "exhaustivelyScoped": true,
+      "summary": "Algorithm verification issue in jsonwebtoken.verify"
+    },
+    "CVE-2022-23541": {
+      "package": "jsonwebtoken",
+      "symbols": ["verify"],
+      "exhaustivelyScoped": true,
+      "summary": "Misconfigured key validation in jsonwebtoken.verify"
+    },
+    "GHSA-hjrf-2m68-5959": {
+      "package": "jsonwebtoken",
+      "symbols": ["verify"],
+      "exhaustivelyScoped": true,
+      "summary": "Arbitrary file read via secretOrPublicKey in jsonwebtoken.verify"
+    },
+    "CVE-2022-23529": {
+      "package": "jsonwebtoken",
+      "symbols": ["verify"],
+      "exhaustivelyScoped": true,
+      "summary": "Unrestricted key handling in jsonwebtoken.verify"
+    },
+    "GHSA-hrpp-h998-j3pp": {
+      "package": "qs",
+      "symbols": ["parse"],
+      "subpaths": ["lib/parse"],
+      "exhaustivelyScoped": true,
+      "summary": "Prototype pollution / DoS in qs.parse"
+    },
+    "CVE-2022-24999": {
+      "package": "qs",
+      "symbols": ["parse"],
+      "subpaths": ["lib/parse"],
+      "exhaustivelyScoped": true,
+      "summary": "Prototype pollution in qs.parse"
+    },
+    "GHSA-6rw7-vpxm-498p": {
+      "package": "qs",
+      "symbols": ["parse"],
+      "subpaths": ["lib/parse"],
+      "exhaustivelyScoped": true,
+      "summary": "Array limit bypass in qs.parse"
+    },
+    "CVE-2024-40643": {
+      "package": "qs",
+      "symbols": ["parse"],
+      "subpaths": ["lib/parse"],
+      "exhaustivelyScoped": true,
+      "summary": "Array limit bypass in qs.parse"
+    },
+    "GHSA-phwq-j96m-2c2q": {
+      "package": "ejs",
+      "symbols": ["render", "renderFile", "compile"],
+      "exhaustivelyScoped": true,
+      "summary": "Server-side template injection in ejs render/compile"
+    },
+    "CVE-2022-29078": {
+      "package": "ejs",
+      "symbols": ["render", "renderFile", "compile"],
+      "exhaustivelyScoped": true,
+      "summary": "Server-side template injection in ejs"
+    },
+    "GHSA-f2jv-r9rf-7988": {
+      "package": "handlebars",
+      "symbols": ["compile", "precompile", "template"],
+      "exhaustivelyScoped": true,
+      "summary": "Prototype pollution in handlebars compile"
+    },
+    "CVE-2021-23369": {
+      "package": "handlebars",
+      "symbols": ["compile", "precompile", "template"],
+      "exhaustivelyScoped": true,
+      "summary": "Prototype pollution in handlebars"
+    },
+    "GHSA-r628-mhmh-8hwv": {
+      "package": "tar",
+      "symbols": ["x", "extract", "t", "list", "unpack"],
+      "exhaustivelyScoped": true,
+      "summary": "Arbitrary file creation in tar extract"
+    },
+    "CVE-2021-37701": {
+      "package": "tar",
+      "symbols": ["x", "extract", "t", "list", "unpack"],
+      "exhaustivelyScoped": true,
+      "summary": "Arbitrary file creation in tar"
+    },
+    "GHSA-c2qf-rxjj-qqgw": {
+      "package": "semver",
+      "symbols": ["Range", "satisfies", "validRange", "maxSatisfying", "minSatisfying", "minVersion"],
+      "exhaustivelyScoped": false,
+      "summary": "ReDoS in semver range parsing"
+    },
+    "CVE-2022-25883": {
+      "package": "semver",
+      "symbols": ["Range", "satisfies", "validRange", "maxSatisfying", "minSatisfying", "minVersion"],
+      "exhaustivelyScoped": false,
+      "summary": "ReDoS in semver"
+    },
+    "GHSA-wf5p-g6vw-rhxx": {
+      "package": "axios",
+      "symbols": ["request", "get", "post", "put", "delete", "create", "default"],
+      "exhaustivelyScoped": false,
+      "summary": "Cross-site request forgery / SSRF in axios"
+    },
+    "GHSA-jr5f-v2jv-69x6": {
+      "package": "axios",
+      "symbols": ["request", "get", "post", "put", "delete", "create", "default"],
+      "exhaustivelyScoped": false,
+      "summary": "SSRF / credential leak via absolute URL in axios"
+    },
+    "GHSA-5v2h-r2cx-5xgj": {
+      "package": "marked",
+      "symbols": ["parse", "marked", "Lexer", "inlineLexer"],
+      "exhaustivelyScoped": false,
+      "summary": "ReDoS in marked inline lexer"
+    },
+    "GHSA-rrrm-qjm4-v8hf": {
+      "package": "marked",
+      "symbols": ["parse", "marked", "Lexer"],
+      "exhaustivelyScoped": false,
+      "summary": "ReDoS in marked block/inline rules"
+    },
+    "GHSA-3h5v-q93c-6h6q": {
+      "package": "ws",
+      "symbols": ["WebSocketServer", "Server", "default"],
+      "exhaustivelyScoped": false,
+      "summary": "DoS when handling excessive HTTP headers in ws"
+    },
+    "CVE-2024-37890": {
+      "package": "ws",
+      "symbols": ["WebSocketServer", "Server", "default"],
+      "exhaustivelyScoped": false,
+      "summary": "DoS in ws server upgrade handling"
+    },
+    "GHSA-7fh5-64p2-3v2j": {
+      "package": "postcss",
+      "symbols": ["parse", "default"],
+      "exhaustivelyScoped": false,
+      "summary": "PostCSS line return parsing error"
+    },
+    "GHSA-xvch-5gv4-984h": {
+      "package": "minimist",
+      "symbols": ["default"],
+      "exhaustivelyScoped": false,
+      "summary": "Prototype pollution in minimist"
+    },
+    "GHSA-vh95-rmgr-6w4m": {
+      "package": "minimist",
+      "symbols": ["default"],
+      "exhaustivelyScoped": false,
+      "summary": "Prototype pollution in minimist"
+    }
+  },
+  "packages": {
+    "lodash": {
+      "symbols": ["template", "zipObjectDeep", "defaultsDeep", "merge", "mergeWith", "set", "setWith", "trim", "trimEnd"],
+      "exhaustivelyScoped": false
+    },
+    "lodash-es": {
+      "symbols": ["template", "zipObjectDeep", "defaultsDeep", "merge", "mergeWith", "set", "setWith", "trim", "trimEnd"],
+      "exhaustivelyScoped": false
+    },
+    "lodash.template": {
+      "symbols": ["default"],
+      "exhaustivelyScoped": false
+    },
+    "qs": {
+      "symbols": ["parse"],
+      "exhaustivelyScoped": false
+    },
+    "js-yaml": {
+      "symbols": ["load", "loadAll"],
+      "exhaustivelyScoped": false
+    },
+    "jsonwebtoken": {
+      "symbols": ["verify", "decode"],
+      "exhaustivelyScoped": false
+    },
+    "validator": {
+      "symbols": ["isURL", "isEmail", "trim", "rtrim"],
+      "exhaustivelyScoped": false
+    },
+    "serialize-javascript": {
+      "symbols": ["default"],
+      "exhaustivelyScoped": false
+    },
+    "glob-parent": {
+      "symbols": ["default"],
+      "exhaustivelyScoped": false
+    },
+    "path-parse": {
+      "symbols": ["default", "posix", "win32"],
+      "exhaustivelyScoped": false
+    }
+  }
+}

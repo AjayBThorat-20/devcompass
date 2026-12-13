@@ -136,7 +136,36 @@ class OSVClient {
       references: vuln.references || [],
       aliases: vuln.aliases || [],
       affected: vuln.affected || [],
+      vulnerableImports: this.extractVulnerableImports(vuln),
       fixedVersions: this.extractFixedVersions(vuln)
+    };
+  }
+
+  extractVulnerableImports(vuln) {
+    const symbols = new Set();
+    const paths = new Set();
+    for (const affected of vuln.affected || []) {
+      const imports = affected?.ecosystem_specific?.imports;
+      if (Array.isArray(imports)) {
+        for (const imp of imports) {
+          if (imp?.path && typeof imp.path === 'string') paths.add(imp.path);
+          if (Array.isArray(imp?.symbols)) {
+            imp.symbols.forEach(s => { if (s && typeof s === 'string') symbols.add(s); });
+          }
+        }
+      }
+      const ecoFuncs = affected?.ecosystem_specific?.functions || affected?.database_specific?.functions;
+      if (Array.isArray(ecoFuncs)) {
+        ecoFuncs.forEach(fn => { if (fn && typeof fn === 'string') symbols.add(fn); });
+      }
+    }
+    const dbFuncs = vuln.database_specific?.functions;
+    if (Array.isArray(dbFuncs)) {
+      dbFuncs.forEach(fn => { if (fn && typeof fn === 'string') symbols.add(fn); });
+    }
+    return {
+      symbols: Array.from(symbols),
+      paths: Array.from(paths)
     };
   }
 

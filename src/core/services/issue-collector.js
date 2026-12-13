@@ -37,7 +37,9 @@ class IssueCollector {
           cvss: vuln.cvss || vuln.score,
           references: vuln.references,
           knownExploited: !!vuln.knownExploited,
-          epssScore: vuln.epssScore ?? null
+          epssScore: vuln.epssScore ?? null,
+          ...(Array.isArray(vuln.vulnerableSymbols) && vuln.vulnerableSymbols.length > 0 ? { vulnerableSymbols: vuln.vulnerableSymbols } : {}),
+          ...(Array.isArray(vuln.vulnerablePaths) && vuln.vulnerablePaths.length > 0 ? { vulnerablePaths: vuln.vulnerablePaths } : {})
         }
       });
     });
@@ -493,6 +495,16 @@ class IssueCollector {
       risk += ` (${advisoryIdList.length} advisories: ${advisoryIdList.slice(0, 5).join(', ')}${advisoryIdList.length > 5 ? ', ...' : ''})`;
     }
 
+    const mergedMetadata = { ...(cveEntry ? cveEntry.metadata : (best.metadata || {})) };
+    const mergedSymbols = new Set(Array.isArray(mergedMetadata.vulnerableSymbols) ? mergedMetadata.vulnerableSymbols : []);
+    const mergedPaths = new Set(Array.isArray(mergedMetadata.vulnerablePaths) ? mergedMetadata.vulnerablePaths : []);
+    entries.forEach(e => {
+      (e.metadata?.vulnerableSymbols || []).forEach(s => mergedSymbols.add(s));
+      (e.metadata?.vulnerablePaths || []).forEach(p => mergedPaths.add(p));
+    });
+    if (mergedSymbols.size > 0) mergedMetadata.vulnerableSymbols = Array.from(mergedSymbols);
+    if (mergedPaths.size > 0) mergedMetadata.vulnerablePaths = Array.from(mergedPaths);
+
     return this.finalizeEntry({
       name,
       version,
@@ -510,7 +522,7 @@ class IssueCollector {
       // non-breaking.
       safeFix: this.isSafeUpdate({ version, fixVersion: extractUpdateFixVersion(preferredFix) }),
       source: sourceList.join('+') || 'Security',
-      metadata: cveEntry ? cveEntry.metadata : (best.metadata || {})
+      metadata: mergedMetadata
     });
   }
 

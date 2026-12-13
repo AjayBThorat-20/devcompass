@@ -66,6 +66,8 @@ function collapsePerPackage(vulns) {
     const key = `${pkgName}@${installedVersion || 'unknown'}`;
     const cvss = vuln.cvssScore || vuln.cvss || 0;
     const vulnFixVersion = resolveNearestFix(vuln.fixedVersions, installedVersion);
+    const vulnSymbols = Array.isArray(vuln.vulnerableImports?.symbols) ? vuln.vulnerableImports.symbols : [];
+    const vulnPaths = Array.isArray(vuln.vulnerableImports?.paths) ? vuln.vulnerableImports.paths : [];
 
     if (!byPackage.has(key)) {
       byPackage.set(key, {
@@ -82,7 +84,9 @@ function collapsePerPackage(vulns) {
         // EPSS score among them, since that's the real exploitation risk
         // this package carries.
         knownExploited: !!vuln.knownExploited,
-        epssScore: typeof vuln.epssScore === 'number' ? vuln.epssScore : null
+        epssScore: typeof vuln.epssScore === 'number' ? vuln.epssScore : null,
+        vulnerableSymbols: [...vulnSymbols],
+        vulnerablePaths: [...vulnPaths]
       });
       continue;
     }
@@ -90,6 +94,8 @@ function collapsePerPackage(vulns) {
     const existing = byPackage.get(key);
     if (vuln.id) existing.ids.push(vuln.id);
     if (vuln.knownExploited) existing.knownExploited = true;
+    vulnSymbols.forEach(s => { if (!existing.vulnerableSymbols.includes(s)) existing.vulnerableSymbols.push(s); });
+    vulnPaths.forEach(p => { if (!existing.vulnerablePaths.includes(p)) existing.vulnerablePaths.push(p); });
     if (typeof vuln.epssScore === 'number' && (existing.epssScore === null || vuln.epssScore > existing.epssScore)) {
       existing.epssScore = vuln.epssScore;
     }
@@ -132,7 +138,9 @@ function collapsePerPackage(vulns) {
     advisoryCount: entry.ids.length,
     fixVersion: entry.fixVersion,
     knownExploited: entry.knownExploited,
-    epssScore: entry.epssScore
+    epssScore: entry.epssScore,
+    ...(entry.vulnerableSymbols.length > 0 ? { vulnerableSymbols: entry.vulnerableSymbols } : {}),
+    ...(entry.vulnerablePaths.length > 0 ? { vulnerablePaths: entry.vulnerablePaths } : {})
   }));
 }
 
