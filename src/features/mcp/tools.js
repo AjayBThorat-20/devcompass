@@ -1,0 +1,331 @@
+// src/features/mcp/tools.js
+//
+// MCP tool & resource handlers backed directly by DevCompass's core engine.
+// All console/stdout writes emitted by underlying analyzers/loggers during an
+// MCP tool call are silenced cleanly so the stdio JSON-RPC stream on stdout is
+// never corrupted.
+
+const fs = require('fs');
+const path = require('path');
+const { runAnalyze } = require('../analyze');
+const { loadDependencyGraph } = require('../../core/graph');
+const { why } = require('../../core/graph/why');
+const { createFixPlan, selectActions } = require('../fix/planners/fix.planner');
+const { loadProjectConfig } = require('../../core/config/project-config');
+const { loadBaseline } = require('../../core/services/baseline');
+const { checkPackagesBeforeInstall } = require('../preinstall/preinstall.checker');
+
+const SCHEMA_DIR = path.resolve(__dirname, '../../../schema');
+
+const TOOL_DEFINITIONS = [
+  {
+    name: 'devcompass_check_package',
+    description: 'Pre-install security, supply-chain, and license audit for candidate npm packages BEFORE installing (detects non-existent slopsquatting packages, typosquats, OSV CVEs + KEV/EPSS, install scripts, provenance, maintainer handoffs, and license policy violations).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        packages: {
+          type: 'array',
+          items: { type: 'string' },
+          minItems: 1,
+          description: 'Package names or version specs to inspect (e.g. ["express@^4.18.0", "lodash@4.17.15"]).'
+        },
+        projectPath: { type: 'string', description: 'Project directory for devcompass.config.json policy lookup.' },
+        strict: { type: 'boolean', description: 'Treat warnings as blocking (exitCode: 1).' },
+        failOn: { type: 'string', enum: ['critical', 'high', 'medium', 'low', 'kev'] },
+        failOnLicenses: { type: 'array', items: { type: 'string' } },
+        failOnUnknownLicense: { type: 'boolean' },
+        failOnInvalidLicense: { type: 'boolean' },
+        failOnIncomplete: { type: 'boolean' },
+        offline: { type: 'boolean' },
+        noCache: { type: 'boolean' }
+      },
+      required: ['packages']
+    }
+  },
+  {
+    name: 'devcompass_analyze',
+    description: 'Audit an existing JavaScript/Node.js project across lockfiles and workspaces for OSV CVEs, CISA KEV/EPSS, supply-chain signals, SPDX license risks, outdated updates, and unused dependencies.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectPath: { type: 'string', description: 'Project directory containing package.json.' },
+        offline: { type: 'boolean', description: 'Run offline-only checks (cve/registry skipped).' },
+        noCache: { type: 'boolean' },
+        onlyDirect: { type: 'boolean' },
+        includeEcosystem: { type: 'boolean' },
+        failOn: { type: 'string', enum: ['critical', 'high', 'medium', 'low', 'kev'] },
+        failOnLicenses: { type: 'array', items: { type: 'string' } },
+        failOnUnknownLicense: { type: 'boolean' },
+        failOnInvalidLicense: { type: 'boolean' },
+        failOnIncomplete: { type: 'boolean' },
+        baseline: { type: 'boolean' }
+      }
+    }
+  },
+  {
+    name: 'devcompass_why',
+    description: 'Trace every installed copy of a package and all dependency paths from the project root lockfile.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        packageName: { type: 'string', description: 'Target package name to trace (e.g. "qs").' },
+        projectPath: { type: 'string', description: 'Project directory.' }
+      },
+      required: ['packageName']
+    }
+  },
+  {
+    name: 'devcompass_fix_plan',
+    description: 'Preview safe, moderate, risky, and manual/override remediation actions without modifying files.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectPath: { type: 'string', description: 'Project directory.' },
+        mode: { type: 'string', enum: ['safe', 'moderate', 'all'] },
+        includeOverrides: { type: 'boolean' },
+        removeUnused: { type: 'boolean' },
+        offline: { type: 'boolean' }
+      }
+    }
+  },
+  {
+    name: 'devcompass_check_config',
+    description: 'Inspect and validate a project devcompass.config.json policy and .devcompass-baseline.json status.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectPath: { type: 'string', description: 'Project directory.' }
+      }
+    }
+  }
+];
+
+const RESOURCE_DEFINITIONS = [
+  {
+    uri: 'devcompass://schema/analysis-result-v1',
+    name: 'DevCompass Analysis Result Schema (v1)',
+    description: 'JSON Schema for `devcompass analyze --json` output.',
+    mimeType: 'application/json'
+  },
+  {
+    uri: 'devcompass://schema/config-v1',
+    name: 'DevCompass Project Config Schema (v1)',
+    description: 'JSON Schema for `devcompass.config.json`.',
+    mimeType: 'application/json'
+  }
+];
+
+let silenceDepth = 0;
+let savedConsole = null;
+let savedStdoutWrite = null;
+
+async function withSuppressedStdout(fn) {
+  if (silenceDepth === 0) {
+    savedConsole = { log: console.log, info: console.info, warn: console.warn };
+    savedStdoutWrite = process.stdout.write;
+    console.log = () => {};
+    console.info = () => {};
+    console.warn = () => {};
+    process.stdout.write = (chunk, encoding, cb) => {
+      if (typeof encoding === 'function') encoding();
+      else if (typeof cb === 'function') cb();
+      return true;
+    };
+  }
+  silenceDepth++;
+  try {
+    return await fn();
+  } finally {
+    silenceDepth--;
+    if (silenceDepth === 0) {
+      console.log = savedConsole.log;
+      console.info = savedConsole.info;
+      console.warn = savedConsole.warn;
+      process.stdout.write = savedStdoutWrite;
+      savedConsole = null;
+      savedStdoutWrite = null;
+    }
+  }
+}
+
+function summarizeCheckText(report) {
+  const lines = report.results.map(r => {
+    const ver = r.version ? `@${r.version}` : '';
+    const detail = r.findings.length > 0 ? r.findings.map(f => `[${f.severity}] ${f.message}`).join('; ') : 'clean';
+    return `- ${r.verdict.toUpperCase()} ${r.package}${ver}: ${detail}`;
+  });
+  return [
+    `Pre-install verdict: ${report.verdict.toUpperCase()} (exitCode: ${report.exitCode})`,
+    ...lines
+  ].join('\n');
+}
+
+function summarizeAnalyzeText(res) {
+  const issues = res.issues || [];
+  const top = issues.slice(0, 10).map(i => `- [${i.severity}] ${i.name}@${i.version || 'unknown'} (${i.type}): ${i.message}`);
+  return [
+    `Project: ${res.metadata?.projectInfo || 'unknown'} | Health Score: ${res.healthScore}/10 | Findings: ${issues.length} | Exit Code: ${res.exitCode}`,
+    ...(res.metadata?.incomplete ? ['Scan status: INCOMPLETE'] : []),
+    ...top
+  ].join('\n');
+}
+
+async function handleToolCall(name, args = {}) {
+  const projectPath = args.projectPath ? path.resolve(args.projectPath) : process.cwd();
+
+  if (name === 'devcompass_check_package') {
+    if (!Array.isArray(args.packages) || args.packages.length === 0) {
+      throw new Error('Argument "packages" must be a non-empty array of npm package specs');
+    }
+    const report = await checkPackagesBeforeInstall(args.packages, {
+      projectPath,
+      strict: !!args.strict,
+      failOn: args.failOn || null,
+      failOnLicenses: Array.isArray(args.failOnLicenses) ? args.failOnLicenses : null,
+      failOnUnknownLicense: typeof args.failOnUnknownLicense === 'boolean' ? args.failOnUnknownLicense : null,
+      failOnInvalidLicense: typeof args.failOnInvalidLicense === 'boolean' ? args.failOnInvalidLicense : null,
+      failOnIncomplete: !!args.failOnIncomplete,
+      offline: !!args.offline,
+      useCache: !args.noCache
+    });
+    return {
+      content: [{ type: 'text', text: `${summarizeCheckText(report)}\n\n${JSON.stringify(report, null, 2)}` }],
+      structuredContent: report
+    };
+  }
+
+  if (name === 'devcompass_analyze') {
+    const res = await runAnalyze({
+      projectPath,
+      mode: 'silent',
+      silent: true,
+      json: false,
+      saveHistory: false,
+      offline: !!args.offline,
+      noCache: !!args.noCache,
+      onlyDirect: !!args.onlyDirect,
+      includeEcosystem: !!args.includeEcosystem,
+      failOn: args.failOn || null,
+      failOnLicenses: Array.isArray(args.failOnLicenses) ? args.failOnLicenses : null,
+      failOnUnknownLicense: typeof args.failOnUnknownLicense === 'boolean' ? args.failOnUnknownLicense : null,
+      failOnInvalidLicense: typeof args.failOnInvalidLicense === 'boolean' ? args.failOnInvalidLicense : null,
+      failOnIncomplete: !!args.failOnIncomplete,
+      baseline: !!args.baseline
+    });
+    return {
+      content: [{ type: 'text', text: `${summarizeAnalyzeText(res)}\n\n${JSON.stringify(res, null, 2)}` }],
+      structuredContent: res
+    };
+  }
+
+  if (name === 'devcompass_why') {
+    if (!args.packageName || typeof args.packageName !== 'string') {
+      throw new Error('Argument "packageName" must be a non-empty string');
+    }
+    const graph = await loadDependencyGraph(projectPath);
+    if (!graph || graph.incomplete) {
+      const payload = { package: args.packageName, incomplete: true, reason: graph?.incompleteReason || 'No usable lockfile graph found', matches: [] };
+      return {
+        content: [{ type: 'text', text: `Graph unavailable (${payload.reason})\n${JSON.stringify(payload, null, 2)}` }],
+        structuredContent: payload
+      };
+    }
+    const entries = why(graph, args.packageName).map(({ node, paths }) => ({
+      id: node.id,
+      version: node.version,
+      direct: node.direct,
+      dev: node.dev,
+      optional: node.optional,
+      paths
+    }));
+    const payload = { package: args.packageName, incomplete: false, matches: entries };
+    const summary = entries.length === 0
+      ? `${args.packageName} is not installed in ${projectPath}`
+      : entries.map(m => `${m.id} (${m.paths.length} path(s)): ${m.paths.map(p => p.join(' -> ')).join(' | ')}`).join('\n');
+    return {
+      content: [{ type: 'text', text: `${summary}\n\n${JSON.stringify(payload, null, 2)}` }],
+      structuredContent: payload
+    };
+  }
+
+  if (name === 'devcompass_fix_plan') {
+    const mode = args.mode || 'safe';
+    const includeOverrides = !!args.includeOverrides;
+    const removeUnused = !!args.removeUnused;
+    const analysis = await runAnalyze({
+      projectPath,
+      mode: 'silent',
+      silent: true,
+      json: false,
+      saveHistory: false,
+      offline: !!args.offline
+    });
+    const pkg = JSON.parse(fs.readFileSync(path.join(projectPath, 'package.json'), 'utf8'));
+    const directDependencies = new Set(Object.keys({ ...pkg.dependencies, ...pkg.devDependencies, ...pkg.optionalDependencies }));
+    let directPackageIds = null;
+    const graph = await loadDependencyGraph(projectPath).catch(() => null);
+    if (graph && !graph.incomplete && graph.nodes instanceof Map) {
+      directPackageIds = new Set(Array.from(graph.nodes.values()).filter(n => n.direct).map(n => n.id));
+    }
+    const plan = createFixPlan(analysis.issues || [], { directDependencies, directPackageIds, includeOverrides, removeUnused });
+    const selected = selectActions(plan, mode, { includeOverrides, removeUnused });
+    const payload = { mode, healthScore: analysis.healthScore, summary: plan.summary, selected, plan };
+    return {
+      content: [{ type: 'text', text: `Fix plan (${mode}): ${selected.length} action(s) selected out of ${plan.summary.totalIssues} finding(s).\n\n${JSON.stringify(payload, null, 2)}` }],
+      structuredContent: payload
+    };
+  }
+
+  if (name === 'devcompass_check_config') {
+    const config = loadProjectConfig(projectPath);
+    const baseline = loadBaseline(projectPath);
+    const payload = {
+      projectPath,
+      configFound: Boolean(config.path),
+      config,
+      baseline: baseline ? { savedAt: baseline.savedAt, findingsCount: baseline.findings?.length || 0 } : null
+    };
+    return {
+      content: [{ type: 'text', text: JSON.stringify(payload, null, 2) }],
+      structuredContent: payload
+    };
+  }
+
+  const err = new Error(`Unknown tool: ${name}`);
+  err.code = -32602;
+  throw err;
+}
+
+async function callTool(name, args = {}, { suppressStdout = true } = {}) {
+  if (!suppressStdout) return handleToolCall(name, args);
+  return withSuppressedStdout(() => handleToolCall(name, args));
+}
+
+function readResource(uri) {
+  const map = {
+    'devcompass://schema/analysis-result-v1': path.join(SCHEMA_DIR, 'analysis-result-v1.json'),
+    'devcompass://schema/config-v1': path.join(SCHEMA_DIR, 'config-v1.json')
+  };
+  const filePath = map[uri];
+  if (!filePath || !fs.existsSync(filePath)) {
+    const err = new Error(`Resource not found: ${uri}`);
+    err.code = -32002;
+    throw err;
+  }
+  return {
+    contents: [{
+      uri,
+      mimeType: 'application/json',
+      text: fs.readFileSync(filePath, 'utf8')
+    }]
+  };
+}
+
+module.exports = {
+  TOOL_DEFINITIONS,
+  RESOURCE_DEFINITIONS,
+  callTool,
+  readResource,
+  withSuppressedStdout
+};
