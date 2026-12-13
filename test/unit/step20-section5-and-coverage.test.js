@@ -150,7 +150,8 @@ describe('Step 20: Section 5 remediation, TypeScript AST, SPDX edges, benchmark 
       assert.equal(passedRescan.value.securityVerified, true);
       assert.equal(passedRescan.value.remediationCheck.resolvedCount, 1);
 
-      // 3. Rescan CVE check incomplete (e.g. offline) -> never claims securityVerified: true
+      // 3. Rescan CVE check incomplete (e.g. offline) -> never claims securityVerified: true or verified: true
+      process.exitCode = origExitCode;
       let call3 = 0;
       const incompleteRescan = await captureConsole(() => runFix({
         projectPath: dir,
@@ -163,7 +164,12 @@ describe('Step 20: Section 5 remediation, TypeScript AST, SPDX edges, benchmark 
         executorOverride: makeExecutor(),
         verifyRunner: async () => ({ passed: true, code: 0 })
       }));
+      assert.equal(incompleteRescan.value.status, 'security_verification_incomplete');
+      assert.equal(incompleteRescan.value.verified, false);
+      assert.equal(incompleteRescan.value.applicationVerified, true);
       assert.equal(incompleteRescan.value.securityVerified, false);
+      assert.equal(incompleteRescan.value.exitCode, 2);
+      assert.equal(process.exitCode, 2);
       assert.equal(incompleteRescan.value.remediationCheck.incomplete, true);
     } finally {
       process.exitCode = origExitCode;

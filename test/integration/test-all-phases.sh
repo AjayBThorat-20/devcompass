@@ -3,6 +3,8 @@
 # DevCompass - Comprehensive Test Suite
 # Tests all fixes from Phases 1-4
 
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/isolate-home.sh"
+
 echo "╔════════════════════════════════════════════════════════════╗"
 echo "║  DevCompass - Comprehensive Test Suite             ║"
 echo "║  Testing Phases 1-4 (55 files)                            ║"
@@ -394,12 +396,19 @@ get_snapshot_count() {
     echo "${count:-0}"
 }
 SNAPSHOT_COUNT_BEFORE=$(get_snapshot_count)
-devcompass analyze > /dev/null 2>&1 || true
-SNAPSHOT_COUNT_AFTER=$(get_snapshot_count)
-if [ "$SNAPSHOT_COUNT_AFTER" -gt "$SNAPSHOT_COUNT_BEFORE" ]; then
-    test_result "Snapshot persistence ($SNAPSHOT_COUNT_BEFORE → $SNAPSHOT_COUNT_AFTER)"
+devcompass analyze > /dev/null 2>&1
+ANALYZE_EXIT=$?
+if [ "$ANALYZE_EXIT" -ne 0 ] && [ "$ANALYZE_EXIT" -ne 1 ]; then
+    false
+    test_result "Snapshot persistence (analyze exited unexpectedly with $ANALYZE_EXIT)"
 else
-    test_result "Snapshot persistence failed"
+    SNAPSHOT_COUNT_AFTER=$(get_snapshot_count)
+    if [ "$SNAPSHOT_COUNT_AFTER" -gt "$SNAPSHOT_COUNT_BEFORE" ]; then
+        test_result "Snapshot persistence ($SNAPSHOT_COUNT_BEFORE → $SNAPSHOT_COUNT_AFTER)"
+    else
+        false
+        test_result "Snapshot persistence failed"
+    fi
 fi
 
 # Integration Test 3: Cache Effectiveness

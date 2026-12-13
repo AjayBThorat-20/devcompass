@@ -3,6 +3,8 @@
 # DevCompass - Stress Test Suite
 # Tests system limits and edge cases
 
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/isolate-home.sh"
+
 echo "╔════════════════════════════════════════════════════════════╗"
 echo "║  DevCompass - Stress Test Suite                    ║"
 echo "╚════════════════════════════════════════════════════════════╝"

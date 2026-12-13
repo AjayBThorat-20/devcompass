@@ -110,16 +110,8 @@ jobs:
 
   integration-smoke:
     runs-on: ubuntu-latest
-    # The unit-test job above is fast and fully deterministic; this one drives
-    # the real CLI (linked globally, same as an end user) against the 5 test
-    # fixture projects in test/, hitting live OSV/npm-registry/GitHub APIs the
-    # same way `devcompass analyze`/`fix`/`graph` do in production. That's
-    # exactly the kind of integration bug unit tests can't catch (e.g. an OSV
-    # response-shape assumption that's only wrong against the real API), but
-    # it also means this job can fail for reasons that have nothing to do with
-    # this repo's code — a transient GitHub/OSV rate limit or outage. It's
-    # informational rather than a merge gate for that reason.
-    continue-on-error: true
+    # Drives the real globally-linked CLI against the 5 fixture projects in test/
+    # using an isolated DEVCOMPASS_HOME and failing on any smoke-suite regression.
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:

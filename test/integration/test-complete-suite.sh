@@ -8,6 +8,7 @@
 set -e
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$SCRIPT_DIR/isolate-home.sh"
 
 echo "╔════════════════════════════════════════════════════════════╗"
 echo "║  DevCompass - Complete Test Suite                          ║"
