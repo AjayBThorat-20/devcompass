@@ -20,9 +20,11 @@ const SCANNABLE_EXTS = new Set(['.js', '.cjs', '.mjs']);
 const CREDENTIAL_PATTERN = /(?:\.ssh\/(?:id_rsa|id_ed25519|authorized_keys|known_hosts)|\.aws\/credentials|\.npmrc\b|\.kube\/config|\.docker\/config\.json|\b(?:NPM_TOKEN|AWS_SECRET_ACCESS_KEY|GITHUB_TOKEN|GH_TOKEN|SLACK_BOT_TOKEN|DISCORD_TOKEN|PRIVATE_KEY)\b)/;
 const OUTBOUND_NET_PATTERN = /(?:\bfetch\s*\(|(?:https?|require\(['"]https?['"]\))\.(?:get|request)\s*\(|net\.(?:connect|createConnection)\s*\(|dgram\.createSocket\s*\(|new\s+WebSocket\s*\(|dns\.(?:resolve|lookup)[A-Za-z]*\s*\(|\b(?:curl|wget|Invoke-WebRequest)\b)/;
 const DOWNLOAD_PATTERN = /(?:\bfetch\s*\(|(?:https?|require\(['"]https?['"]\))\.(?:get|request)\s*\(|\b(?:curl|wget|Invoke-WebRequest)\b)/;
-const SHELL_EXEC_PATTERN = /(?:child_process|\b(?:exec|execSync|execFile|execFileSync|spawn|spawnSync)\s*\(|\b(?:bash|sh|zsh)\s+-c\b|powershell(?:\.exe)?\s+-(?:e|enc|encodedcommand)\b|cmd(?:\.exe)?\s+\/c\b)/;
-const DYNAMIC_EVAL_PATTERN = /(?:\beval\s*\(|new\s+Function\s*\(|\bFunction\s*\(|vm\.runIn(?:New|This)?Context\s*\()/;
+const SHELL_EXEC_PATTERN = /(?:child_process|\b(?:bash|sh|zsh)\s+-c\b|powershell(?:\.exe)?\s+-(?:e|enc|encodedcommand)\b|cmd(?:\.exe)?\s+\/c\b)/;
+const DYNAMIC_EVAL_PATTERN = /(?:(?:^|[^.\w$])eval\s*\(|new\s+Function\s*\(|vm\.runIn(?:New|This)?Context\s*\()/;
 const BASE64_DECODE_PATTERN = /(?:Buffer\.from\([^)]*['"]base64['"]|\batob\s*\()/;
+const CONSECUTIVE_HEX_ESCAPE = /(?:\\x[0-9a-fA-F]{2}){4,}/;
+const CONSECUTIVE_UNI_ESCAPE = /(?:\\u[0-9a-fA-F]{4}){4,}/;
 const OBFUSCATOR_ID_PATTERN = /\b_0x[a-f0-9]{4,}\b/;
 const KNOWN_EXFIL_ENDPOINTS = /(?:discord(?:app)?\.com\/api\/webhooks\/|api\.telegram\.org\/bot|webhook\.site\/|oastify\.com\b|burpcollaborator\.net\b|interact\.sh\b)/i;
 const PUBLIC_IP_URL_PATTERN = /\bhttps?:\/\/(?!127\.0\.0\.1\b|0\.0\.0\.0\b|10\.\d+\.\d+\.\d+\b|192\.168\.\d+\.\d+\b|172\.(?:1[6-9]|2\d|3[01])\.\d+\.\d+\b)\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?(?:\/|['"`\s])/;
@@ -108,9 +110,9 @@ function analyzeSourceCode(code, { filePath = 'index.js', isInstallEntry = false
     });
   }
 
-  const hexCount = countPatternMatches(code, /\\x[0-9a-fA-F]{2}/, 15);
-  const uniCount = countPatternMatches(code, /\\u[0-9a-fA-F]{4}/, 15);
-  const hasObfuscator = hexCount >= 12 || uniCount >= 12 || OBFUSCATOR_ID_PATTERN.test(code);
+  const hexCount = countPatternMatches(code, CONSECUTIVE_HEX_ESCAPE, 5);
+  const uniCount = countPatternMatches(code, CONSECUTIVE_UNI_ESCAPE, 5);
+  const hasObfuscator = hexCount >= 2 || uniCount >= 2 || OBFUSCATOR_ID_PATTERN.test(code);
   const hasBase64Exec = BASE64_DECODE_PATTERN.test(code) && (DYNAMIC_EVAL_PATTERN.test(code) || hasShell);
   const hasObfuscatedExec = hasObfuscator && (DYNAMIC_EVAL_PATTERN.test(code) || hasShell || hasOutboundNet);
 

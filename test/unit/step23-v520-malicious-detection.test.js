@@ -202,6 +202,13 @@ describe('Step 23: v5.2.0 Advanced malicious package detection', () => {
     // Clean HTTP client & dotenv usage must NOT trigger false positives
     assert.deepEqual(analyzeSourceCode('const token = process.env.PORT;\nexport async function getData() { return fetch("https://api.example.com"); }', { filePath: 'index.js' }), []);
 
+    // RegExp.prototype.exec + RFC hex ranges / base64 source-map helpers must NOT trigger false positives
+    assert.deepEqual(analyzeSourceCode([
+      "const re = /[\x00-\x20\x21-\x2f\x3a-\x40\x5b-\x60\x7b-\x7f]/;",
+      "const m = re.exec('hello');",
+      "const sm = Buffer.from('eyJ2ZXJzaW9uIjozfQ==', 'base64').toString();"
+    ].join('\n'), { filePath: 'parser.js' }), []);
+
     // Compound credential theft + outbound fetch triggers CRITICAL
     const exfilHits = analyzeSourceCode([
       "const fs = require('fs');",
