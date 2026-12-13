@@ -18,6 +18,10 @@ const { createIssueCollector } = require('../src/core/services/issue-collector')
 const { renderSarifOutput } = require('../src/features/analyze/renderers/sarif.renderer');
 const { buildCycloneDxBom } = require('../src/features/analyze/renderers/cyclonedx.renderer');
 const { buildSpdxBom } = require('../src/features/analyze/renderers/spdx.renderer');
+const { buildSourceImportGraph } = require('../src/features/reachability/source-graph.builder');
+const { runAnalyze } = require('../src/features/analyze');
+const cacheManager = require('../src/features/cve/cache.manager');
+const cveDb = require('../src/features/cve/database');
 
 function measureMs(label, fn) {
   const start = process.hrtime.bigint();
@@ -75,11 +79,30 @@ function buildSyntheticFixture(dir, nodeCount = 2000) {
     lockfileVersion: 3,
     packages
   }));
+
+  fs.mkdirSync(path.join(dir, 'src'), { recursive: true });
+  const srcImports = [];
+  for (let i = 0; i < 100; i++) {
+    const depPkg = `pkg-${i % Math.max(1, topCount)}`;
+    fs.writeFileSync(
+      path.join(dir, 'src', `mod-${i}.js`),
+      `const p = require('${depPkg}');\nexports.fn${i} = (x) => p ? x + ${i} : x;\n`
+    );
+    srcImports.push(`const m${i} = require('./mod-${i}');`);
+  }
+  fs.writeFileSync(
+    path.join(dir, 'src', 'index.js'),
+    `${srcImports.join('\n')}\nmodule.exports = { run: () => m0.fn0(1) };\n`
+  );
 }
 
 async function runBenchmark({ nodeCount = 2000 } = {}) {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'devcompass-bench-'));
+  const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'devcompass-bench-home-'));
+  const prevHome = process.env.DEVCOMPASS_HOME;
+  process.env.DEVCOMPASS_HOME = tmpHome;
   try {
+    cveDb.close();
     buildSyntheticFixture(tmpDir, nodeCount);
 
     const graphStep = await measureAsyncMs(`loadDependencyGraph(${nodeCount} nodes)`, () => loadDependencyGraph(tmpDir));
@@ -135,6 +158,32 @@ async function runBenchmark({ nodeCount = 2000 } = {}) {
       projectVersion: '1.0.0'
     }, { graph }));
 
+    const cacheEntries = Array.from(graph.nodes.values()).map(n => ({
+      package: n.name,
+      version: n.version,
+      vulnerabilities: []
+    }));
+    const cveCacheSetStep = measureMs(`cveCache.setMany(${cacheEntries.length} pkgs)`, () => cacheManager.setMany(cacheEntries));
+    const cveCacheGetStep = measureMs(`cveCache.getMany(${cacheEntries.length} pkgs)`, () => cacheManager.getMany(cacheEntries));
+
+    const astColdStep = await measureAsyncMs('buildSourceImportGraph(101 files cold)', () => buildSourceImportGraph(tmpDir));
+    const astWarmStep = await measureAsyncMs('buildSourceImportGraph(101 files warm)', () => buildSourceImportGraph(tmpDir));
+
+    const incColdStep = await measureAsyncMs('analyze(--incremental offline cold)', () => runAnalyze({
+      projectPath: tmpDir,
+      offline: true,
+      incremental: true,
+      silent: true,
+      saveHistory: false
+    }));
+    const incWarmStep = await measureAsyncMs('analyze(--incremental offline warm)', () => runAnalyze({
+      projectPath: tmpDir,
+      offline: true,
+      incremental: true,
+      silent: true,
+      saveHistory: false
+    }));
+
     return {
       nodeVersion: process.version,
       platform: `${process.platform}-${process.arch}`,
@@ -146,11 +195,21 @@ async function runBenchmark({ nodeCount = 2000 } = {}) {
         { name: policyStep.label, ms: policyStep.ms },
         { name: sarifStep.label, ms: sarifStep.ms },
         { name: cdxStep.label, ms: cdxStep.ms },
-        { name: spdxStep.label, ms: spdxStep.ms }
+        { name: spdxStep.label, ms: spdxStep.ms },
+        { name: cveCacheSetStep.label, ms: cveCacheSetStep.ms },
+        { name: cveCacheGetStep.label, ms: cveCacheGetStep.ms },
+        { name: astColdStep.label, ms: astColdStep.ms },
+        { name: astWarmStep.label, ms: astWarmStep.ms },
+        { name: incColdStep.label, ms: incColdStep.ms },
+        { name: incWarmStep.label, ms: incWarmStep.ms }
       ]
     };
   } finally {
+    cveDb.close();
+    if (prevHome === undefined) delete process.env.DEVCOMPASS_HOME;
+    else process.env.DEVCOMPASS_HOME = prevHome;
     fs.rmSync(tmpDir, { recursive: true, force: true });
+    fs.rmSync(tmpHome, { recursive: true, force: true });
   }
 }
 
