@@ -54,6 +54,7 @@ src/core/
   models/issue.model.js     canonical Issue class + factory/validator
   services/
     baseline.js            differential triage baseline storage (.devcompass-baseline.json)
+    incremental-cache.js   incremental dependency/source fingerprinting, lockfile diff & collector reuse
     policy-gate.js         CI policy evaluation (--fail-on, `--fail-on-license`, exit codes)
     issue-collector.js      merges/dedupes raw collector output into Issue[]
     issue-context.js        enriches issues with direct/devOnly/buildOnly/optional/unused scope, `why` chains & overrides
@@ -71,7 +72,7 @@ schema/                     JSON schemas: config-v1.json, analysis-result-v1.jso
 
 src/shared/
   utils/            http-client (built-in fetch), logger, backup-manager/-restorer,
-                     encryption, output-manager, analysis-cache, file-cache,
+                     encryption, output-manager, analysis-cache, ast-cache, file-cache,
                      rate-limiter, semver-validator, circuit-breaker, run-npm,
                      process-manager, constants, ...
   services/registry-client.js   npm registry HTTP client (LRU + disk cache, retry/backoff, supply-chain metadata)

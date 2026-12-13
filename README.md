@@ -122,7 +122,7 @@ devcompass analyze --unused-code              # include dead files/exports/funct
 
 `--fail-on <critical|high|medium|low|kev>` exits 1 when a finding at or above that severity exists — the recommended way to gate CI, since it targets a specific kind of finding rather than an aggregate score. Add `--reachable-only` to ignore statically proven unreachable CVEs (`not-imported` / `function-not-reached`), `--fail-on-license <SPDX-ids>` (e.g. `GPL-3.0,AGPL-3.0`), `--fail-on-unknown-license`, or `--fail-on-invalid-license` to enforce strict license compliance, or `--baseline` (after `devcompass baseline save`) so an existing project can adopt a gate without fixing every pre-existing finding first. `--format <sarif|markdown|json|cyclonedx|sbom|spdx>` (or `--json`) provides CI-ready output for GitHub security alerts, PR summaries, or CycloneDX 1.5 (+ VEX) / SPDX 2.3 SBOM export; `--no-cache` bypasses `~/.devcompass/cache`; `--offline` runs local-only checks; `--ci --threshold <score>` (the older health-score gate) still works too. Or use the official [`action.yml`](action.yml): `uses: AjayBThorat-20/devcompass@v5` with `fail-on: high` (and `pr-comment: 'true'` for sticky PR comments).
 
-A project-level `devcompass.config.json` can set the same `failOn` policy, strict `policy` flags (`failOnUnknownLicense`, `failOnInvalidLicense`, `reachableOnly`), an `ignore` list (each entry needs a `reason`), and per-check toggles — see the [docs](https://devcompass.ajaythorat.com) for the schema.
+A project-level `devcompass.config.json` can set the same `failOn` policy, strict `policy` flags (`failOnUnknownLicense`, `failOnInvalidLicense`, `reachableOnly`), incremental cache defaults (`cache: { incremental, ttlSeconds }`), an `ignore` list (each entry needs a `reason`), and per-check toggles — see the [docs](https://devcompass.ajaythorat.com) for the schema. For faster repeat CI/local scans, pass `devcompass analyze --incremental` (or `--cache-ttl <seconds>`) to reuse unchanged dependency/source collectors, diff lockfile changes cleanly, and hit the per-file `oxc-parser` AST cache (`--no-incremental` forces a full collector run).
 
 ## Fix issues
 
@@ -187,14 +187,14 @@ const policy = evaluatePolicy(result.issues, { failOn: 'high', reachableOnly: tr
 ## Testing & Verification
 
 ```bash
-npm run lint             # zero-dependency syntax, JSON, LF, and safety checks (238 JS, 10 JSON)
-npm run test:coverage    # 441 unit tests via node:test + c8 (--lines 85 gate; ~91.3% line coverage)
+npm run lint             # zero-dependency syntax, JSON, LF, and safety checks (241 JS, 10 JSON)
+npm run test:coverage    # 447 unit tests via node:test + c8 (--lines 85 gate; 91.56% line coverage)
 npm run test:aggressive  # 22 fuzzing, policy-gate, SARIF/SBOM, traversal, and concurrency checks
-npm run benchmark        # reproducible 2,000-node offline benchmark (scripts/benchmark.js)
+npm run benchmark        # reproducible 2,000-node offline, AST cache, SQLite batch & incremental benchmarks
 ```
 
-Measured offline benchmark (`npm run benchmark`, Node `v24.23.0`, `linux-x64`, 2,000 nodes / 3,949 edges):
-`loadDependencyGraph`: 23.69 ms · `why` (100 queries): 14.95 ms · `evaluatePolicy` (2,000 SPDX checks): 14.92 ms · SARIF 2.1.0 (50 findings): 7.46 ms · CycloneDX 1.5 (2,000 nodes): 10.65 ms · SPDX 2.3 (2,000 nodes): 6.37 ms.
+Measured offline benchmark (`npm run benchmark`, Node `v24.23.0`, `linux-x64`, 2,000 nodes / 3,949 edges, 101 source files):
+`loadDependencyGraph`: 21.84 ms · `why` (100 queries): 18.06 ms · `evaluatePolicy` (2,000 SPDX checks): 2.35 ms · SARIF 2.1.0 (50 findings): 4.65 ms · CycloneDX 1.5 (2,000 nodes): 7.18 ms · SPDX 2.3 (2,000 nodes): 8.9 ms · SQLite CVE cache (`getMany` 2,000 pkgs): 0.38 ms · `buildSourceImportGraph` (101 files cold → warm): 55.75 ms → 2.07 ms · `analyze --incremental` (2,000 nodes cold → warm): 504.17 ms → 17.1 ms.
 
 ## Documentation
 

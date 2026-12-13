@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Versions before 4.0.0: see [docs/archive/CHANGELOG-1.x-3.x.md](docs/archive/CHANGELOG-1.x-3.x.md).
 
+## [5.5.0] - 2026-12-14
+
+### Added
+
+- **Incremental scanning & lockfile dependency diffing (`src/core/services/incremental-cache.js`, `analyze --incremental` / `--no-incremental` / `--cache-ttl <seconds>`)**: computes independent cryptographic dependency (`package.json`, workspace manifests, active lockfile, `devcompass.config.json`, `node_modules` markers) and source-tree fingerprints plus lockfile graph snapshots under `~/.devcompass/cache/incremental/`. When `--incremental` (or `devcompass.config.json` `cache.incremental`) is enabled, unchanged dependency collectors and complete source collectors are reused within TTL without repeating lockfile parses, Knip runs, or registry/OSV traffic — while source-only edits re-run source checks only, dependency updates diff added/updated/removed packages so CVE scans query only changed `name@version` targets, and failed/partial collector states are never reused.
+- **Content-addressed per-file AST cache (`src/shared/utils/ast-cache.js`)**: persists `oxc-parser` AST analysis summaries (`reachability` import/call graphs and `unused` dead-function/export metadata) under `~/.devcompass/cache/ast/` keyed by `relPath`, file `size` + `mtimeMs` + SHA-256 content digest, and workspace config — eliminating redundant file reads and double AST parses inside `scanAstUnusedCode` (`--no-cache` bypasses all caches; `devcompass clean --cache` cleans `ast/` and `incremental/` stores too).
+- **Schema, MCP, Action & TypeScript integration**: added `cache: { incremental, ttlSeconds }` validation in `src/core/config/project-config.js` + `schema/config-v1.json`, `incremental` and `cacheTtlSeconds` inputs on `devcompass_analyze` (plus `noCache` on `devcompass_reachability` / `devcompass_unused_code`) in `src/features/mcp/tools.js`, `incremental` / `cache-ttl` inputs in `action.yml`, and `incremental` / `astCache` declarations in `types/index.d.ts`.
+
+### Changed & Optimized
+
+- **Batch SQLite CVE caching (`src/features/cve/cache.manager.js`, `vulnerability-checker.js`)**: replaced per-package `SELECT` and auto-committed `INSERT` loops with `getMany()` and single-transaction `setMany()`, cutting 2,000-package cache reads to `0.38 ms` and writes to `44.08 ms`.
+- **SPDX AST & verdict memoization (`src/core/utils/spdx.js`, `src/core/services/policy-gate.js`)**: bounded AST LRU cache + per-run license verdict caching cuts 2,000-package `evaluatePolicy()` runtime from ~`14.9 ms` to `2.35 ms`.
+- **Measured benchmarks (`scripts/benchmark.js`, Node `v24.23.0`, `linux-x64`, 2,000 nodes / 101 source files)**: `buildSourceImportGraph` `55.75 ms` (cold) → `2.07 ms` (warm AST cache); offline `analyze --incremental` `504.17 ms` (cold) → `17.1 ms` (warm).
+
+### Verified
+
+- Added `test/unit/step26-v550-incremental.test.js` and updated `step20-section5-and-coverage.test.js` (`447` unit tests passing across `22` suites with `91.56%` line coverage, `22` aggressive contract checks, and `241` JS / `10` JSON lint checks).
+
 ## [5.4.1] - 2026-12-13
 
 ### Fixed
