@@ -3,6 +3,8 @@
 const dynamicSecurity = require('../quality/dynamic-security.service');
 const registryClient = require('../../shared/services/registry-client');
 const { scanInstallScripts, scanManifestSources, scanRegistrySignals } = require('./script-scanner');
+const { scanPackageSources } = require('./source-scanner');
+const { detectDependencyConfusionRisk } = require('./slopsquatting.detector');
 const logger = require('../../shared/utils/logger').default;
 
 const TRUSTED_PACKAGES = new Set([
@@ -31,7 +33,8 @@ function isNonBreakingFix(fixAvailable) {
 function collectLocalSupplyChainWarnings(projectPath, dependencies = {}, packageJson = null, graph = null) {
   const manifestSourceWarnings = scanManifestSources(packageJson || { dependencies });
   const installScriptWarnings = scanInstallScripts(projectPath, graph, dependencies);
-  return [...manifestSourceWarnings, ...installScriptWarnings];
+  const { findings: sourceFindings } = scanPackageSources(projectPath, graph, dependencies);
+  return [...manifestSourceWarnings, ...installScriptWarnings, ...sourceFindings];
 }
 
 async function analyzeSupplyChain(projectPath, dependencies = {}, options = {}) {
@@ -42,6 +45,7 @@ async function analyzeSupplyChain(projectPath, dependencies = {}, options = {}) 
     : [];
   const installScriptWarnings = localWarnings.filter(w => w.type === 'suspicious-script');
   const manifestSourceWarnings = localWarnings.filter(w => w.type === 'unpinned-source');
+  const maliciousSourceWarnings = localWarnings.filter(w => w.type === 'malicious-source');
   const emptyResult = {
     warnings: localWarnings,
     total: localWarnings.length,
@@ -50,8 +54,11 @@ async function analyzeSupplyChain(projectPath, dependencies = {}, options = {}) 
       vulnerabilities: 0,
       suspiciousScripts: installScriptWarnings.length,
       unpinnedSources: manifestSourceWarnings.length,
+      maliciousSources: maliciousSourceWarnings.length,
       maintainerTransfers: 0,
       sizeJumps: 0,
+      provenanceDowngrades: 0,
+      hallucinatedPackages: 0,
       provenanceVerified: 0
     }
   };
@@ -73,10 +80,30 @@ async function analyzeSupplyChain(projectPath, dependencies = {}, options = {}) 
     }
 
     if (pkgRegistryMap instanceof Map && pkgRegistryMap.size > 0) {
-      for (const pkgMeta of pkgRegistryMap.values()) {
-        if (pkgMeta?.supplyChain?.hasProvenance) provenanceVerified++;
+      for (const [pkgName, pkgMeta] of pkgRegistryMap.entries()) {
+        const sc = pkgMeta?.supplyChain;
+        if (sc?.hasProvenance) provenanceVerified++;
+        const confusion = detectDependencyConfusionRisk(pkgName, {
+          existsOnRegistry: true,
+          declaredRepoUrl: sc?.repositoryUrl || null,
+          hasProvenance: !!sc?.hasProvenance
+        });
+        if (confusion) warnings.push(confusion);
       }
       warnings.push(...scanRegistrySignals(pkgRegistryMap));
+    }
+
+    for (const pkg of packages) {
+      if (typeof registryClient.wasNotFound === 'function' && registryClient.wasNotFound(pkg)) {
+        warnings.push({
+          package: pkg,
+          type: 'hallucinated-package',
+          severity: 'critical',
+          description: `Declared dependency "${pkg}" does not exist on the npm registry (404) — possible LLM hallucination / slopsquatting target`,
+          risk: 'Non-existent packages can be claimed by attackers or fail builds unpredictably',
+          fix: `Verify spelling or remove "${pkg}" from package.json`
+        });
+      }
     }
 
     // A one-character name match is only reported when npm's download
@@ -137,8 +164,11 @@ async function analyzeSupplyChain(projectPath, dependencies = {}, options = {}) 
         vulnerabilities: auditResult.summary?.total || 0,
         suspiciousScripts: installScriptWarnings.length,
         unpinnedSources: manifestSourceWarnings.length,
+        maliciousSources: maliciousSourceWarnings.length,
         maintainerTransfers: warnings.filter(w => w.type === 'maintainer-transfer').length,
         sizeJumps: warnings.filter(w => w.type === 'tarball-size-jump').length,
+        provenanceDowngrades: warnings.filter(w => w.type === 'provenance-downgrade').length,
+        hallucinatedPackages: warnings.filter(w => w.type === 'hallucinated-package' || w.type === 'dependency-confusion').length,
         provenanceVerified,
         critical: auditResult.summary?.critical || 0,
         high: auditResult.summary?.high || 0
