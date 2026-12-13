@@ -1,7 +1,7 @@
 {
   "name": "devcompass",
-  "version": "5.0.2",
-  "description": "CLI and GitHub Action for npm, pnpm, yarn, and bun dependency security (OSV/KEV/EPSS), SBOM & SARIF export, license risks, unused packages, and verified auto-fix.",
+  "version": "5.1.0",
+  "description": "CLI, MCP server, and GitHub Action for pre-install package screening plus npm, pnpm, yarn, and bun dependency security (OSV/KEV/EPSS), SBOM & SARIF export, license risks, unused packages, and verified auto-fix.",
   "bin": {
     "devcompass": "bin/devcompass.js"
   },
@@ -56,6 +56,10 @@
     "outdated",
     "supply-chain-security",
     "dependency-graph",
+    "mcp",
+    "mcp-server",
+    "preinstall-security",
+    "slopsquatting",
     "github-actions",
     "cli",
     "ci",

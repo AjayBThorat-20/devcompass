@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Versions before 4.0.0: see [docs/archive/CHANGELOG-1.x-3.x.md](docs/archive/CHANGELOG-1.x-3.x.md).
 
+## [5.1.0] - 2026-12-13
+
+### Added
+
+- **Pre-install package protection** (`devcompass check <packages...>` / alias `preinstall`, `src/features/preinstall/`): screens candidate npm specs before `npm install` writes `node_modules` or runs lifecycle scripts — detecting missing 404 packages (slopsquatting hints via `fetchRawPackument`), malicious `preinstall`/`install`/`postinstall`/`prepare` scripts, unpinned `http://` / `git://` URLs, OSV vulnerabilities enriched with CISA KEV & FIRST EPSS, download-verified typosquatting, maintainer transfers, unpacked tarball size spikes, missing npm `dist.attestations` provenance, deprecation, and `devcompass.config.json` license policy violations (`--strict`, `--fail-on`, `--fail-on-license`, `--fail-on-unknown-license`, `--fail-on-invalid-license`, `--fail-on-incomplete`, `--offline`, `--no-cache`, `--json`, and gated `--install` / `-D, --save-dev` / `--dry-run` across `npm`, `pnpm`, `yarn`, and `bun`).
+- **Zero-dependency stdio MCP server** (`devcompass mcp` & `devcompass mcp --print-config`, `src/features/mcp/`): speaks strict JSON-RPC 2.0 over stdio (supporting MCP protocol versions `2025-03-26` and `2024-11-05` with newline-delimited and `Content-Length` framing and stdout isolation under `--verbose`), exposing 5 tools (`devcompass_check_package`, `devcompass_analyze`, `devcompass_why`, `devcompass_fix_plan`, `devcompass_check_config`) and 2 JSON Schema resources (`devcompass://schema/analysis-result-v1`, `devcompass://schema/config-v1`) for Claude Code, Cursor, VS Code Copilot, and Codex.
+- **Programmatic API & TypeScript declarations** (`src/index.js`, `types/index.d.ts`): exported `checkPackage`, `checkPackages`, and `createMcpServer`, alongside `PreinstallVerdict`, `PreinstallFinding`, `PreinstallOptions`, `PreinstallPackageResult`, `PreinstallBatchResult`, and `McpServer` types.
+- **Verification**: added Step 22 unit, CLI, stream, and spawned MCP stdio tests (`425` unit tests passing across `18` suites with `91.86%` line coverage, `22` aggressive contract checks, and `219` JS / `9` JSON lint checks).
+
 ## [5.0.2] - 2026-12-13
 
 ### Added

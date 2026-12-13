@@ -21,10 +21,10 @@ bin/devcompass.js  →  src/cli/commands/*.cmd.js  →  src/features/<name>/  �
 - **`src/cli/commands/*.cmd.js`** — thin commander.js wiring only. Each file
   exports `function registerXCommand(program) { ... }`. Feature modules are
   `require`d *inside* the `.action()` handler (not at file top), so command
-  registration stays cheap even though there are 15 commands.
-- **`src/features/<name>/`** — one directory per feature (`analyze`, `fix`,
-  `cve`, `history`, `graph`, `ai`, `config`, `backup`, `clean`, `security`,
-  `quality`, `alerts`). This is where the actual logic lives. A `.cmd.js` file
+  registration stays cheap even though there are 17 commands.
+- **`src/features/<name>/`** — one directory per feature (`analyze`, `preinstall`,
+  `mcp`, `fix`, `cve`, `history`, `graph`, `ai`, `config`, `backup`, `clean`,
+  `security`, `quality`, `alerts`). This is where the actual logic lives. A `.cmd.js` file
   only ever imports its feature's `index.js` (or `<name>.command.js`) — never
   reaches into another feature's internals directly.
 - **`src/core/`** — the shared analysis engine: issue model, severity scoring,
@@ -65,7 +65,7 @@ src/core/
   utils/
     severity.js             severity level constants + comparison helpers
 
-src/index.js                public programmatic API entrypoint (exports analyze, why, etc.)
+src/index.js                public programmatic API entrypoint (exports analyze, checkPackage, createMcpServer, why, etc.)
 types/index.d.ts            TypeScript declarations for the public API
 schema/                     JSON schemas: config-v1.json, analysis-result-v1.json
 
@@ -81,6 +81,8 @@ src/features/<name>/
   *.database.js                  better-sqlite3 schema + queries (singleton), where applicable
   *-loader.js / *-saver.js / *.service.js   business logic on top of the DB
   collectors/ | renderers/       analyze-specific: data gathering vs. output formatting (console/json/sarif/markdown/cyclonedx/sbom/spdx)
+  mcp/                           stdio JSON-RPC 2.0 MCP server (`server.js`) and tool/resource handlers (`tools.js`)
+  preinstall/                    pre-install package protection (`preinstall.checker.js`, `package-spec.js`, `index.js`)
   migrations/ | utils/           fix-specific: registry.js/usage-scanner.js/ai-migrator.js
                                   (--migrate-syntax codemods), package-diff.js
 src/features/security/           supply-chain.analyzer.js & script-scanner.js (install hooks, unpinned URLs, provenance/size/maintainer checks)
@@ -350,7 +352,7 @@ mode, which printed "not yet available" and has been removed along with
 4. Add `src/cli/commands/<name>.cmd.js`: `program.command(...)`, lazy-require
    the feature inside `.action()`, use the `parseIntOption` wrapper for any
    numeric flags.
-5. Register it in `bin/devcompass.js` alongside the other 15
+5. Register it in `bin/devcompass.js` alongside the other 17
    `require('../src/cli/commands/...')(program)` calls.
 6. Add a `test/unit/<behavior>.test.js` for the non-obvious logic, and update
    the README command reference + CHANGELOG for user-facing behavior (per the

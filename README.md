@@ -1,6 +1,6 @@
 # 🧭 DevCompass
 
-Check your `npm`, `pnpm`, `yarn`, and `bun` dependencies for known vulnerabilities (OSV, npm audit, CISA KEV, EPSS), supply-chain risks, risky licenses, unused and outdated packages — with SARIF/CycloneDX/SPDX export, a GitHub Action CI gate, and verified auto-fix.
+Check packages BEFORE you install (`devcompass check`), expose dependency security tools to AI coding agents over MCP (`devcompass mcp`), and audit `npm`, `pnpm`, `yarn`, and `bun` trees for known vulnerabilities (OSV, npm audit, CISA KEV, EPSS), supply-chain risks, risky licenses, unused and outdated packages — with SARIF/CycloneDX/SPDX export, a GitHub Action CI gate, and verified auto-fix.
 
 [![CI](https://github.com/AjayBThorat-20/devcompass/actions/workflows/ci.yml/badge.svg)](https://github.com/AjayBThorat-20/devcompass/actions/workflows/ci.yml)
 [![CodeQL](https://github.com/AjayBThorat-20/devcompass/actions/workflows/codeql.yml/badge.svg)](https://github.com/AjayBThorat-20/devcompass/actions/workflows/codeql.yml)
@@ -28,6 +28,34 @@ Pin it for your team:
 npm install --save-dev devcompass
 npx devcompass analyze
 ```
+
+Screen packages BEFORE installing (slopsquatting, install hooks, KEV CVEs, typosquats, license gates):
+
+```bash
+npx devcompass check express lodash --install
+```
+
+## Pre-install protection & MCP server
+
+Screen candidate npm packages **before** `npm install` writes `node_modules` or runs lifecycle scripts:
+
+```bash
+devcompass check express lodash          # verify before installing (alias: preinstall)
+devcompass check express --install       # runs npm/pnpm/yarn/bun ONLY when exitCode === 0
+devcompass check @scope/pkg@^2.0 --strict # treat non-blocking warnings as exit code 1
+devcompass check my-pkg --fail-on-unknown-license --fail-on-invalid-license --json
+```
+
+`devcompass check` detects missing/404 slopsquatting hints (`package-not-found`), malicious lifecycle scripts (`preinstall`/`install`/`postinstall`/`prepare`), unpinned `http://` / `git://` sources, OSV vulnerabilities enriched with CISA KEV & EPSS, download-verified typosquats, maintainer handoffs, tarball size spikes, missing npm provenance, and `devcompass.config.json` license rules.
+
+Run DevCompass as a zero-dependency **Model Context Protocol (MCP)** stdio server for AI coding agents (Claude Code, Cursor, VS Code Copilot, Codex):
+
+```bash
+devcompass mcp --print-config   # print ready-to-paste mcpServers JSON
+devcompass mcp                  # start stdio JSON-RPC 2.0 MCP server
+```
+
+Exposes 5 tools (`devcompass_check_package`, `devcompass_analyze`, `devcompass_why`, `devcompass_fix_plan`, `devcompass_check_config`) and 2 schema resources (`devcompass://schema/analysis-result-v1`, `devcompass://schema/config-v1`) supporting MCP `2025-03-26` and `2024-11-05` with strict stdout framing.
 
 ## Why not just npm audit or Dependabot?
 
@@ -105,23 +133,33 @@ devcompass backup list        # find the backup to restore if you need to roll b
 DevCompass also exports its core engine with shipped declarations ([`types/index.d.ts`](types/index.d.ts)):
 
 ```js
-const { analyze, evaluatePolicy, createFixPlan, why, loadDependencyGraph } = require('devcompass');
+const {
+  analyze,
+  checkPackage,
+  checkPackages,
+  createMcpServer,
+  evaluatePolicy,
+  createFixPlan,
+  why,
+  loadDependencyGraph
+} = require('devcompass');
 
+const gate = await checkPackage('express@^4.18.0', { offline: false });
 const result = await analyze({ projectPath: '.', offline: true });
-const gate = evaluatePolicy(result.issues, { failOn: 'high', onlyDirect: true });
+const policy = evaluatePolicy(result.issues, { failOn: 'high', onlyDirect: true });
 ```
 
 ## Testing & Verification
 
 ```bash
-npm run lint             # zero-dependency syntax, JSON, LF, and safety checks
-npm run test:coverage    # 419 unit tests via node:test + c8 (--lines 85 gate; ~92.1% line coverage)
+npm run lint             # zero-dependency syntax, JSON, LF, and safety checks (219 JS, 9 JSON)
+npm run test:coverage    # 425 unit tests via node:test + c8 (--lines 85 gate; ~91.9% line coverage)
 npm run test:aggressive  # 22 fuzzing, policy-gate, SARIF/SBOM, traversal, and concurrency checks
 npm run benchmark        # reproducible 2,000-node offline benchmark (scripts/benchmark.js)
 ```
 
 Measured offline benchmark (`npm run benchmark`, Node `v24.23.0`, `linux-x64`, 2,000 nodes / 3,949 edges):
-`loadDependencyGraph`: 26.04 ms · `why` (100 queries): 16.88 ms · `evaluatePolicy` (2,000 SPDX checks): 14.74 ms · SARIF 2.1.0 (50 findings): 7.86 ms · CycloneDX 1.5 (2,000 nodes): 8.30 ms · SPDX 2.3 (2,000 nodes): 9.42 ms.
+`loadDependencyGraph`: 21.69 ms · `why` (100 queries): 14.18 ms · `evaluatePolicy` (2,000 SPDX checks): 12.00 ms · SARIF 2.1.0 (50 findings): 4.65 ms · CycloneDX 1.5 (2,000 nodes): 8.50 ms · SPDX 2.3 (2,000 nodes): 5.79 ms.
 
 ## Documentation
 

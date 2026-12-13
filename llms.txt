@@ -1,6 +1,6 @@
 # DevCompass
 
-> Open-source (MIT) Node.js CLI, GitHub Action, and programmatic API for auditing `npm`, `pnpm`, `yarn`, and `bun` dependencies (including monorepo workspaces) across whole-tree OSV CVEs, CISA KEV & FIRST EPSS exploit risk, supply-chain signals (typosquatting, lifecycle script inspection, registry provenance, maintainer handoffs, unpacked tarball size jumps), SPDX license conflicts, unused dependencies (`knip`), and outdated updates — with SARIF v2.1.0, CycloneDX 1.5 (+ VEX), SPDX 2.3 SBOM export, baseline triage, historical SQLite health tracking, interactive D3 graphs, and safe auto-fix (`--overrides`, `--verify` auto-rollback, `--migrate-syntax` codemods).
+> Open-source (MIT) Node.js CLI, zero-dependency stdio MCP server, GitHub Action, and programmatic API for pre-install package screening (`devcompass check`) plus auditing `npm`, `pnpm`, `yarn`, and `bun` dependencies (including monorepo workspaces) across whole-tree OSV CVEs, CISA KEV & FIRST EPSS exploit risk, supply-chain signals (typosquatting, lifecycle script inspection, registry provenance, maintainer handoffs, unpacked tarball size jumps), SPDX license conflicts, unused dependencies (`knip`), and outdated updates — with SARIF v2.1.0, CycloneDX 1.5 (+ VEX), SPDX 2.3 SBOM export, baseline triage, historical SQLite health tracking, interactive D3 graphs, and safe auto-fix (`--overrides`, `--verify` auto-rollback, `--migrate-syntax` codemods).
 
 Requires Node.js `20.19+` or `22.12+` (`24` supported). Scope is JavaScript / TypeScript (`npm`, `pnpm`, `yarn`, `bun`) projects rather than non-JS ecosystems.
 
@@ -12,7 +12,9 @@ Requires Node.js `20.19+` or `22.12+` (`24` supported). Scope is JavaScript / Ty
 - **Trivy / Grype**: Broad container/OS/IaC scanners treating npm as one target among many; DevCompass focuses deeply on JS monorepo lockfiles, dependency path tracing (`devcompass why`), and verified manifest/codemod remediation.
 - **Retire.js**: Pure JS vulnerability detector without OSV/KEV/EPSS ranking, license compliance, unused-dependency detection, SBOM/SARIF VEX outputs, or auto-fix.
 
-## Key differentiators (v5.0.0)
+## Key differentiators (v5.1.0)
+
+- **Pre-install package protection (`devcompass check`) & stdio MCP server (`devcompass mcp`)**: Screens candidate packages before `npm install` executes hooks (flagging 404 slopsquatting hints, malicious install scripts, `http://`/`git://` URLs, OSV CVEs + KEV/EPSS, verified typosquats, maintainer handoffs, tarball size spikes, missing provenance, and license gates; `--install` runs the detected package manager only when clean). `devcompass mcp` (`--print-config`) exposes 5 MCP tools (`devcompass_check_package`, `devcompass_analyze`, `devcompass_why`, `devcompass_fix_plan`, `devcompass_check_config`) and 2 schema resources over pure stdio JSON-RPC 2.0 for Claude Code, Cursor, VS Code Copilot, and Codex.
 
 - **Whole-tree multi-lockfile graphs & monorepo workspaces**: Parses `package-lock.json` (v2/v3 + workspaces), `pnpm-lock.yaml` (v5–v9 + `pnpm-workspace.yaml`), `yarn.lock` (Classic v1 & Berry), and text `bun.lock` JSONC without requiring external CLIs. Binary `bun.lockb` and npm v1 lockfiles report `incomplete` and fall back to direct dependencies.
 - **Reachability & scope context**: Annotates findings with `direct`, `devOnly`, `buildOnly`, `optional`, `unused`, dependency `via` chains, and exact `overrides`/`resolutions` remediation snippets.
@@ -35,6 +37,8 @@ Requires Node.js `20.19+` or `22.12+` (`24` supported). Scope is JavaScript / Ty
 
 ## Complete command & API reference
 
+- `devcompass check <packages...>` (alias `preinstall`): Pre-install security & policy gate before installation; flags `--path`, `--json`, `--strict`, `--fail-on <level>`, `--fail-on-license <list>`, `--fail-on-unknown-license`, `--fail-on-invalid-license`, `--fail-on-incomplete`, `--offline`, `--no-cache`, `--install`, `-D/--save-dev`, `--dry-run`.
+- `devcompass mcp`: Starts zero-dependency stdio JSON-RPC 2.0 MCP server (`2025-03-26` & `2024-11-05`) with 5 tools and 2 schema resources; `--print-config` prints ready-to-paste `mcpServers` JSON.
 - `devcompass analyze`: Flags `--path`, `--deep`, `--json`, `--format <console|json|sarif|markdown|cyclonedx|sbom|spdx>`, `--fail-on <critical|high|medium|low|kev>`, `--fail-on-license <list>`, `--fail-on-unknown-license`, `--fail-on-invalid-license`, `--only-direct`, `--baseline`, `--fail-on-incomplete`, `--ci --threshold <0-10>`, `--ecosystem`, `--offline`, `--silent`, `--no-history`, `--no-cache`, `--summary-file <file>`. Reads optional `devcompass.config.json` (`failOn`, `policy` strict license gates, expiring `ignore` rules with required `reason`, `checks.<id>.enabled`).
 - `devcompass baseline`: `baseline save [--offline --allow-incomplete]` writes `.devcompass-baseline.json`; `baseline show` inspects accepted entries.
 - `devcompass why <package>`: Traces every installed copy and parent dependency chain across `npm`/`pnpm`/`yarn`/`bun` lockfiles.
@@ -43,7 +47,7 @@ Requires Node.js `20.19+` or `22.12+` (`24` supported). Scope is JavaScript / Ty
 - `devcompass graph`: Interactive offline D3 dependency graph (Tree, Force, Radial, Conflict, Analytics) exporting `.html` or `.json`; flags `--dev`, `--layout`, `--filter`, `--depth`, `--width`, `--height`, `--open`.
 - `devcompass snapshot` / `compare` / `history` / `timeline`: SQLite health snapshots (`history.db`), snapshot diffs (`compare <id1> <id2>`), stats/summaries, and offline D3 `--open` timeline charts.
 - `devcompass cve` / `llm` / `ai` / `config` / `clean`: Manage NVD/CVE cache (`cve`), LLM providers (`llm`), dependency Q&A/alternatives (`ai`), GitHub token (`config`), and caches/outputs (`clean --cache|--backups|--temp|--graphs|--reports|--all`).
-- **Programmatic API (`require('devcompass')`)**: Exports `analyze`, `createFixPlan`, `loadProjectConfig`, `applyIgnores`, `evaluatePolicy`, `saveBaseline`, `loadBaseline`, `applyBaseline`, `HealthCalculator`, `loadDependencyGraph`, and `why` with TypeScript definitions in [`types/index.d.ts`](https://raw.githubusercontent.com/AjayBThorat-20/devcompass/main/types/index.d.ts).
+- **Programmatic API (`require('devcompass')`)**: Exports `analyze`, `checkPackage`, `checkPackages`, `createMcpServer`, `createFixPlan`, `loadProjectConfig`, `applyIgnores`, `evaluatePolicy`, `saveBaseline`, `loadBaseline`, `applyBaseline`, `HealthCalculator`, `loadDependencyGraph`, and `why` with TypeScript definitions in [`types/index.d.ts`](https://raw.githubusercontent.com/AjayBThorat-20/devcompass/main/types/index.d.ts).
 
 ## Configuration & file locations
 
