@@ -38,6 +38,7 @@ src/features/          One directory per feature area:
   cve/                   OSV/NVD clients, exploit risk (KEV/EPSS), CVE caching
   security/              Supply-chain, package/tarball source scanning, cryptographic provenance, & slopsquatting detection
   preinstall/, mcp/      Pre-install gate (`devcompass check`) & stdio JSON-RPC MCP server (`devcompass mcp`)
+  unused/                Complete unused code engine (`knip` + `oxc-parser` AST for files, exports, functions, TS types, unlisted/unresolved imports)
   quality/               License, dependency, and security quality checks
   fix/                   Auto-fix planners/executors (npm/pnpm/yarn/bun), --overrides, --verify,
                           --migrate-syntax codemods (fix/migrations/), and undo trail (`devcompass fix undo`)

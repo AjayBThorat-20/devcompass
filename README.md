@@ -56,7 +56,20 @@ devcompass mcp --print-config   # print ready-to-paste mcpServers JSON
 devcompass mcp                  # start stdio JSON-RPC 2.0 MCP server
 ```
 
-Exposes 5 tools (`devcompass_check_package`, `devcompass_analyze`, `devcompass_why`, `devcompass_fix_plan`, `devcompass_check_config`) and 2 schema resources (`devcompass://schema/analysis-result-v1`, `devcompass://schema/config-v1`) supporting MCP `2025-03-26` and `2024-11-05` with strict stdout framing.
+Exposes 6 tools (`devcompass_check_package`, `devcompass_analyze`, `devcompass_unused_code`, `devcompass_why`, `devcompass_fix_plan`, `devcompass_check_config`) and 2 schema resources (`devcompass://schema/analysis-result-v1`, `devcompass://schema/config-v1`) supporting MCP `2025-03-26` and `2024-11-05` with strict stdout framing.
+
+## Complete unused code analysis
+
+Detect dead code across JS, TS, JSX, TSX, ESM, CommonJS, and workspaces using **Knip + `oxc-parser` AST scanning**:
+
+```bash
+devcompass unused                             # scan files, exports, functions, TS types, deps, unlisted & unresolved
+devcompass unused --type functions,types      # filter categories (all, files, exports, functions, types, dependencies, unlisted, unresolved)
+devcompass unused --production --ignore-tests # ignore test files and dev-only exports
+devcompass unused --format sarif > unused.sarif # SARIF 2.1.0 with file:line locations for GitHub Code Scanning
+devcompass unused --fail-on-unused            # exit 1 in CI when dead code is detected (--max-unused N for budgets)
+devcompass analyze --unused-code              # include dead files/exports/functions/types in full project analysis
+```
 
 ## Why not just npm audit or Dependabot?
 
@@ -75,7 +88,7 @@ Exposes 5 tools (`devcompass_check_package`, `devcompass_analyze`, `devcompass_w
 |---|---|---|
 | Known vulnerabilities | OSV (whole tree via the lockfile) + npm audit (full tree, HIGH/CRITICAL) | Cached for 24 h |
 | License risk | Installed package metadata | GPL/AGPL-family licenses flagged |
-| Unused dependencies | knip | Heuristic: never removed automatically |
+| Unused dependencies & dead code | knip + `oxc-parser` AST | Unused deps (default) + files, exports, unexported functions, TS types, unlisted & unresolved imports (`devcompass unused` / `--unused-code`) |
 | Outdated packages | npm registry | Patch, minor and major |
 | Typosquatting & supply chain | Name/slopsquat patterns, lifecycle & package JS source inspection (`node` install helpers, C2 webhooks, credential theft, obfuscated eval, `.tgz` integrity), cryptographic DSSE provenance & repo match, `http://`/`git://`, provenance downgrades, maintainer transfers, size jumps | Offline source + live registry |
 
@@ -136,6 +149,7 @@ DevCompass also exports its core engine with shipped declarations ([`types/index
 ```js
 const {
   analyze,
+  analyzeUnusedCode,
   checkPackage,
   checkPackages,
   createMcpServer,
@@ -146,6 +160,7 @@ const {
 } = require('devcompass');
 
 const gate = await checkPackage('express@^4.18.0', { offline: false });
+const unused = await analyzeUnusedCode('.', { ignoreTests: true });
 const result = await analyze({ projectPath: '.', offline: true });
 const policy = evaluatePolicy(result.issues, { failOn: 'high', onlyDirect: true });
 ```
@@ -153,8 +168,8 @@ const policy = evaluatePolicy(result.issues, { failOn: 'high', onlyDirect: true 
 ## Testing & Verification
 
 ```bash
-npm run lint             # zero-dependency syntax, JSON, LF, and safety checks (223 JS, 9 JSON)
-npm run test:coverage    # 430 unit tests via node:test + c8 (--lines 85 gate; ~91.5% line coverage)
+npm run lint             # zero-dependency syntax, JSON, LF, and safety checks (231 JS, 9 JSON)
+npm run test:coverage    # 436 unit tests via node:test + c8 (--lines 85 gate; ~91.5% line coverage)
 npm run test:aggressive  # 22 fuzzing, policy-gate, SARIF/SBOM, traversal, and concurrency checks
 npm run benchmark        # reproducible 2,000-node offline benchmark (scripts/benchmark.js)
 ```

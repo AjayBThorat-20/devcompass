@@ -21,9 +21,9 @@ bin/devcompass.js  →  src/cli/commands/*.cmd.js  →  src/features/<name>/  �
 - **`src/cli/commands/*.cmd.js`** — thin commander.js wiring only. Each file
   exports `function registerXCommand(program) { ... }`. Feature modules are
   `require`d *inside* the `.action()` handler (not at file top), so command
-  registration stays cheap even though there are 17 commands.
+  registration stays cheap even though there are 18 commands.
 - **`src/features/<name>/`** — one directory per feature (`analyze`, `preinstall`,
-  `mcp`, `fix`, `cve`, `history`, `graph`, `ai`, `config`, `backup`, `clean`,
+  `unused`, `mcp`, `fix`, `cve`, `history`, `graph`, `ai`, `config`, `backup`, `clean`,
   `security`, `quality`, `alerts`). This is where the actual logic lives. A `.cmd.js` file
   only ever imports its feature's `index.js` (or `<name>.command.js`) — never
   reaches into another feature's internals directly.
@@ -65,7 +65,7 @@ src/core/
   utils/
     severity.js             severity level constants + comparison helpers
 
-src/index.js                public programmatic API entrypoint (exports analyze, checkPackage, createMcpServer, why, etc.)
+src/index.js                public programmatic API entrypoint (exports analyze, analyzeUnusedCode, checkPackage, createMcpServer, why, etc.)
 types/index.d.ts            TypeScript declarations for the public API
 schema/                     JSON schemas: config-v1.json, analysis-result-v1.json
 
@@ -83,6 +83,7 @@ src/features/<name>/
   collectors/ | renderers/       analyze-specific: data gathering vs. output formatting (console/json/sarif/markdown/cyclonedx/sbom/spdx)
   mcp/                           stdio JSON-RPC 2.0 MCP server (`server.js`) and tool/resource handlers (`tools.js`)
   preinstall/                    pre-install package protection (`preinstall.checker.js`, `package-spec.js`, `index.js`)
+  unused/                        complete unused code scanner (`ast-code.scanner.js` oxc AST + `knip.runner.js` + `unused.analyzer.js` + `renderers.js`)
   migrations/ | utils/           fix-specific: registry.js/usage-scanner.js/ai-migrator.js
                                   (--migrate-syntax codemods), package-diff.js
 src/features/security/           supply-chain.analyzer.js, script-scanner.js, source-scanner.js (package/tarball JS malware scan), provenance.verifier.js (Sigstore DSSE/SLSA crypto verification), & slopsquatting.detector.js (hallucination/confusion/compound risk)
@@ -110,8 +111,9 @@ end to end:
      `quality.collector.js`, `security.collector.js`,
      `dependency.collector.js` (outdated + unused) always run.
    - `ecosystem.collector.js` and `predictive.collector.js` call GitHub's API
-     and are skipped in silent/CI mode (`includeEcosystem` option) to keep
-     those paths fast.
+     and are skipped unless opted into (`includeEcosystem` option); `unused-code.collector.js`
+     runs full dead-file/export/function/type scanning when `includeUnusedCode` (`--unused-code`)
+     or `checks["unused-code"].enabled` is set.
 3. Feed every collector's output into `core/services/issue-collector.js`
    (`collector.addCVEIssues(...)`, etc.) — this is the normalization point:
    it dedupes findings per package (`mergeByPackage`), picks the

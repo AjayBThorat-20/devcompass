@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Versions before 4.0.0: see [docs/archive/CHANGELOG-1.x-3.x.md](docs/archive/CHANGELOG-1.x-3.x.md).
 
+## [5.3.0] - 2026-12-13
+
+### Added
+
+- **Complete unused code & dead-symbol analysis (`devcompass unused` / `deadcode`, `src/features/unused/`)**: combines `knip` cross-file reachability with `oxc-parser` AST scanning (`knip+oxc` engine + zero-subprocess `oxc-fallback`) across JavaScript, TypeScript, JSX, TSX, ESM, CommonJS, and monorepo workspaces to detect **unused files** (`unused-file`), **unused exports** (`unused-export`), **unexported dead functions & classes** (`unused-function`, including self-recursive dead helpers with scope-aware parameter/block shadow exclusion and UTF-16 line/column offsets), **unused TypeScript types, interfaces & enums** (`unused-type`, `unused-enum-member`), **duplicate exports** (`duplicate-export`), **unused dependencies** (`unused`), **unlisted third-party imports** (`unlisted-dependency`), and **broken relative imports** (`unresolved-import`). Supports `--type <categories>`, `--production`, `--include-entry-exports`, `--ignore-tests`, `--no-gitignore`, `-W/--workspace`, `--no-ast`, `--no-knip`, `--fail-on-unused`, `--max-unused`, `--fail-on-incomplete`, and `--format console|json|sarif|markdown`.
+- **Opt-in `analyze --unused-code` & schema wiring**: registered `unused-code` in `collectors/index.js`, added `--unused-code` to `devcompass analyze` (and `checks["unused-code"].enabled` to `schema/config-v1.json`) while deduplicating package-level `unused` findings and extending `sarif.renderer.js` with file/line/column `physicalLocation` regions and per-symbol `primaryLocationLineHash/v1` fingerprints.
+- **MCP & Programmatic API**: added the 6th stdio MCP tool `devcompass_unused_code` (`src/features/mcp/tools.js`) alongside `includeUnusedCode` on `devcompass_analyze`, exported `analyzeUnusedCode` from `src/index.js`, and added strict `UnusedCategory`, `UnusedCodeOptions`, `UnusedLocationItem`, and `UnusedCodeResult` definitions to `types/index.d.ts`.
+
+### Fixed
+
+- **Remediation & graph safety**: updated `FixPlanner` (`fix.planner.js`), `issue-context.js`, `graph.generator.js`, and `issue-collector.js` so file/symbol dead-code findings remain distinct `'review'` actions and never schedule `npm uninstall` or pollute dependency graph nodes.
+- **Quality cleanup & test hardening**: removed dead unexported `normalizeLicense` helper caught by `oxc-parser` in `dynamic-license.service.js`, eliminated duplicated Knip helpers between `knip.runner.js` and `unused-deps.collector.js`, and added Step 24 tests (`436` unit tests passing across `20` suites with `91.51%` line coverage, `22` aggressive contract checks, and `231` JS / `9` JSON lint checks).
+
 ## [5.2.0] - 2026-12-13
 
 ### Added

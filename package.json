@@ -1,7 +1,7 @@
 {
   "name": "devcompass",
-  "version": "5.2.0",
-  "description": "CLI, MCP server, and GitHub Action for pre-install package screening plus npm, pnpm, yarn, and bun dependency security (OSV/KEV/EPSS), SBOM & SARIF export, license risks, unused packages, and verified auto-fix.",
+  "version": "5.3.0",
+  "description": "CLI, MCP server, and GitHub Action for pre-install package screening, complete unused code & dead-symbol analysis (files, exports, functions, TypeScript types), plus npm/pnpm/yarn/bun dependency security (OSV/KEV/EPSS), SBOM & SARIF export, license risks, and verified auto-fix.",
   "bin": {
     "devcompass": "bin/devcompass.js"
   },
@@ -52,6 +52,8 @@
     "sarif",
     "license-checker",
     "unused-dependencies",
+    "unused-code",
+    "dead-code",
     "typosquatting",
     "outdated",
     "supply-chain-security",
