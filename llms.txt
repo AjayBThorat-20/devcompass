@@ -12,7 +12,7 @@ Requires Node.js `20.19+` or `22.12+` (`24` supported). Scope is JavaScript / Ty
 - **Trivy / Grype**: Broad container/OS/IaC scanners treating npm as one target among many; DevCompass focuses deeply on JS monorepo lockfiles, dependency path tracing (`devcompass why`), and verified manifest/codemod remediation.
 - **Retire.js**: Pure JS vulnerability detector without OSV/KEV/EPSS ranking, license compliance, unused-dependency detection, SBOM/SARIF VEX outputs, or auto-fix.
 
-## Key differentiators (v5.4.0)
+## Key differentiators (v5.4.1)
 
 - **Vulnerability reachability (`devcompass reachability` / `reach`, `analyze --reachable-only`)**: Builds an `oxc-parser` AST source import & call-site graph across JS, TS, JSX, TSX, ESM, CJS, monorepo workspaces, and bounded `node_modules` hops, pairing OSV `affected[].ecosystem_specific.imports` with curated advisory symbol specs (`data/vulnerable-symbols.json`). Classifies findings conservatively (`function-reachable`, `package-reachable`, `function-not-reached`, `not-imported`, `unknown`), emits SARIF 2.1.0 `codeFlows` caller traces and CycloneDX 1.5 VEX `analysis` (`exploitable` / `code_not_reachable`), and powers `--reachable-only` / `policy.reachableOnly` CI gates alongside `devcompass_reachability` in MCP.
 

@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Versions before 4.0.0: see [docs/archive/CHANGELOG-1.x-3.x.md](docs/archive/CHANGELOG-1.x-3.x.md).
 
+## [5.4.1] - 2026-12-13
+
+### Fixed
+
+- **CI `version-guard` release tag race & Node 24 action upgrades (`.github/workflows/*.yml`, `action.yml`)**: updated `version-guard` in `.github/workflows/ci.yml` to verify whether an existing `v<version>` tag and published npm `gitHead` point to the exact `HEAD` commit (preventing false failures when `main` and a release tag are pushed together), passed workflow context via `env:` instead of inline shell interpolation, and upgraded pinned action SHAs across all workflows and `action.yml` to Node 24 (`actions/checkout@v7.0.1`, `actions/setup-node@v7.2.0`, `actions/upload-artifact@v7.0.2`, `actions/github-script@v9.0.0`, `github/codeql-action@v4.39.6`, `ossf/scorecard-action@v2.6.0`).
+- **Package & upstream docs alignment (`llms.txt`, `README.md`)**: updated `llms.txt` to list all 7 MCP tools (including `devcompass_reachability`) and aligned `README.md` unit test count (`441` unit tests across `21` suites, `91.31%` line coverage) and CI regression tests (`step11-nocache-sbom-action-lint.test.js`).
+
 ## [5.4.0] - 2026-12-13
 
 ### Added
