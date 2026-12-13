@@ -63,9 +63,9 @@ npx devcompass analyze
     sarif_file: devcompass.sarif
 ```
 
-`--fail-on <critical|high|medium|low|kev>` exits 1 when a finding at or above that severity exists — the recommended way to gate CI, since it targets a specific kind of finding rather than an aggregate score. Add `--fail-on-license <SPDX-ids>` (e.g. `GPL-3.0,AGPL-3.0`) to fail on restricted licenses, or `--baseline` (after `devcompass baseline save`) so an existing project can adopt a gate without fixing every pre-existing finding first. `--format <sarif|markdown|json|cyclonedx|sbom|spdx>` (or `--json`) provides CI-ready output for GitHub security alerts, PR summaries, or CycloneDX 1.5 / SPDX 2.3 SBOM export; `--no-cache` bypasses `~/.devcompass/cache`; `--offline` runs local-only checks; `--ci --threshold <score>` (the older health-score gate) still works too. Or use the official [`action.yml`](action.yml): `uses: AjayBThorat-20/devcompass@v5` with `fail-on: high` (and `pr-comment: 'true'` for sticky PR comments).
+`--fail-on <critical|high|medium|low|kev>` exits 1 when a finding at or above that severity exists — the recommended way to gate CI, since it targets a specific kind of finding rather than an aggregate score. Add `--fail-on-license <SPDX-ids>` (e.g. `GPL-3.0,AGPL-3.0`), `--fail-on-unknown-license`, or `--fail-on-invalid-license` to enforce strict license compliance, or `--baseline` (after `devcompass baseline save`) so an existing project can adopt a gate without fixing every pre-existing finding first. `--format <sarif|markdown|json|cyclonedx|sbom|spdx>` (or `--json`) provides CI-ready output for GitHub security alerts, PR summaries, or CycloneDX 1.5 / SPDX 2.3 SBOM export; `--no-cache` bypasses `~/.devcompass/cache`; `--offline` runs local-only checks; `--ci --threshold <score>` (the older health-score gate) still works too. Or use the official [`action.yml`](action.yml): `uses: AjayBThorat-20/devcompass@v5` with `fail-on: high` (and `pr-comment: 'true'` for sticky PR comments).
 
-A project-level `devcompass.config.json` can set the same `failOn` policy, plus an `ignore` list (each entry needs a `reason`) and per-check toggles — see the [docs](https://devcompass.ajaythorat.com) for the schema.
+A project-level `devcompass.config.json` can set the same `failOn` policy, strict `policy` flags (`failOnUnknownLicense`, `failOnInvalidLicense`), an `ignore` list (each entry needs a `reason`), and per-check toggles — see the [docs](https://devcompass.ajaythorat.com) for the schema.
 
 ## Fix issues
 
@@ -74,7 +74,7 @@ devcompass fix --dry-run      # preview every change
 devcompass fix                # apply safe fixes (npm, pnpm, yarn, or bun; backed up first)
 devcompass fix --overrides    # pin patched versions for transitive CVEs (overrides / resolutions)
 devcompass fix --verify       # run tests after fixing (--test-cmd overrides default) and roll back on failure
-devcompass fix --migrate-syntax # rewrite breaking major-upgrade imports/calls (built-in codemods + AI fallback)
+devcompass fix --migrate-syntax # rewrite breaking major-upgrade imports/calls (built-in codemods + AI fallback; pair with --allow-external-ai under --yes)
 devcompass fix --all          # include riskier fixes — still never removes a package
 devcompass fix --remove-unused  # also uninstall packages flagged unused (heuristic — check first)
 devcompass fix undo           # revert source rewrites from the last --migrate-syntax run
@@ -115,9 +115,13 @@ const gate = evaluatePolicy(result.issues, { failOn: 'high', onlyDirect: true })
 
 ```bash
 npm run lint             # zero-dependency syntax, JSON, LF, and safety checks
-npm run test:coverage    # 395 unit tests via node:test + c8 (--lines 85 gate; ~91.0% coverage)
+npm run test:coverage    # 419 unit tests via node:test + c8 (--lines 85 gate; ~92.1% line coverage)
 npm run test:aggressive  # 22 fuzzing, policy-gate, SARIF/SBOM, traversal, and concurrency checks
+npm run benchmark        # reproducible 2,000-node offline benchmark (scripts/benchmark.js)
 ```
+
+Measured offline benchmark (`npm run benchmark`, Node `v24.23.0`, `linux-x64`, 2,000 nodes / 3,949 edges):
+`loadDependencyGraph`: 26.04 ms · `why` (100 queries): 16.88 ms · `evaluatePolicy` (2,000 SPDX checks): 14.74 ms · SARIF 2.1.0 (50 findings): 7.86 ms · CycloneDX 1.5 (2,000 nodes): 8.30 ms · SPDX 2.3 (2,000 nodes): 9.42 ms.
 
 ## Documentation
 

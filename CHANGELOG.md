@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Versions before 4.0.0: see [docs/archive/CHANGELOG-1.x-3.x.md](docs/archive/CHANGELOG-1.x-3.x.md).
 
+## [5.0.2] - 2026-12-13
+
+### Added
+
+- `--fail-on-unknown-license` and `--fail-on-invalid-license` CLI flags on `devcompass analyze` plus `"policy": { "failOnUnknownLicense", "failOnInvalidLicense" }` in `devcompass.config.json` and `schema/config-v1.json`.
+- `--allow-external-ai` opt-in flag on `devcompass fix` so `-y/--yes` never implicitly authorizes uploading source files to external AI providers.
+- Declared `"oxc-parser": "^0.130.0"` directly in `package.json` dependencies (matching lockfile resolution) and loaded it directly in `ai-migrator.js`.
+- Shared `test/integration/isolate-home.sh` helper isolating `DEVCOMPASS_HOME` across all integration bash suites, and enabled blocking `integration-smoke` runs in `.github/workflows/ci.yml`.
+- Reproducible `npm run benchmark` results and synced test counts (`419` unit tests, `92.13%` line coverage across `17` suites) in `README.md`.
+
+### Fixed
+
+- Incomplete post-fix CVE verification in `src/features/fix/index.js` now sets `status: 'security_verification_incomplete'`, `verified: false`, `applicationVerified: true`, `securityVerified: false`, and `exitCode: 2` instead of reporting `verified: true` when OSV rescanning cannot complete.
+- `FixPlanner` (`src/features/fix/planners/fix.planner.js`) now preserves `advisoryIds` and `sourceIssueIds` on `FixAction` objects and merges them cleanly in `collapseUpdates()` without losing security tracking when consolidated with higher non-security updates.
+- `spdx.js` (`isValidSpdxId`) and `policy-gate.js` (`classifyLicenseStatus`) now detect malformed SPDX identifiers (such as `MIT/Apache-2.0` or `MIT AND`) and unrecognized/missing/UNLICENSED licenses accurately under strict license policy settings.
+- `test/integration/test-all-phases.sh` now fails on unexpected `devcompass analyze` exit codes (`>= 2`) instead of ignoring them with `|| true`.
+
 ## [5.0.1] - 2026-12-13
 
 ### Added

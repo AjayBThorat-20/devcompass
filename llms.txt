@@ -35,10 +35,10 @@ Requires Node.js `20.19+` or `22.12+` (`24` supported). Scope is JavaScript / Ty
 
 ## Complete command & API reference
 
-- `devcompass analyze`: Flags `--path`, `--deep`, `--json`, `--format <console|json|sarif|markdown|cyclonedx|sbom|spdx>`, `--fail-on <critical|high|medium|low|kev>`, `--fail-on-license <list>`, `--only-direct`, `--baseline`, `--fail-on-incomplete`, `--ci --threshold <0-10>`, `--ecosystem`, `--offline`, `--silent`, `--no-history`, `--no-cache`. Reads optional `devcompass.config.json` (`failOn`, expiring `ignore` rules with required `reason`, `checks.<id>.enabled`).
+- `devcompass analyze`: Flags `--path`, `--deep`, `--json`, `--format <console|json|sarif|markdown|cyclonedx|sbom|spdx>`, `--fail-on <critical|high|medium|low|kev>`, `--fail-on-license <list>`, `--fail-on-unknown-license`, `--fail-on-invalid-license`, `--only-direct`, `--baseline`, `--fail-on-incomplete`, `--ci --threshold <0-10>`, `--ecosystem`, `--offline`, `--silent`, `--no-history`, `--no-cache`, `--summary-file <file>`. Reads optional `devcompass.config.json` (`failOn`, `policy` strict license gates, expiring `ignore` rules with required `reason`, `checks.<id>.enabled`).
 - `devcompass baseline`: `baseline save [--offline --allow-incomplete]` writes `.devcompass-baseline.json`; `baseline show` inspects accepted entries.
 - `devcompass why <package>`: Traces every installed copy and parent dependency chain across `npm`/`pnpm`/`yarn`/`bun` lockfiles.
-- `devcompass fix`: Flags `--all`, `--overrides`, `--verify`, `--test-cmd <cmd>`, `--migrate-syntax`, `--remove-unused`, `--dry-run` (`--dry`, `--preview`), `--yes`; subcommand `fix undo`.
+- `devcompass fix`: Flags `--all`, `--overrides`, `--verify`, `--test-cmd <cmd>`, `--migrate-syntax`, `--allow-external-ai`, `--remove-unused`, `--dry-run` (`--dry`, `--preview`), `--yes`; subcommand `fix undo`.
 - `devcompass backup`: `backup list`, `backup info --name <name>`, `backup restore --name <name> [--force]`, `backup clean [--keep N --force]` across `package.json` and active lockfiles.
 - `devcompass graph`: Interactive offline D3 dependency graph (Tree, Force, Radial, Conflict, Analytics) exporting `.html` or `.json`; flags `--dev`, `--layout`, `--filter`, `--depth`, `--width`, `--height`, `--open`.
 - `devcompass snapshot` / `compare` / `history` / `timeline`: SQLite health snapshots (`history.db`), snapshot diffs (`compare <id1> <id2>`), stats/summaries, and offline D3 `--open` timeline charts.
