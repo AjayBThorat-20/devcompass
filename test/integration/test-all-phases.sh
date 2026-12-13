@@ -388,9 +388,14 @@ fi
 # Integration Test 2: History Persistence
 echo ""
 echo "Integration 2: History Database Persistence"
-SNAPSHOT_COUNT_BEFORE=$(devcompass snapshot list --limit 100 2>/dev/null | grep -c "Snapshot #" || true)
-devcompass analyze > /dev/null 2>&1
-SNAPSHOT_COUNT_AFTER=$(devcompass snapshot list --limit 100 2>/dev/null | grep -c "Snapshot #" || true)
+get_snapshot_count() {
+    local count
+    count=$(NO_COLOR=1 FORCE_COLOR=0 devcompass snapshot list --limit 10000 2>/dev/null | grep -oE 'Total:[[:space:]]*[0-9]+' | grep -oE '[0-9]+' | tail -n 1 || true)
+    echo "${count:-0}"
+}
+SNAPSHOT_COUNT_BEFORE=$(get_snapshot_count)
+devcompass analyze > /dev/null 2>&1 || true
+SNAPSHOT_COUNT_AFTER=$(get_snapshot_count)
 if [ "$SNAPSHOT_COUNT_AFTER" -gt "$SNAPSHOT_COUNT_BEFORE" ]; then
     test_result "Snapshot persistence ($SNAPSHOT_COUNT_BEFORE → $SNAPSHOT_COUNT_AFTER)"
 else

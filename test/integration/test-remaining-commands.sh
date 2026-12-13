@@ -259,9 +259,19 @@ echo -e "${MAGENTA}PHASE 11: LLM Command (Detailed)${NC}"
 echo -e "${MAGENTA}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
 echo ""
 
+LOCAL_PROVIDER_PRECONFIGURED=false
+if NO_COLOR=1 FORCE_COLOR=0 devcompass llm list 2>/dev/null | grep -qE '[[:space:]]local([[:space:]]|$)'; then
+  LOCAL_PROVIDER_PRECONFIGURED=true
+fi
+
+test_command "LLM: Add Local Provider" "devcompass llm add --provider local --model llama2" ""
 test_command "LLM: Stats" "devcompass llm stats" ""
 test_command "LLM: Set Default" "devcompass llm default local" ""
 test_command "LLM: Update Provider" "devcompass llm update local --model qwen2.5:0.5b" ""
+
+if [ "$LOCAL_PROVIDER_PRECONFIGURED" = "false" ]; then
+  devcompass llm remove local > /dev/null 2>&1 || true
+fi
 
 # ============================================================
 # PHASE 12: AI Command (Detailed)
