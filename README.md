@@ -188,7 +188,7 @@ const policy = evaluatePolicy(result.issues, { failOn: 'high', reachableOnly: tr
 
 ```bash
 npm run lint             # zero-dependency syntax, JSON, LF, and safety checks (238 JS, 10 JSON)
-npm run test:coverage    # 440 unit tests via node:test + c8 (--lines 85 gate; ~91.3% line coverage)
+npm run test:coverage    # 441 unit tests via node:test + c8 (--lines 85 gate; ~91.3% line coverage)
 npm run test:aggressive  # 22 fuzzing, policy-gate, SARIF/SBOM, traversal, and concurrency checks
 npm run benchmark        # reproducible 2,000-node offline benchmark (scripts/benchmark.js)
 ```
