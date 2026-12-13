@@ -156,9 +156,16 @@ test('action.yml pins upload-sarif & github-script by commit SHA, installs once,
   assert.match(yml, /github\/codeql-action\/upload-sarif@[0-9a-f]{40}\s+#\s+v4/);
   assert.match(yml, /pr-comment:/);
   assert.match(yml, /<!-- devcompass-pr-comment -->/);
-  assert.match(yml, /actions\/github-script@[0-9a-f]{40}\s+#\s+v7/);
+  assert.match(yml, /actions\/github-script@[0-9a-f]{40}\s+#\s+v9/);
   assert.match(yml, /npm install\b[^\n]*devcompass@\$\{INPUT_VERSION\}/);
   assert.match(yml, /INPUT_PR_COMMENT:\s*\$\{\{\s*inputs\.pr-comment\s*\}\}/);
+});
+
+test('ci.yml version-guard tolerates matching release commit tag and upgrades Node 20 actions', () => {
+  const ci = fs.readFileSync(path.resolve(__dirname, '../../.github/workflows/ci.yml'), 'utf8');
+  assert.match(ci, /TAG_COMMIT=.*git rev-parse[^\n]*refs\/tags\/v\$PACKAGE_VERSION/);
+  assert.match(ci, /PUBLISHED_GIT_HEAD=.*gitHead/);
+  assert.doesNotMatch(ci, /11d5960a326750d5838078e36cf38b85af677262|49933ea5288caeca8642d1e84afbd3f7d6820020/);
 });
 
 test('scripts/lint.js passes across the repository', () => {

@@ -21,12 +21,12 @@ jobs:
     # would fail on ordinary work, not just an actual version mistake.
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
 
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
 
@@ -34,10 +34,16 @@ jobs:
         run: npm ci
 
       - name: Verify package.json version isn't already published or tagged
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+          COMMIT_SHA: ${{ github.sha }}
         run: |
           PACKAGE_VERSION=$(node -p "require('./package.json').version")
 
-          BASE_SHA="${{ github.event.pull_request.base.sha || github.event.before }}"
+          BASE_SHA="${PR_BASE_SHA:-$PUSH_BEFORE_SHA}"
+          HEAD_COMMIT="${PR_HEAD_SHA:-$COMMIT_SHA}"
           PREV_VERSION=""
           if [ -n "$BASE_SHA" ] && [ "$BASE_SHA" != "0000000000000000000000000000000000000000" ] && git cat-file -e "$BASE_SHA" 2>/dev/null; then
             PREV_VERSION=$(git show "$BASE_SHA:package.json" 2>/dev/null | node -e "
@@ -54,22 +60,39 @@ jobs:
 
           echo "package.json version changed: ${PREV_VERSION:-<none>} -> $PACKAGE_VERSION"
 
-          NPM_VERSION=$(npm view devcompass version 2>/dev/null || echo "0.0.0")
-          echo "npm registry version: $NPM_VERSION"
-
+          TAG_COMMIT=""
           if git rev-parse -q --verify "refs/tags/v$PACKAGE_VERSION" >/dev/null 2>&1; then
-            echo "::error::git tag v$PACKAGE_VERSION already exists — bump package.json to a new version."
-            exit 1
+            TAG_COMMIT=$(git rev-parse -q --verify "refs/tags/v$PACKAGE_VERSION^{commit}" 2>/dev/null || true)
+            if [ -z "$TAG_COMMIT" ] || [ "$TAG_COMMIT" != "$HEAD_COMMIT" ]; then
+              echo "::error::git tag v$PACKAGE_VERSION already exists at ${TAG_COMMIT:-unknown} (expected $HEAD_COMMIT) — bump package.json to a new version."
+              exit 1
+            fi
+            echo "git tag v$PACKAGE_VERSION points to current commit ($HEAD_COMMIT)."
           fi
 
-          PACKAGE_VERSION="$PACKAGE_VERSION" NPM_VERSION="$NPM_VERSION" node -e "
+          NPM_VERSION=$(npm view devcompass version 2>/dev/null || echo "0.0.0")
+          PUBLISHED_GIT_HEAD=""
+          if [ "$NPM_VERSION" = "$PACKAGE_VERSION" ]; then
+            PUBLISHED_GIT_HEAD=$(npm view "devcompass@${PACKAGE_VERSION}" gitHead 2>/dev/null || true)
+          fi
+          echo "npm registry version: $NPM_VERSION"
+
+          PACKAGE_VERSION="$PACKAGE_VERSION" NPM_VERSION="$NPM_VERSION" TAG_COMMIT="$TAG_COMMIT" HEAD_COMMIT="$HEAD_COMMIT" PUBLISHED_GIT_HEAD="$PUBLISHED_GIT_HEAD" node -e "
             const semver = require('semver');
             const pkg = process.env.PACKAGE_VERSION;
             const published = process.env.NPM_VERSION;
-            if (!semver.gt(pkg, published)) {
-              console.error(\`::error::package.json version (\${pkg}) must be greater than the published npm version (\${published}).\`);
-              process.exit(1);
+            const sameReleaseCommit = Boolean(
+              process.env.HEAD_COMMIT &&
+              process.env.TAG_COMMIT === process.env.HEAD_COMMIT &&
+              process.env.PUBLISHED_GIT_HEAD === process.env.HEAD_COMMIT
+            );
+            if (semver.gt(pkg, published)) process.exit(0);
+            if (semver.eq(pkg, published) && sameReleaseCommit) {
+              console.log('npm devcompass@' + pkg + ' matches current tagged commit ' + process.env.HEAD_COMMIT + '.');
+              process.exit(0);
             }
+            console.error(\`::error::package.json version (\${pkg}) must be greater than the published npm version (\${published}).\`);
+            process.exit(1);
           "
 
   test:
@@ -88,11 +111,11 @@ jobs:
             node: '20'
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.node }}
 
@@ -113,11 +136,11 @@ jobs:
     # Drives the real globally-linked CLI against the 5 fixture projects in test/
     # using an isolated DEVCOMPASS_HOME and failing on any smoke-suite regression.
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
 
