@@ -6,8 +6,16 @@
 // acceptable at all, which is what most teams actually want to enforce in CI
 // ("no HIGH or CRITICAL findings"), whatever that does to the score.
 
+const fs = require('fs');
+const path = require('path');
 const { getSeverityWeight } = require('../utils/severity');
 const { parseSpdxExpression, evaluateSpdxAst } = require('../utils/spdx');
+
+const LICENSE_RISKS = JSON.parse(
+  fs.readFileSync(path.join(__dirname, '../../../data/license-risks.json'), 'utf8')
+);
+const KNOWN_LICENSE_IDS = new Set(Object.keys(LICENSE_RISKS).map(k => k.toLowerCase()));
+const EXPLICIT_UNKNOWN_LICENSES = new Set(['unknown', 'unlicensed', 'none', 'noassertion']);
 
 const EXIT_CODES = {
   PASS: 0,
@@ -45,13 +53,62 @@ function licenseId(license) {
   return null;
 }
 
+function isKnownLicenseToken(id, exception) {
+  const lower = id.toLowerCase();
+  if (EXPLICIT_UNKNOWN_LICENSES.has(lower)) return false;
+  if (exception) {
+    if (KNOWN_LICENSE_IDS.has(`${lower} with ${exception.toLowerCase()}`)) return true;
+  }
+  const base = lower.replace(/(\+|-(?:only|or-later))$/i, '');
+  return KNOWN_LICENSE_IDS.has(lower) || KNOWN_LICENSE_IDS.has(base);
+}
+
+// Categorizes a license value as `'valid'` (parsed SPDX using known ids),
+// `'invalid'` (malformed SPDX syntax or non-string/object type), or
+// `'unknown'` (missing, UNLICENSED/NONE/Unknown, or unrecognized license id).
+function classifyLicenseStatus(license) {
+  if (license === null || license === undefined) {
+    return { status: 'unknown', expression: 'Unknown' };
+  }
+  if (typeof license !== 'string') {
+    if (license && typeof license === 'object' && !Array.isArray(license) && typeof license.type === 'string') {
+      return classifyLicenseStatus(license.type);
+    }
+    return { status: 'invalid', expression: String(license) };
+  }
+
+  const trimmed = license.trim();
+  if (!trimmed || EXPLICIT_UNKNOWN_LICENSES.has(trimmed.toLowerCase())) {
+    return { status: 'unknown', expression: trimmed || 'Unknown' };
+  }
+
+  const ast = parseSpdxExpression(trimmed);
+  if (!ast) return { status: 'unknown', expression: trimmed };
+  if (ast.malformed) return { status: 'invalid', expression: trimmed };
+
+  const allKnown = Boolean(evaluateSpdxAst(ast, {
+    onLicense: ({ id, exception }) => isKnownLicenseToken(id, exception),
+    onAnd: (left, right) => left && right,
+    onOr: (left, right) => left || right
+  }));
+
+  return { status: allKnown ? 'valid' : 'unknown', expression: trimmed };
+}
+
 // Whether a package's license (an SPDX expression: "MIT", "(MIT OR
 // GPL-3.0-only)", "MIT AND (Apache-2.0 OR GPL-3.0-only)", "Apache-2.0 WITH
 // LLVM-exception") is blocked by the list. A dual-licensed "MIT OR GPL-3.0"
 // can be used under MIT, so an OR-branch is only blocked when *both* sides are
 // blocked; an AND-branch is blocked if *either* side is blocked. A listed
 // "GPL-3.0" also covers "GPL-3.0-only", "GPL-3.0-or-later" and "GPL-3.0+".
-function isLicenseBlocked(license, blockedLicenses) {
+function isLicenseBlocked(license, blockedLicenses, options = {}) {
+  const { failOnUnknownLicense = false, failOnInvalidLicense = false } = options;
+  if (failOnInvalidLicense || failOnUnknownLicense) {
+    const { status } = classifyLicenseStatus(license);
+    if (failOnInvalidLicense && status === 'invalid') return true;
+    if (failOnUnknownLicense && status === 'unknown') return true;
+  }
+
   const expression = licenseId(license);
   if (!expression || !blockedLicenses || blockedLicenses.length === 0) return false;
   const blocked = blockedLicenses.map(l => l.toLowerCase());
@@ -90,6 +147,8 @@ function evaluatePolicy(issues, policy = {}) {
   const {
     failOn = null,
     failOnLicenses = [],
+    failOnUnknownLicense = false,
+    failOnInvalidLicense = false,
     onlyDirect = false,
     directDependencies = null,
     directPackageIds = null,
@@ -100,7 +159,7 @@ function evaluatePolicy(issues, policy = {}) {
 
   const level = validateFailOn(failOn);
   const licenses = failOnLicenses || [];
-  if (!level && licenses.length === 0) {
+  if (!level && licenses.length === 0 && !failOnUnknownLicense && !failOnInvalidLicense) {
     if (incomplete && failOnIncomplete) return { matched: [], exitCode: EXIT_CODES.INCOMPLETE };
     return { matched: [], exitCode: EXIT_CODES.PASS };
   }
@@ -121,15 +180,30 @@ function evaluatePolicy(issues, policy = {}) {
     .filter(issue => matchesSeverityGate(issue, level))
     .map(issue => ({ ...issue, matchedBy: 'severity' }));
 
-  if (licenses.length > 0) {
+  if (licenses.length > 0 || failOnUnknownLicense || failOnInvalidLicense) {
     const alreadyMatched = new Set(matched.filter(m => m.type === 'license').map(m => `${m.name}@${m.version}`));
     const candidates = packages
-      ? packages.filter(pkg => !onlyDirect || pkg.direct).map(pkg => ({ name: pkg.name, version: pkg.version, license: licenseId(pkg.license) }))
+      ? packages.filter(pkg => !onlyDirect || pkg.direct).map(pkg => ({ name: pkg.name, version: pkg.version, license: pkg.license }))
       : inScope.filter(issue => issue.type === 'license').map(issue => ({ name: issue.name, version: issue.version, license: issue.metadata?.license }));
     for (const candidate of candidates) {
-      if (!isLicenseBlocked(candidate.license, licenses)) continue;
+      const { status, expression } = classifyLicenseStatus(candidate.license);
+      const blockedMatch = licenses.length > 0 && isLicenseBlocked(candidate.license, licenses);
+      const invalidMatch = failOnInvalidLicense && status === 'invalid';
+      const unknownMatch = failOnUnknownLicense && status === 'unknown';
+      if (!blockedMatch && !invalidMatch && !unknownMatch) continue;
       if (alreadyMatched.has(`${candidate.name}@${candidate.version}`)) continue;
-      matched.push({ type: 'license', name: candidate.name, version: candidate.version, metadata: { license: candidate.license }, matchedBy: 'license' });
+      const policyReason = invalidMatch
+        ? 'invalid license expression'
+        : unknownMatch
+          ? 'unknown license'
+          : 'blocked license';
+      matched.push({
+        type: 'license',
+        name: candidate.name,
+        version: candidate.version,
+        metadata: { license: expression, licenseStatus: status, policyReason },
+        matchedBy: 'license'
+      });
     }
   }
 
@@ -140,4 +214,4 @@ function evaluatePolicy(issues, policy = {}) {
   return { matched, exitCode: matched.length > 0 ? EXIT_CODES.POLICY_VIOLATION : EXIT_CODES.PASS };
 }
 
-module.exports = { evaluatePolicy, validateFailOn, isLicenseBlocked, EXIT_CODES, FAIL_ON_LEVELS };
+module.exports = { evaluatePolicy, validateFailOn, isLicenseBlocked, classifyLicenseStatus, EXIT_CODES, FAIL_ON_LEVELS };

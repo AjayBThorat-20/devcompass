@@ -48,6 +48,8 @@ async function runAnalyze(options = {}) {
     // wins over no gate at all.
     failOn = null,
     failOnLicenses = null,
+    failOnUnknownLicense = null,
+    failOnInvalidLicense = null,
     onlyDirect = false,
     failOnIncomplete = false,
     // Only findings missing from a previously-saved baseline can fail the
@@ -77,7 +79,19 @@ async function runAnalyze(options = {}) {
     const projectConfig = loadProjectConfig(projectPath);
     const effectiveFailOn = validateFailOn(failOn) || projectConfig.failOn.severity;
     const effectiveFailOnLicenses = failOnLicenses && failOnLicenses.length > 0 ? failOnLicenses : projectConfig.failOn.licenses;
-    const policyConfigured = !!effectiveFailOn || effectiveFailOnLicenses.length > 0 || !!failOnIncomplete;
+    const effectiveFailOnUnknownLicense = failOnUnknownLicense !== null
+      ? Boolean(failOnUnknownLicense)
+      : Boolean(projectConfig.policy?.failOnUnknownLicense);
+    const effectiveFailOnInvalidLicense = failOnInvalidLicense !== null
+      ? Boolean(failOnInvalidLicense)
+      : Boolean(projectConfig.policy?.failOnInvalidLicense);
+    const policyConfigured = Boolean(
+      effectiveFailOn
+      || effectiveFailOnLicenses.length > 0
+      || failOnIncomplete
+      || effectiveFailOnUnknownLicense
+      || effectiveFailOnInvalidLicense
+    );
 
     // Still skipped in silent runs (`fix`, `graph`), which only need the score.
     const wantsEcosystem = includeEcosystem && !quiet;
@@ -231,6 +245,8 @@ async function runAnalyze(options = {}) {
       policyResult = evaluatePolicy(baseline ? newIssues : allIssues, {
         failOn: effectiveFailOn,
         failOnLicenses: effectiveFailOnLicenses,
+        failOnUnknownLicense: effectiveFailOnUnknownLicense,
+        failOnInvalidLicense: effectiveFailOnInvalidLicense,
         onlyDirect,
         directDependencies,
         directPackageIds,
@@ -242,6 +258,8 @@ async function runAnalyze(options = {}) {
       metadata.policy = {
         failOn: effectiveFailOn,
         failOnLicenses: effectiveFailOnLicenses,
+        failOnUnknownLicense: effectiveFailOnUnknownLicense,
+        failOnInvalidLicense: effectiveFailOnInvalidLicense,
         onlyDirect,
         matched: policyResult.matched.map(describeMatch),
         exitCode: policyResult.exitCode
@@ -347,16 +365,25 @@ function graphFallbackVersions(graph) {
 }
 
 function describeMatch(match) {
-  const reason = match.matchedBy === 'license'
-    ? `${match.metadata?.license || 'unknown'} license`
-    : `${match.severity} ${match.type}${match.metadata?.knownExploited ? ' (known exploited)' : ''}`;
+  let reason;
+  if (match.matchedBy === 'license') {
+    if (match.metadata?.policyReason === 'invalid license expression' || match.metadata?.policyReason === 'unknown license') {
+      reason = `${match.metadata.policyReason} (${match.metadata?.license || 'Unknown'})`;
+    } else {
+      reason = `${match.metadata?.license || 'unknown'} license`;
+    }
+  } else {
+    reason = `${match.severity} ${match.type}${match.metadata?.knownExploited ? ' (known exploited)' : ''}`;
+  }
   return { id: match.id || null, package: match.name, version: match.version, reason };
 }
 
 function printPolicyResult(result, policy, skippedChecks) {
   const rules = [
     policy.failOn ? `--fail-on ${policy.failOn}` : null,
-    policy.failOnLicenses.length > 0 ? `--fail-on-license ${policy.failOnLicenses.join(',')}` : null
+    policy.failOnLicenses.length > 0 ? `--fail-on-license ${policy.failOnLicenses.join(',')}` : null,
+    policy.failOnUnknownLicense ? '--fail-on-unknown-license' : null,
+    policy.failOnInvalidLicense ? '--fail-on-invalid-license' : null
   ].filter(Boolean).join(', ') || '--fail-on-incomplete';
 
   if (result.exitCode === EXIT_CODES.INCOMPLETE) {

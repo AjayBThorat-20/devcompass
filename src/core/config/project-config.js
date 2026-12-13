@@ -19,13 +19,15 @@ const path = require('path');
 const { validateFailOn } = require('../services/policy-gate');
 
 const CONFIG_FILENAME = 'devcompass.config.json';
-const TOP_LEVEL_KEYS = ['$schema', 'failOn', 'ignore', 'checks'];
+const TOP_LEVEL_KEYS = ['$schema', 'failOn', 'policy', 'ignore', 'checks'];
+const POLICY_KEYS = ['failOnUnknownLicense', 'failOnInvalidLicense'];
 const IGNORE_KEYS = ['id', 'package', 'rule', 'reason', 'expires'];
 
 const DEFAULT_CONFIG = Object.freeze({
   path: null,
   schema: null,
   failOn: Object.freeze({ severity: null, licenses: Object.freeze([]) }),
+  policy: Object.freeze({ failOnUnknownLicense: false, failOnInvalidLicense: false }),
   ignore: Object.freeze([]),
   checks: Object.freeze({})
 });
@@ -65,6 +67,20 @@ function normalizeConfig(raw, configPath = null) {
   const licenses = failOn.licenses ?? [];
   if (!Array.isArray(licenses) || !licenses.every(l => typeof l === 'string')) fail('failOn.licenses must be an array of license ids');
 
+  const rawPolicy = raw.policy ?? {};
+  if (!rawPolicy || typeof rawPolicy !== 'object' || Array.isArray(rawPolicy)) fail('"policy" must be an object');
+  const unknownPolicy = Object.keys(rawPolicy).filter(key => !POLICY_KEYS.includes(key));
+  if (unknownPolicy.length > 0) fail(`policy has unknown key${unknownPolicy.length > 1 ? 's' : ''} ${unknownPolicy.map(k => `"${k}"`).join(', ')} (expected: ${POLICY_KEYS.join(', ')})`);
+  for (const key of POLICY_KEYS) {
+    if (rawPolicy[key] !== undefined && typeof rawPolicy[key] !== 'boolean') {
+      fail(`policy.${key} must be true or false`);
+    }
+  }
+  const policy = {
+    failOnUnknownLicense: Boolean(rawPolicy.failOnUnknownLicense),
+    failOnInvalidLicense: Boolean(rawPolicy.failOnInvalidLicense)
+  };
+
   const ignore = raw.ignore ?? [];
   if (!Array.isArray(ignore)) fail('"ignore" must be an array');
 
@@ -81,6 +97,7 @@ function normalizeConfig(raw, configPath = null) {
     path: configPath,
     schema: raw.$schema || null,
     failOn: { severity, licenses },
+    policy,
     ignore: ignore.map(validateIgnoreEntry),
     checks
   };

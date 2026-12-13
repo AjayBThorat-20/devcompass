@@ -36,6 +36,8 @@ export interface AnalyzeOptions {
   offline?: boolean;
   failOn?: FailOnLevel | null;
   failOnLicenses?: string[] | null;
+  failOnUnknownLicense?: boolean | null;
+  failOnInvalidLicense?: boolean | null;
   onlyDirect?: boolean;
   failOnIncomplete?: boolean;
   baseline?: boolean;
@@ -74,6 +76,8 @@ export interface AnalyzeMetadata {
   policy?: {
     failOn: FailOnLevel | null;
     failOnLicenses: string[];
+    failOnUnknownLicense?: boolean;
+    failOnInvalidLicense?: boolean;
     onlyDirect: boolean;
     matched: Array<{ id: string | null; package: string; version?: string; reason: string }>;
     exitCode: number;
@@ -102,6 +106,10 @@ export interface ProjectConfig {
   failOn: {
     severity: FailOnLevel | null;
     licenses: string[];
+  };
+  policy?: {
+    failOnUnknownLicense: boolean;
+    failOnInvalidLicense: boolean;
   };
   ignore: IgnoreRule[];
   checks: Record<string, { enabled: boolean }>;
@@ -139,6 +147,8 @@ export interface FixAction {
   action: FixActionType;
   type: IssueType;
   severity: Severity;
+  advisoryIds?: string[];
+  sourceIssueIds?: string[];
   message?: string;
   fix?: string | null;
   riskLevel: FixRiskLevel;
@@ -184,6 +194,7 @@ export type RemediationStatus =
   | 'verified'
   | 'partial_verified'
   | 'partial_execution'
+  | 'security_verification_incomplete'
   | 'verification_failed'
   | 'verification_skipped'
   | 'execution_failed'
@@ -216,6 +227,8 @@ export function evaluatePolicy(
   policy?: {
     failOn?: FailOnLevel | null;
     failOnLicenses?: string[] | null;
+    failOnUnknownLicense?: boolean;
+    failOnInvalidLicense?: boolean;
     onlyDirect?: boolean;
     directDependencies?: Set<string> | null;
     directPackageIds?: Set<string> | null;

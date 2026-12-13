@@ -23,6 +23,21 @@
       },
       "additionalProperties": false
     },
+    "policy": {
+      "type": "object",
+      "description": "Strict compliance options for license policy evaluation.",
+      "properties": {
+        "failOnUnknownLicense": {
+          "type": "boolean",
+          "description": "Exit 1 when any installed package has a missing, UNLICENSED, or unrecognized license."
+        },
+        "failOnInvalidLicense": {
+          "type": "boolean",
+          "description": "Exit 1 when any installed package has a malformed SPDX license expression."
+        }
+      },
+      "additionalProperties": false
+    },
     "ignore": {
       "type": "array",
       "description": "Findings to suppress (removed before scoring and policy gates). Every entry needs a reason so accepted risks stay visible.",

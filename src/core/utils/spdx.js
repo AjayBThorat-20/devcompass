@@ -5,6 +5,13 @@
 // license blocking and dynamic-license risk scoring consistent on nested
 // expressions such as `MIT AND (Apache-2.0 OR GPL-3.0-only)`.
 
+const VALID_SPDX_ID_RE = /^(?:LicenseRef-[A-Za-z0-9.-]+|DocumentRef-[A-Za-z0-9.-]+:LicenseRef-[A-Za-z0-9.-]+|[A-Za-z0-9][A-Za-z0-9.-]*\+?)$/;
+const VALID_EXCEPTION_RE = /^[A-Za-z0-9][A-Za-z0-9.-]*$/;
+
+function isValidSpdxId(id) {
+  return typeof id === 'string' && VALID_SPDX_ID_RE.test(id);
+}
+
 function tokenizeSpdx(expression) {
   const tokens = [];
   let i = 0;
@@ -81,7 +88,7 @@ function parseSpdxExpression(expression) {
       return inner;
     }
 
-    if (tok.type !== 'id') {
+    if (tok.type !== 'id' || !isValidSpdxId(tok.value)) {
       throw new Error(`Unexpected token "${tok.value}" in SPDX expression`);
     }
     consume();
@@ -90,7 +97,7 @@ function parseSpdxExpression(expression) {
     if (peek()?.type === 'WITH') {
       consume();
       const exc = peek();
-      if (!exc || exc.type !== 'id') {
+      if (!exc || exc.type !== 'id' || !VALID_EXCEPTION_RE.test(exc.value)) {
         throw new Error('Expected exception identifier after WITH');
       }
       consume();
@@ -120,4 +127,4 @@ function evaluateSpdxAst(ast, { onLicense, onAnd, onOr }) {
   return null;
 }
 
-module.exports = { parseSpdxExpression, evaluateSpdxAst };
+module.exports = { parseSpdxExpression, evaluateSpdxAst, isValidSpdxId };
