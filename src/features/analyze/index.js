@@ -16,6 +16,7 @@ const { loadProjectConfig, applyIgnores, matchesIgnoreEntry, isIgnoreExpired } =
 const { evaluatePolicy, validateFailOn, EXIT_CODES } = require('../../core/services/policy-gate');
 const { loadBaseline, applyBaseline, BASELINE_FILENAME } = require('../../core/services/baseline');
 const { enrichIssuesWithGraphContext } = require('../../core/services/issue-context');
+const { enrichIssuesWithReachability } = require('../reachability/reachability.analyzer');
 const { enrichInstallScripts } = require('../security/script-scanner');
 const logger = require('../../shared/utils/logger').default;
 
@@ -45,6 +46,8 @@ async function runAnalyze(options = {}) {
     // Also check unused files, exports, functions, TypeScript types, unlisted
     // deps, and unresolved imports (--unused-code or checks['unused-code'].enabled).
     includeUnusedCode = false,
+    // AST source-import & vulnerable-function reachability analysis (default on; disable via --no-reachability).
+    includeReachability = true,
     // Skip every check that needs the network.
     offline = false,
     // Policy gates. A flag wins over devcompass.config.json's failOn, which
@@ -53,6 +56,7 @@ async function runAnalyze(options = {}) {
     failOnLicenses = null,
     failOnUnknownLicense = null,
     failOnInvalidLicense = null,
+    reachableOnly = null,
     onlyDirect = false,
     failOnIncomplete = false,
     // Only findings missing from a previously-saved baseline can fail the
@@ -88,6 +92,9 @@ async function runAnalyze(options = {}) {
     const effectiveFailOnInvalidLicense = failOnInvalidLicense !== null
       ? Boolean(failOnInvalidLicense)
       : Boolean(projectConfig.policy?.failOnInvalidLicense);
+    const effectiveReachableOnly = reachableOnly !== null
+      ? Boolean(reachableOnly)
+      : Boolean(projectConfig.policy?.reachableOnly);
     const policyConfigured = Boolean(
       effectiveFailOn
       || effectiveFailOnLicenses.length > 0
@@ -153,6 +160,27 @@ async function runAnalyze(options = {}) {
     // accepted risks get reviewed again instead of staying hidden forever.
     const { kept: allIssues, ignored: ignoredIssues, expired: expiredIgnores } = applyIgnores(collector.getAll(), projectConfig);
     enrichIssuesWithGraphContext(allIssues, { graph, packageJson: collectorPackageJson });
+    let reachabilitySummary = { enabled: false };
+    if (includeReachability !== false) {
+      try {
+        const res = enrichIssuesWithReachability(allIssues, { projectPath, graph, packageJson: collectorPackageJson });
+        reachabilitySummary = {
+          enabled: true,
+          filesScanned: res.filesScanned,
+          entryFiles: res.entryFiles,
+          sourceEdges: res.sourceEdges,
+          dynamicImportFiles: res.dynamicImportFiles,
+          vulnerabilitiesAnalyzed: res.vulnerabilitiesAnalyzed,
+          reachableCount: res.reachableCount,
+          functionReachableCount: res.functionReachableCount,
+          unreachableCount: res.unreachableCount,
+          unknownCount: res.unknownCount
+        };
+      } catch (error) {
+        logger.debug('Reachability analysis failed:', error.message);
+        reachabilitySummary = { enabled: false, error: error.message };
+      }
+    }
     if (expiredIgnores.length > 0 && !quiet) {
       console.error(`\n⚠️  ${expiredIgnores.length} ignore(s) in devcompass.config.json have expired — their finding(s) are back in this report.\n`);
     }
@@ -214,6 +242,7 @@ async function runAnalyze(options = {}) {
       totalDependencies,
       // Informational only, never scored (see listInstallScripts + inspect script risks).
       installScripts: enrichInstallScripts(projectPath, listInstallScripts(graph), graph),
+      reachability: reachabilitySummary,
       ...(workspacePackages.length > 0 ? { workspaces: workspacePackages.map(w => w.name) } : {}),
       ignoredCount: ignoredIssues.length,
       ...(expiringIgnores.length > 0 ? { expiringIgnoresCount: expiringIgnores.length } : {}),
@@ -251,6 +280,7 @@ async function runAnalyze(options = {}) {
         failOnLicenses: effectiveFailOnLicenses,
         failOnUnknownLicense: effectiveFailOnUnknownLicense,
         failOnInvalidLicense: effectiveFailOnInvalidLicense,
+        reachableOnly: effectiveReachableOnly,
         onlyDirect,
         directDependencies,
         directPackageIds,
@@ -264,6 +294,7 @@ async function runAnalyze(options = {}) {
         failOnLicenses: effectiveFailOnLicenses,
         failOnUnknownLicense: effectiveFailOnUnknownLicense,
         failOnInvalidLicense: effectiveFailOnInvalidLicense,
+        reachableOnly: effectiveReachableOnly,
         onlyDirect,
         matched: policyResult.matched.map(describeMatch),
         exitCode: policyResult.exitCode
@@ -387,7 +418,8 @@ function printPolicyResult(result, policy, skippedChecks) {
     policy.failOn ? `--fail-on ${policy.failOn}` : null,
     policy.failOnLicenses.length > 0 ? `--fail-on-license ${policy.failOnLicenses.join(',')}` : null,
     policy.failOnUnknownLicense ? '--fail-on-unknown-license' : null,
-    policy.failOnInvalidLicense ? '--fail-on-invalid-license' : null
+    policy.failOnInvalidLicense ? '--fail-on-invalid-license' : null,
+    policy.reachableOnly ? '--reachable-only' : null
   ].filter(Boolean).join(', ') || '--fail-on-incomplete';
 
   if (result.exitCode === EXIT_CODES.INCOMPLETE) {

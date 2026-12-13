@@ -34,6 +34,10 @@
         "failOnInvalidLicense": {
           "type": "boolean",
           "description": "Exit 1 when any installed package has a malformed SPDX license expression."
+        },
+        "reachableOnly": {
+          "type": "boolean",
+          "description": "Ignore statically proven unreachable vulnerabilities (not-imported or function-not-reached) in policy gates."
         }
       },
       "additionalProperties": false

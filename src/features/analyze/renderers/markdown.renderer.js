@@ -9,6 +9,9 @@ function formatPackageContext(issue) {
   if (typeof issue.metadata?.direct === 'boolean') {
     tags.push(issue.metadata.direct ? 'direct' : 'transitive');
   }
+  if (issue.metadata?.reachability?.status && issue.metadata.reachability.status !== 'unknown') {
+    tags.push(issue.metadata.reachability.status);
+  }
   if (issue.metadata?.unused && issue.type !== 'unused') tags.push('unused');
   return tags.length > 0 ? ` (${tags.join(', ')})` : '';
 }
@@ -47,6 +50,7 @@ function renderMarkdownOutput(issues, metadata, { returnString = false } = {}) {
     if (issues.length > top.length) lines.push(`_...and ${issues.length - top.length} more. Run \`devcompass analyze --deep\` for the full report._`);
 
     const withPaths = top.filter(i => Array.isArray(i.metadata?.via) && i.metadata.via.length > 0);
+    const withCallSites = top.filter(i => i.metadata?.reachability?.evidence?.[0]?.file);
     const overrides = Object.assign({}, ...top.map(i => i.metadata?.overrideSuggestion).filter(Boolean));
     if (withPaths.length > 0 || Object.keys(overrides).length > 0) {
       lines.push('');
@@ -60,6 +64,14 @@ function renderMarkdownOutput(issues, metadata, { returnString = false } = {}) {
         lines.push(JSON.stringify({ overrides }, null, 2));
         lines.push('```');
       }
+    }
+    if (withCallSites.length > 0) {
+      lines.push('');
+      lines.push('### Source reachability call paths');
+      withCallSites.slice(0, 10).forEach(issue => {
+        const ev = issue.metadata.reachability.evidence[0];
+        lines.push(`- \`${issue.name}@${issue.version}\` (${issue.metadata.reachability.status}): \`${ev.file}:${ev.line || 1}:${ev.col || 1}\`${ev.chain ? ` — ${ev.chain}` : ''}`);
+      });
     }
   }
 

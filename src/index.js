@@ -17,10 +17,13 @@ const { why } = require('./core/graph/why');
 const { checkPackage, checkPackages } = require('./features/preinstall');
 const { createMcpServer } = require('./features/mcp/server');
 const { analyzeUnusedCode } = require('./features/unused');
+const { analyzeReachability, buildSourceImportGraph } = require('./features/reachability');
 
 module.exports = {
   analyze: runAnalyze,
   analyzeUnusedCode,
+  analyzeReachability,
+  buildSourceImportGraph,
   checkPackage,
   checkPackages,
   createMcpServer,

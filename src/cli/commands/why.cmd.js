@@ -13,6 +13,7 @@ module.exports = function registerWhyCommand(program) {
     .command('why <package>')
     .description('Show how a package got into the dependency tree')
     .option('-p, --path <path>', 'Project path', process.cwd())
+    .option('--reach', 'Include source-code import paths and function call sites')
     .action(async (packageName, options) => {
       const projectPath = options.path;
       try {
@@ -49,6 +50,19 @@ module.exports = function registerWhyCommand(program) {
           console.log('');
         }
 
+        console.log('');
+        if (options.reach) {
+          const { analyzeReachability } = require('../../features/reachability');
+          const reachReport = await analyzeReachability(projectPath, { targetPackage: packageName, graph, offline: true, packageJson });
+          const item = reachReport.findings?.[0];
+          if (item) {
+            console.log(chalk.bold.yellow(`Source Reachability: ${item.status} (${item.reason})`));
+            (item.evidence || []).slice(0, 5).forEach(ev => {
+              console.log(chalk.cyan(`  ${ev.file}:${ev.line || 1}:${ev.col || 1}${ev.chain ? ` (${ev.chain})` : ''}`));
+            });
+            console.log('');
+          }
+        }
         console.log(chalk.gray('Run `devcompass analyze --deep` for vulnerability/license findings on these packages, and `devcompass fix --dry-run` for suggested overrides.\n'));
       } catch (error) {
         console.error(chalk.red('\n❌ why failed:'), error.message);

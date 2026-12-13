@@ -149,6 +149,7 @@ function evaluatePolicy(issues, policy = {}) {
     failOnLicenses = [],
     failOnUnknownLicense = false,
     failOnInvalidLicense = false,
+    reachableOnly = false,
     onlyDirect = false,
     directDependencies = null,
     directPackageIds = null,
@@ -174,7 +175,15 @@ function evaluatePolicy(issues, policy = {}) {
     }
     return !directDependencies || directDependencies.has(issue.name);
   };
-  const inScope = issues.filter(issue => !onlyDirect || isDirect(issue));
+  const inScope = issues.filter(issue => {
+    if (onlyDirect && !isDirect(issue)) return false;
+    // Conservative: only statically confirmed unreachable (`reachable === false`)
+    // security issues are excluded when --reachable-only is active.
+    if (reachableOnly && issue.type === 'security' && issue.metadata?.reachability?.reachable === false) {
+      return false;
+    }
+    return true;
+  });
 
   const matched = inScope
     .filter(issue => matchesSeverityGate(issue, level))

@@ -38,6 +38,7 @@ require('../src/cli/commands/fix.cmd')(program);
 require('../src/cli/commands/backup.cmd')(program);
 require('../src/cli/commands/graph.cmd')(program);
 require('../src/cli/commands/why.cmd')(program);
+require('../src/cli/commands/reachability.cmd')(program);
 require('../src/cli/commands/history.cmd')(program);
 require('../src/cli/commands/compare.cmd')(program);
 require('../src/cli/commands/snapshot.cmd')(program);

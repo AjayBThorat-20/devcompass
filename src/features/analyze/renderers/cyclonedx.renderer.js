@@ -159,7 +159,22 @@ function buildCycloneDxBom(issues = [], metadata = {}, { graph = null, packageJs
   };
 
   for (const issue of issues || []) {
-    pushIssueVulns(issue);
+    const reach = issue?.metadata?.reachability;
+    let vexAnalysis = null;
+    if (reach && reach.reachable === false) {
+      vexAnalysis = {
+        state: 'not_affected',
+        justification: 'code_not_reachable',
+        detail: reach.reason || `Unreachable (${reach.status})`
+      };
+    } else if (reach && reach.reachable === true) {
+      const chainSuffix = reach.evidence?.[0]?.chain ? ` (${reach.evidence[0].chain})` : '';
+      vexAnalysis = {
+        state: 'exploitable',
+        detail: `${reach.reason || reach.status}${chainSuffix}`
+      };
+    }
+    pushIssueVulns(issue, vexAnalysis);
   }
   for (const item of ignoredFindings || []) {
     if (item?.issue && item?.entry) {

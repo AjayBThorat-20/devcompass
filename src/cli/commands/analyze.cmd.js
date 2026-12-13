@@ -23,6 +23,8 @@ module.exports = function registerAnalyzeCommand(program) {
     .option('--fail-on-unknown-license', 'Exit 1 if any installed package has a missing, UNLICENSED, or unrecognized license')
     .option('--fail-on-invalid-license', 'Exit 1 if any installed package has a malformed SPDX license expression')
     .option('--only-direct', 'Policy gates ignore packages not declared in package.json')
+    .option('--reachable-only', 'Policy gates ignore statically proven unreachable vulnerabilities')
+    .option('--no-reachability', 'Skip AST source-import and vulnerable-function reachability analysis')
     .option('--baseline', 'Policy gates ignore findings recorded in .devcompass-baseline.json (see `devcompass baseline save`)')
     .option('--fail-on-incomplete', 'Exit 2 if a check could not complete or was skipped (network error, --offline)')
     .option('--ci', 'CI mode - exit with error code if score below threshold')
@@ -69,6 +71,8 @@ module.exports = function registerAnalyzeCommand(program) {
           failOnLicenses,
           failOnUnknownLicense: options.failOnUnknownLicense === true ? true : null,
           failOnInvalidLicense: options.failOnInvalidLicense === true ? true : null,
+          reachableOnly: options.reachableOnly === true ? true : null,
+          includeReachability: options.reachability !== false,
           onlyDirect: !!options.onlyDirect,
           failOnIncomplete: !!options.failOnIncomplete,
           baseline: !!options.baseline,

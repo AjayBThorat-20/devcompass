@@ -237,12 +237,53 @@ function buildResult(issue, resolveLocation) {
     : `${issue.name || 'unknown'}@${issue.version || 'unknown'}`;
   const physicalLocation = resolveLocation(issue);
   const uri = physicalLocation.artifactLocation.uri;
+  const reach = issue.metadata?.reachability;
+  const codeFlows = [];
+  if (reach && Array.isArray(reach.evidence) && reach.evidence.length > 0) {
+    const ev = reach.evidence[0];
+    if (ev?.file) {
+      const chainParts = Array.isArray(reach.callPaths?.[0]) ? reach.callPaths[0] : [];
+      const threadLocations = [];
+      for (const hop of chainParts) {
+        if (typeof hop !== 'string' || !hop.includes('.') || hop === ev.file) {
+          if (typeof hop === 'string' && hop !== ev.file && !hop.includes('node_modules')) {
+            threadLocations.push({
+              location: {
+                physicalLocation: { artifactLocation: { uri: hop }, region: { startLine: 1 } },
+                message: { text: `Entry / import edge: ${hop}` }
+              }
+            });
+          }
+          continue;
+        }
+        if (hop !== ev.file) {
+          threadLocations.push({
+            location: {
+              physicalLocation: { artifactLocation: { uri: hop }, region: { startLine: 1 } },
+              message: { text: `Imported via ${hop}` }
+            }
+          });
+        }
+      }
+      threadLocations.push({
+        location: {
+          physicalLocation: {
+            artifactLocation: { uri: ev.file },
+            region: { startLine: Math.max(1, ev.line || 1), startColumn: Math.max(1, ev.col || 1) }
+          },
+          message: { text: ev.chain || `${issue.name}${ev.symbol ? `.${ev.symbol}` : ''} invoked` }
+        }
+      });
+      codeFlows.push({ threadFlows: [{ locations: threadLocations }] });
+    }
+  }
 
   return {
     ruleId: rule.id,
     level,
     message: { text: `${targetLabel}: ${issue.message || rule.name}${issue.risk ? ` — ${issue.risk}` : ''}` },
     locations: [{ physicalLocation }],
+    ...(codeFlows.length > 0 ? { codeFlows } : {}),
     partialFingerprints: {
       'primaryLocationLineHash/v1': buildFingerprint(rule.id, issue, uri)
     },
@@ -257,7 +298,14 @@ function buildResult(issue, resolveLocation) {
       epssScore: issue.metadata?.epssScore ?? null,
       direct: issue.metadata?.direct ?? null,
       devOnly: issue.metadata?.devOnly ?? null,
-      via: issue.metadata?.via || []
+      via: issue.metadata?.via || [],
+      ...(reach ? {
+        reachabilityStatus: reach.status,
+        reachable: reach.reachable,
+        calledSymbols: reach.calledSymbols || [],
+        vulnerableSymbols: reach.vulnerableSymbols || [],
+        callPaths: (reach.callPaths || []).map(p => p.join(' -> '))
+      } : {})
     }
   };
 }

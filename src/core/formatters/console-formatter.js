@@ -30,17 +30,28 @@ class ConsoleFormatter {
       // Confirmed exploited in the wild (CISA KEV) — worth calling out even
       // among other CRITICAL/HIGH findings that are only severe on paper.
       const kevTag = issue.metadata?.knownExploited ? ' ' + chalk.bgRed.white(' KNOWN EXPLOITED ') : '';
+      const reachStatus = issue.metadata?.reachability?.status;
+      const reachBadge = reachStatus === 'function-reachable'
+        ? ' ' + chalk.bgMagenta.white(' FUNCTION REACHABLE ')
+        : '';
       const scopeTags = [];
       if (issue.metadata?.scope) scopeTags.push(issue.metadata.scope);
       if (typeof issue.metadata?.direct === 'boolean') scopeTags.push(issue.metadata.direct ? 'direct' : 'transitive');
+      if (reachStatus && reachStatus !== 'function-reachable' && reachStatus !== 'unknown') scopeTags.push(reachStatus);
       if (issue.metadata?.unused && issue.type !== 'unused') scopeTags.push('unused');
       const scopeLabel = scopeTags.length > 0 ? ' ' + chalk.dim(`[${scopeTags.join(' | ')}]`) : '';
 
-      console.log(chalk[color](`${index + 1}. ${icon} ${issue.severity} — ${issue.name}@${issue.version}`) + kevTag + scopeLabel);
+      console.log(chalk[color](`${index + 1}. ${icon} ${issue.severity} — ${issue.name}@${issue.version}`) + kevTag + reachBadge + scopeLabel);
       console.log(chalk.gray(`   → ${issue.message}`));
       if (issue.risk) console.log(chalk.gray(`   → Risk: ${issue.risk}`));
       if (Array.isArray(issue.metadata?.via) && issue.metadata.via.length > 0) {
         console.log(chalk.gray(`   → Path: ${issue.metadata.via[0]}`));
+      }
+      const ev = issue.metadata?.reachability?.evidence?.[0];
+      if (ev?.file) {
+        console.log(chalk.cyan(`   → Call path: ${ev.file}:${ev.line || 1}:${ev.col || 1}${ev.chain ? ` (${ev.chain})` : ''}`));
+      } else if (reachStatus && reachStatus !== 'unknown' && issue.metadata?.reachability?.reason) {
+        console.log(chalk.gray(`   → Reachability: ${issue.metadata.reachability.reason}`));
       }
       if (issue.metadata?.overrideSuggestion) {
         console.log(chalk.gray(`   → Override: ${JSON.stringify(issue.metadata.overrideSuggestion)}`));

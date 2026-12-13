@@ -34,11 +34,13 @@ export interface AnalyzeOptions {
   ciThreshold?: number;
   includeEcosystem?: boolean;
   includeUnusedCode?: boolean;
+  includeReachability?: boolean;
   offline?: boolean;
   failOn?: FailOnLevel | null;
   failOnLicenses?: string[] | null;
   failOnUnknownLicense?: boolean | null;
   failOnInvalidLicense?: boolean | null;
+  reachableOnly?: boolean | null;
   onlyDirect?: boolean;
   failOnIncomplete?: boolean;
   baseline?: boolean;
@@ -79,9 +81,23 @@ export interface AnalyzeMetadata {
     failOnLicenses: string[];
     failOnUnknownLicense?: boolean;
     failOnInvalidLicense?: boolean;
+    reachableOnly?: boolean;
     onlyDirect: boolean;
     matched: Array<{ id: string | null; package: string; version?: string; reason: string }>;
     exitCode: number;
+  };
+  reachability?: {
+    enabled: boolean;
+    filesScanned?: number;
+    entryFiles?: number;
+    sourceEdges?: number;
+    dynamicImportFiles?: number;
+    vulnerabilitiesAnalyzed?: number;
+    reachableCount?: number;
+    functionReachableCount?: number;
+    unreachableCount?: number;
+    unknownCount?: number;
+    error?: string;
   };
   [key: string]: unknown;
 }
@@ -111,6 +127,7 @@ export interface ProjectConfig {
   policy?: {
     failOnUnknownLicense: boolean;
     failOnInvalidLicense: boolean;
+    reachableOnly?: boolean;
   };
   ignore: IgnoreRule[];
   checks: Record<string, { enabled: boolean }>;
@@ -334,6 +351,92 @@ export interface UnusedCodeResult {
   exitCode: number;
 }
 
+export type ReachabilityStatusValue =
+  | 'function-reachable'
+  | 'package-reachable'
+  | 'function-not-reached'
+  | 'not-imported'
+  | 'unknown';
+
+export interface ReachabilityEvidence {
+  file: string;
+  line: number;
+  col: number;
+  symbol?: string | null;
+  subpath?: string | null;
+  chain: string;
+}
+
+export interface PackageReachability {
+  status: ReachabilityStatusValue;
+  reachable: boolean | null;
+  confidence: Confidence;
+  scope: string;
+  reason: string;
+  vulnerableSymbols: string[];
+  calledSymbols: string[];
+  accessedSymbols?: string[];
+  importedIn: Array<{ file: string; line: number; col: number; subpath: string | null; isTest: boolean; reachableFromEntry: boolean }>;
+  callPaths: string[][];
+  evidence: ReachabilityEvidence[];
+  nodeModulesHops: number;
+}
+
+export interface ReachabilityFinding extends PackageReachability {
+  package: string;
+  version: string;
+  severity?: Severity;
+  summary?: string;
+  advisoryIds: string[];
+}
+
+export interface ReachabilityOptions {
+  targetPackage?: string | null;
+  symbols?: string | string[] | null;
+  offline?: boolean;
+  production?: boolean;
+  inspectNodeModules?: boolean;
+  failOnReachable?: boolean;
+  failOnIncomplete?: boolean;
+  useCache?: boolean;
+}
+
+export interface SourceImportGraphStats {
+  filesScanned: number;
+  entryFiles: number;
+  sourceEdges: number;
+  dynamicImportFiles: number;
+}
+
+export interface SourceImportGraph {
+  projectPath: string;
+  entries: string[];
+  dynamicImportFiles: string[];
+  stats: SourceImportGraphStats;
+}
+
+export interface ReachabilityResult {
+  projectPath: string;
+  projectName: string;
+  projectVersion: string;
+  mode: 'target-package' | 'offline-dependencies' | 'cve-reachability';
+  incomplete: boolean;
+  incompleteReason: string | null;
+  durationMs: number;
+  stats: SourceImportGraphStats;
+  summary: {
+    total: number;
+    functionReachable: number;
+    packageReachable: number;
+    reachable: number;
+    functionNotReached: number;
+    notImported: number;
+    unknown: number;
+  };
+  findings: ReachabilityFinding[];
+  exitCode: number;
+}
+
 export interface McpServer {
   start(): Promise<void>;
   close(): void;
@@ -341,6 +444,8 @@ export interface McpServer {
 
 export function analyze(options?: AnalyzeOptions): Promise<AnalyzeResult>;
 export function analyzeUnusedCode(projectPath?: string, options?: UnusedCodeOptions): Promise<UnusedCodeResult>;
+export function analyzeReachability(projectPath?: string, options?: ReachabilityOptions): Promise<ReachabilityResult>;
+export function buildSourceImportGraph(projectPath: string, options?: { production?: boolean; ignoreTests?: boolean }): SourceImportGraph;
 export function checkPackage(packageSpec: string, options?: PreinstallOptions): Promise<PreinstallPackageResult>;
 export function checkPackages(packageSpecs: string[], options?: PreinstallOptions): Promise<PreinstallBatchResult>;
 export function createMcpServer(options?: {
@@ -375,6 +480,7 @@ export function evaluatePolicy(
     failOnLicenses?: string[] | null;
     failOnUnknownLicense?: boolean;
     failOnInvalidLicense?: boolean;
+    reachableOnly?: boolean;
     onlyDirect?: boolean;
     directDependencies?: Set<string> | null;
     directPackageIds?: Set<string> | null;

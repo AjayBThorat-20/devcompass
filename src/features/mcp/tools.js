@@ -15,6 +15,7 @@ const { loadProjectConfig } = require('../../core/config/project-config');
 const { loadBaseline } = require('../../core/services/baseline');
 const { checkPackagesBeforeInstall } = require('../preinstall/preinstall.checker');
 const { analyzeUnusedCode } = require('../unused');
+const { analyzeReachability } = require('../reachability');
 
 const SCHEMA_DIR = path.resolve(__dirname, '../../../schema');
 
@@ -57,6 +58,8 @@ const TOOL_DEFINITIONS = [
         onlyDirect: { type: 'boolean' },
         includeEcosystem: { type: 'boolean' },
         includeUnusedCode: { type: 'boolean', description: 'Also scan unused files, exports, functions, TypeScript types, unlisted deps, and unresolved imports.' },
+        includeReachability: { type: 'boolean', description: 'Run AST source-import & vulnerable-function reachability analysis (default true).' },
+        reachableOnly: { type: 'boolean', description: 'Ignore statically proven unreachable vulnerabilities in policy gates.' },
         failOn: { type: 'string', enum: ['critical', 'high', 'medium', 'low', 'kev'] },
         failOnLicenses: { type: 'array', items: { type: 'string' } },
         failOnUnknownLicense: { type: 'boolean' },
@@ -108,6 +111,29 @@ const TOOL_DEFINITIONS = [
         projectPath: { type: 'string', description: 'Project directory.' }
       },
       required: ['packageName']
+    }
+  },
+  {
+    name: 'devcompass_reachability',
+    description: 'Analyze whether vulnerabilities or a target package/function are actually imported and invoked from live project entrypoints and transitive node_modules call paths.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectPath: { type: 'string', description: 'Project directory containing package.json.' },
+        packageName: { type: 'string', description: 'Optional specific package name to trace instead of all project CVEs.' },
+        symbols: {
+          oneOf: [
+            { type: 'string' },
+            { type: 'array', items: { type: 'string' } }
+          ],
+          description: 'Optional comma-separated or array of function/export names to check (e.g. ["template","merge"]).'
+        },
+        offline: { type: 'boolean', description: 'Skip OSV lookup and check direct/lockfile package reachability locally.' },
+        production: { type: 'boolean', description: 'Ignore test files when checking reachability.' },
+        inspectNodeModules: { type: 'boolean', description: 'Traverse installed node_modules dependencies along lockfile hops (default true).' },
+        failOnReachable: { type: 'boolean', description: 'Set exitCode 1 if any target/vulnerability is reachable.' },
+        failOnIncomplete: { type: 'boolean' }
+      }
     }
   },
   {
@@ -243,6 +269,8 @@ async function handleToolCall(name, args = {}) {
       onlyDirect: !!args.onlyDirect,
       includeEcosystem: !!args.includeEcosystem,
       includeUnusedCode: !!args.includeUnusedCode,
+      includeReachability: args.includeReachability !== false,
+      reachableOnly: typeof args.reachableOnly === 'boolean' ? args.reachableOnly : null,
       failOn: args.failOn || null,
       failOnLicenses: Array.isArray(args.failOnLicenses) ? args.failOnLicenses : null,
       failOnUnknownLicense: typeof args.failOnUnknownLicense === 'boolean' ? args.failOnUnknownLicense : null,
@@ -304,6 +332,24 @@ async function handleToolCall(name, args = {}) {
     return {
       content: [{ type: 'text', text: `${summary}\n\n${JSON.stringify(payload, null, 2)}` }],
       structuredContent: payload
+    };
+  }
+
+  if (name === 'devcompass_reachability') {
+    const report = await analyzeReachability(projectPath, {
+      targetPackage: args.packageName || null,
+      symbols: args.symbols || null,
+      offline: Boolean(args.offline),
+      production: Boolean(args.production),
+      inspectNodeModules: args.inspectNodeModules !== false,
+      failOnReachable: Boolean(args.failOnReachable),
+      failOnIncomplete: Boolean(args.failOnIncomplete)
+    });
+    const s = report.summary || {};
+    const summaryText = `Reachability (${report.mode}): total=${s.total || 0}, reachable=${s.reachable || 0} (function=${s.functionReachable || 0}), unreachable=${(s.functionNotReached || 0) + (s.notImported || 0)}, unknown=${s.unknown || 0}`;
+    return {
+      content: [{ type: 'text', text: `${summaryText}\n\n${JSON.stringify(report, null, 2)}` }],
+      structuredContent: report
     };
   }
 
