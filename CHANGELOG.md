@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Versions before 4.0.0: see [docs/archive/CHANGELOG-1.x-3.x.md](docs/archive/CHANGELOG-1.x-3.x.md).
 
+## [5.4.0] - 2026-12-13
+
+### Added
+
+- **Vulnerability Reachability engine (`devcompass reachability [package]` / alias `reach`, `src/features/reachability/`)**: builds AST-backed JS/TS/JSX/TSX source import & call-site graphs via `oxc-parser` (reusing shared AST utilities, scope-aware parameter shadowing, workspace entrypoint & subpath edges, and bounded `node_modules` intra-package BFS up to 4 hops) paired with OSV `affected[].ecosystem_specific` symbol extraction and curated advisory rules (`data/vulnerable-symbols.json`). Classifies findings conservatively as `function-reachable`, `package-reachable`, `function-not-reached`, `not-imported`, or `unknown` with exact `file:line:col` caller chains — never marking unparsed or dynamic `require()`/`import()` projects as unreachable.
+- **Policy gating, CI workflows, SARIF `codeFlows` & CycloneDX VEX (`analyze`, `why`, `policy-gate`)**: automatically enriches `devcompass analyze` security issues with `metadata.reachability` (`--no-reachability` to skip), adds `--reachable-only` (and `devcompass.config.json` `policy.reachableOnly`) to ignore statically proven unreachable CVEs in policy gates, attaches `codeFlows` caller chains in OASIS SARIF 2.1.0, emits CycloneDX 1.5 VEX `analysis` statements (`exploitable` vs `not_affected` with `code_not_reachable` justification), and adds `devcompass why <pkg> --reach`.
+- **MCP & Programmatic API**: added the 7th stdio MCP tool `devcompass_reachability` alongside `includeReachability` / `reachableOnly` parameters on `devcompass_analyze`, exported `analyzeReachability` and `buildSourceImportGraph` from `src/index.js`, and added strict reachability types to `types/index.d.ts`.
+
+### Verified
+
+- Added `test/unit/step25-v540-reachability.test.js` and updated API/MCP assertions (`440` unit tests passing across `21` suites with `91.31%` line coverage, `22` aggressive contract checks, and `238` JS / `10` JSON lint checks).
+
 ## [5.3.0] - 2026-12-13
 
 ### Added

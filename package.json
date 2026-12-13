@@ -1,7 +1,7 @@
 {
   "name": "devcompass",
-  "version": "5.3.0",
-  "description": "CLI, MCP server, and GitHub Action for pre-install package screening, complete unused code & dead-symbol analysis (files, exports, functions, TypeScript types), plus npm/pnpm/yarn/bun dependency security (OSV/KEV/EPSS), SBOM & SARIF export, license risks, and verified auto-fix.",
+  "version": "5.4.0",
+  "description": "CLI, MCP server, and GitHub Action for pre-install package screening, vulnerability reachability analysis (source import graphs & vulnerable-function call tracing), complete unused code & dead-symbol analysis, and npm/pnpm/yarn/bun dependency security (OSV/KEV/EPSS), SBOM/VEX & SARIF export, license compliance, and verified auto-fix.",
   "bin": {
     "devcompass": "bin/devcompass.js"
   },
@@ -63,6 +63,9 @@
     "mcp-server",
     "preinstall-security",
     "slopsquatting",
+    "reachability",
+    "cve-reachability",
+    "call-graph",
     "github-actions",
     "cli",
     "ci",

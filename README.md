@@ -1,6 +1,6 @@
 # 🧭 DevCompass
 
-Check packages BEFORE you install (`devcompass check`), expose dependency security tools to AI coding agents over MCP (`devcompass mcp`), and audit `npm`, `pnpm`, `yarn`, and `bun` trees for known vulnerabilities (OSV, npm audit, CISA KEV, EPSS), supply-chain risks, risky licenses, unused and outdated packages — with SARIF/CycloneDX/SPDX export, a GitHub Action CI gate, and verified auto-fix.
+Check packages BEFORE you install (`devcompass check`), prove which vulnerabilities your source code actually reaches (`devcompass reachability`), expose dependency security tools to AI coding agents over MCP (`devcompass mcp`), and audit `npm`, `pnpm`, `yarn`, and `bun` trees for known vulnerabilities (OSV, npm audit, CISA KEV, EPSS), supply-chain risks, risky licenses, unused code, and outdated packages — with SARIF/CycloneDX+VEX/SPDX export, a GitHub Action CI gate, and verified auto-fix.
 
 [![CI](https://github.com/AjayBThorat-20/devcompass/actions/workflows/ci.yml/badge.svg)](https://github.com/AjayBThorat-20/devcompass/actions/workflows/ci.yml)
 [![CodeQL](https://github.com/AjayBThorat-20/devcompass/actions/workflows/codeql.yml/badge.svg)](https://github.com/AjayBThorat-20/devcompass/actions/workflows/codeql.yml)
@@ -56,7 +56,21 @@ devcompass mcp --print-config   # print ready-to-paste mcpServers JSON
 devcompass mcp                  # start stdio JSON-RPC 2.0 MCP server
 ```
 
-Exposes 6 tools (`devcompass_check_package`, `devcompass_analyze`, `devcompass_unused_code`, `devcompass_why`, `devcompass_fix_plan`, `devcompass_check_config`) and 2 schema resources (`devcompass://schema/analysis-result-v1`, `devcompass://schema/config-v1`) supporting MCP `2025-03-26` and `2024-11-05` with strict stdout framing.
+Exposes 7 tools (`devcompass_check_package`, `devcompass_analyze`, `devcompass_unused_code`, `devcompass_reachability`, `devcompass_why`, `devcompass_fix_plan`, `devcompass_check_config`) and 2 schema resources (`devcompass://schema/analysis-result-v1`, `devcompass://schema/config-v1`) supporting MCP `2025-03-26` and `2024-11-05` with strict stdout framing.
+
+## Vulnerability reachability
+
+Prove whether vulnerable packages and specific vulnerable functions are actually imported and called from live project entrypoints (and transitive `node_modules` hops / monorepo workspaces):
+
+```bash
+devcompass reachability                         # map CVEs across source import & call graphs
+devcompass reach lodash --symbol template       # check if a specific package/function is invoked
+devcompass reachability --fail-on-reachable --format sarif > reachability.sarif
+devcompass analyze --fail-on high --reachable-only   # gate CI only on reachable CVEs
+devcompass why qs --reach                            # combine lockfile paths with source callers
+```
+
+Classifies issues into `function-reachable`, `package-reachable`, `function-not-reached`, `not-imported`, or `unknown` using OSV `ecosystem_specific` metadata, curated rules (`data/vulnerable-symbols.json`), and `oxc-parser` call-graph tracing — feeding SARIF `codeFlows` and CycloneDX 1.5 VEX (`exploitable` vs `code_not_reachable`) automatically.
 
 ## Complete unused code analysis
 
@@ -86,6 +100,7 @@ devcompass analyze --unused-code              # include dead files/exports/funct
 
 | Check | Source | Notes |
 |---|---|---|
+| Vulnerability reachability | `oxc-parser` AST + OSV + `data/vulnerable-symbols.json` | Maps source import chains, transitive `node_modules` hops, SARIF `codeFlows`, and CycloneDX VEX (`devcompass reachability`, `--reachable-only`) |
 | Known vulnerabilities | OSV (whole tree via the lockfile) + npm audit (full tree, HIGH/CRITICAL) | Cached for 24 h |
 | License risk | Installed package metadata | GPL/AGPL-family licenses flagged |
 | Unused dependencies & dead code | knip + `oxc-parser` AST | Unused deps (default) + files, exports, unexported functions, TS types, unlisted & unresolved imports (`devcompass unused` / `--unused-code`) |
@@ -105,9 +120,9 @@ devcompass analyze --unused-code              # include dead files/exports/funct
     sarif_file: devcompass.sarif
 ```
 
-`--fail-on <critical|high|medium|low|kev>` exits 1 when a finding at or above that severity exists — the recommended way to gate CI, since it targets a specific kind of finding rather than an aggregate score. Add `--fail-on-license <SPDX-ids>` (e.g. `GPL-3.0,AGPL-3.0`), `--fail-on-unknown-license`, or `--fail-on-invalid-license` to enforce strict license compliance, or `--baseline` (after `devcompass baseline save`) so an existing project can adopt a gate without fixing every pre-existing finding first. `--format <sarif|markdown|json|cyclonedx|sbom|spdx>` (or `--json`) provides CI-ready output for GitHub security alerts, PR summaries, or CycloneDX 1.5 / SPDX 2.3 SBOM export; `--no-cache` bypasses `~/.devcompass/cache`; `--offline` runs local-only checks; `--ci --threshold <score>` (the older health-score gate) still works too. Or use the official [`action.yml`](action.yml): `uses: AjayBThorat-20/devcompass@v5` with `fail-on: high` (and `pr-comment: 'true'` for sticky PR comments).
+`--fail-on <critical|high|medium|low|kev>` exits 1 when a finding at or above that severity exists — the recommended way to gate CI, since it targets a specific kind of finding rather than an aggregate score. Add `--reachable-only` to ignore statically proven unreachable CVEs (`not-imported` / `function-not-reached`), `--fail-on-license <SPDX-ids>` (e.g. `GPL-3.0,AGPL-3.0`), `--fail-on-unknown-license`, or `--fail-on-invalid-license` to enforce strict license compliance, or `--baseline` (after `devcompass baseline save`) so an existing project can adopt a gate without fixing every pre-existing finding first. `--format <sarif|markdown|json|cyclonedx|sbom|spdx>` (or `--json`) provides CI-ready output for GitHub security alerts, PR summaries, or CycloneDX 1.5 (+ VEX) / SPDX 2.3 SBOM export; `--no-cache` bypasses `~/.devcompass/cache`; `--offline` runs local-only checks; `--ci --threshold <score>` (the older health-score gate) still works too. Or use the official [`action.yml`](action.yml): `uses: AjayBThorat-20/devcompass@v5` with `fail-on: high` (and `pr-comment: 'true'` for sticky PR comments).
 
-A project-level `devcompass.config.json` can set the same `failOn` policy, strict `policy` flags (`failOnUnknownLicense`, `failOnInvalidLicense`), an `ignore` list (each entry needs a `reason`), and per-check toggles — see the [docs](https://devcompass.ajaythorat.com) for the schema.
+A project-level `devcompass.config.json` can set the same `failOn` policy, strict `policy` flags (`failOnUnknownLicense`, `failOnInvalidLicense`, `reachableOnly`), an `ignore` list (each entry needs a `reason`), and per-check toggles — see the [docs](https://devcompass.ajaythorat.com) for the schema.
 
 ## Fix issues
 
@@ -126,7 +141,8 @@ devcompass backup list        # find the backup to restore if you need to roll b
 ## Other commands
 
 - `devcompass baseline save` / `show` — snapshot today's findings so `analyze --baseline --fail-on high` only fails on new ones
-- `devcompass why <package>` — show every path from the project root to an installed package across `package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`, or `bun.lock`
+- `devcompass why <package>` — show every path from the project root to an installed package across `package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`, or `bun.lock` (`--reach` includes source import chains)
+- `devcompass reachability [package]` — trace source import graphs and vulnerable-function call sites (`alias: reach`)
 - `devcompass graph` — interactive dependency graph (5 layouts), `--open` to view in a browser
 - `devcompass snapshot` / `compare` / `history` / `timeline` — track the health score over time
 - `devcompass cve` — manage the optional NVD API key and CVE cache
@@ -149,6 +165,8 @@ DevCompass also exports its core engine with shipped declarations ([`types/index
 ```js
 const {
   analyze,
+  analyzeReachability,
+  buildSourceImportGraph,
   analyzeUnusedCode,
   checkPackage,
   checkPackages,
@@ -160,22 +178,23 @@ const {
 } = require('devcompass');
 
 const gate = await checkPackage('express@^4.18.0', { offline: false });
+const reach = await analyzeReachability('.', { targetPackage: 'lodash', symbols: ['template'], offline: true });
 const unused = await analyzeUnusedCode('.', { ignoreTests: true });
 const result = await analyze({ projectPath: '.', offline: true });
-const policy = evaluatePolicy(result.issues, { failOn: 'high', onlyDirect: true });
+const policy = evaluatePolicy(result.issues, { failOn: 'high', reachableOnly: true });
 ```
 
 ## Testing & Verification
 
 ```bash
-npm run lint             # zero-dependency syntax, JSON, LF, and safety checks (231 JS, 9 JSON)
-npm run test:coverage    # 436 unit tests via node:test + c8 (--lines 85 gate; ~91.5% line coverage)
+npm run lint             # zero-dependency syntax, JSON, LF, and safety checks (238 JS, 10 JSON)
+npm run test:coverage    # 440 unit tests via node:test + c8 (--lines 85 gate; ~91.3% line coverage)
 npm run test:aggressive  # 22 fuzzing, policy-gate, SARIF/SBOM, traversal, and concurrency checks
 npm run benchmark        # reproducible 2,000-node offline benchmark (scripts/benchmark.js)
 ```
 
 Measured offline benchmark (`npm run benchmark`, Node `v24.23.0`, `linux-x64`, 2,000 nodes / 3,949 edges):
-`loadDependencyGraph`: 40.45 ms · `why` (100 queries): 24.87 ms · `evaluatePolicy` (2,000 SPDX checks): 20.97 ms · SARIF 2.1.0 (50 findings): 5.89 ms · CycloneDX 1.5 (2,000 nodes): 8.69 ms · SPDX 2.3 (2,000 nodes): 9.82 ms.
+`loadDependencyGraph`: 23.69 ms · `why` (100 queries): 14.95 ms · `evaluatePolicy` (2,000 SPDX checks): 14.92 ms · SARIF 2.1.0 (50 findings): 7.46 ms · CycloneDX 1.5 (2,000 nodes): 10.65 ms · SPDX 2.3 (2,000 nodes): 6.37 ms.
 
 ## Documentation
 
