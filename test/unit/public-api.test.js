@@ -10,6 +10,8 @@ test('the package entry point exports the documented public API', () => {
   const api = require('../../src/index');
   assert.equal(typeof api.analyze, 'function');
   assert.equal(typeof api.analyzeUnusedCode, 'function');
+  assert.equal(typeof api.analyzeReachability, 'function');
+  assert.equal(typeof api.buildSourceImportGraph, 'function');
   assert.equal(typeof api.createFixPlan, 'function');
   assert.equal(typeof api.loadProjectConfig, 'function');
   assert.equal(typeof api.applyIgnores, 'function');
