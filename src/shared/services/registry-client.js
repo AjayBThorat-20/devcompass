@@ -206,4 +206,26 @@ function getCacheStats() {
   return { memoryCount: memoryCache.size, diskCount, diskSizeMB: (diskSize / (1024 * 1024)).toFixed(2), cacheDir: dir };
 }
 
-module.exports = { fetchPackage, fetchBatch, clearCache, getCacheStats, minimizePackageData };
+async function fetchRawPackument(packageName) {
+  if (!packageName || typeof packageName !== 'string') {
+    return { found: null, packument: null, error: 'Package name must be a non-empty string' };
+  }
+  try {
+    const encodedName = encodeURIComponent(packageName).replace('%40', '@');
+    const packument = await fetchWithRetry(`https://registry.npmjs.org/${encodedName}`);
+    if (!packument) return { found: false, packument: null, error: null };
+    return { found: true, packument, error: null };
+  } catch (error) {
+    return { found: null, packument: null, error: error.message || 'Registry request failed' };
+  }
+}
+
+module.exports = {
+  fetchPackage,
+  fetchBatch,
+  clearCache,
+  getCacheStats,
+  minimizePackageData,
+  fetchRawPackument,
+  extractSupplyChainMetadata
+};
