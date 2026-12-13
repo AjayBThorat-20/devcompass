@@ -1,7 +1,13 @@
 // src/features/fix/planners/fix.planner.js
 
 const semver = require('semver');
+const SemverValidator = require('../../../shared/utils/semver-validator');
+const { getSeverityWeight } = require('../../../core/utils/severity');
 const { categorizeFixes } = require('../../../core/services/risk-classifier');
+
+function uniqueStrings(values) {
+  return [...new Set((values || []).filter(v => typeof v === 'string' && v.length > 0))];
+}
 
 class FixPlanner {
   constructor(issues, { directDependencies = null, directPackageIds = null, removeUnused = false, includeOverrides = false, allowFallbackRemovals = false } = {}) {
@@ -94,6 +100,11 @@ class FixPlanner {
       action: this.determineAction(issue, this.extractTargetVersion(issue.fix)),
       type: issue.type,
       severity: issue.severity,
+      advisoryIds: uniqueStrings([
+        ...(Array.isArray(issue.advisoryIds) ? issue.advisoryIds : []),
+        ...(Array.isArray(issue.metadata?.advisoryIds) ? issue.metadata.advisoryIds : [])
+      ]),
+      sourceIssueIds: uniqueStrings([issue.id]),
       message: issue.message,
       fix: issue.fix,
       riskLevel,
@@ -176,20 +187,57 @@ function selectActions(plan, mode = 'safe', { removeUnused = false, includeOverr
 
 // A package can have multiple security/outdated findings selected
 // (minimist 1.2.5 -> 1.2.6 and -> 1.2.8): keep the highest target once,
-// instead of installing or pinning twice. Both were already allowed by the mode.
+// while merging advisoryIds/sourceIssueIds and keeping security tracking
+// intact for post-fix verification.
 function collapseUpdates(actions) {
-  const best = new Map();
+  const groups = new Map();
+  const parseTarget = version => (
+    SemverValidator.parsePreservingPrerelease(version)
+    || semver.valid(version)
+    || semver.coerce(version)
+  );
+
   for (const action of actions) {
     if (action.action !== 'update' && action.action !== 'override') continue;
     const key = `${action.action}:${action.package}`;
-    const current = best.get(key);
-    const nextVer = semver.valid(action.targetVersion) || semver.coerce(action.targetVersion);
-    const currVer = current ? (semver.valid(current.targetVersion) || semver.coerce(current.targetVersion)) : null;
-    if (!current || (nextVer && (!currVer || semver.gt(nextVer, currVer)))) {
-      best.set(key, action);
+    let group = groups.get(key);
+    if (!group) {
+      group = {
+        winner: action,
+        advisoryIds: [],
+        sourceIssueIds: [],
+        highestSeverity: action.severity || null,
+        hasSecurity: action.type === 'security'
+      };
+      groups.set(key, group);
+    } else {
+      const nextVer = parseTarget(action.targetVersion);
+      const currVer = parseTarget(group.winner.targetVersion);
+      if (nextVer && (!currVer || semver.gt(nextVer, currVer))) {
+        group.winner = action;
+      }
+      if (action.type === 'security') group.hasSecurity = true;
+      if (action.severity && (!group.highestSeverity || getSeverityWeight(action.severity) > getSeverityWeight(group.highestSeverity))) {
+        group.highestSeverity = action.severity;
+      }
     }
+    group.advisoryIds.push(...(Array.isArray(action.advisoryIds) ? action.advisoryIds : []));
+    group.sourceIssueIds.push(...(Array.isArray(action.sourceIssueIds) ? action.sourceIssueIds : [action.id]));
   }
-  return actions.filter(action => (action.action !== 'update' && action.action !== 'override') || best.get(`${action.action}:${action.package}`) === action);
+
+  return actions
+    .filter(action => (action.action !== 'update' && action.action !== 'override') || groups.get(`${action.action}:${action.package}`).winner === action)
+    .map(action => {
+      if (action.action !== 'update' && action.action !== 'override') return action;
+      const group = groups.get(`${action.action}:${action.package}`);
+      return {
+        ...action,
+        type: group.hasSecurity ? 'security' : action.type,
+        severity: group.highestSeverity || action.severity,
+        advisoryIds: uniqueStrings(group.advisoryIds),
+        sourceIssueIds: uniqueStrings(group.sourceIssueIds)
+      };
+    });
 }
 
 module.exports = { FixPlanner, createFixPlan, selectActions };

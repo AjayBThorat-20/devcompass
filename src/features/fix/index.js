@@ -99,6 +99,7 @@ async function runFix(options = {}) {
     removeUnused = false,
     includeOverrides = false,
     migrateSyntax: migrateSyntaxEnabled = false,
+    allowExternalAI = false,
     verify = false,
     testCmd = null,
     verifyVulnerabilities = null,
@@ -106,7 +107,8 @@ async function runFix(options = {}) {
     executorOverride = null,
     analyzeOverride = null,
     verifyRunner = null,
-    rollbackInstallRunner = null
+    rollbackInstallRunner = null,
+    getAIProviderOverride = null
   } = options;
 
   try {
@@ -201,12 +203,20 @@ async function runFix(options = {}) {
         if (updatedActions.length > 0) {
           console.log('\n🧬 Checking for breaking syntax changes...');
           const tokenManager = require('../ai/token.manager');
+          let warnedExternalAIConsent = false;
           const migrationResult = await migrateSyntax(updatedActions, {
             projectPath,
             session: fixSession,
-            getAIProvider: () => tokenManager.getProvider(),
+            getAIProvider: getAIProviderOverride || (() => tokenManager.getProvider()),
             confirmExternalAI: async ({ packageName, files }) => {
-              if (skipConfirm) return true;
+              if (allowExternalAI) return true;
+              if (skipConfirm) {
+                if (!warnedExternalAIConsent) {
+                  warnedExternalAIConsent = true;
+                  console.error(chalk.yellow('⚠️  `--yes` only confirms local remediation — pass `--allow-external-ai` to permit uploading source files to an external AI provider.'));
+                }
+                return false;
+              }
               return confirmExternalAIConsent(packageName, files);
             }
           });
@@ -250,7 +260,9 @@ async function runFix(options = {}) {
         return {
           status: hasFailures ? 'execution_failed' : 'verification_skipped',
           verified: verify ? false : null,
+          applicationVerified: verify ? false : null,
           securityVerified: verify ? false : null,
+          exitCode: hasFailures ? 1 : 0,
           partialFailure: false,
           rolledBack: false,
           manifestRolledBack: null,
@@ -278,7 +290,9 @@ async function runFix(options = {}) {
           return {
             status,
             verified: false,
+            applicationVerified: false,
             securityVerified: null,
+            exitCode: 1,
             partialFailure: hasFailures,
             rolledBack: rb.rolledBack,
             manifestRolledBack: rb.manifestRolledBack,
@@ -305,8 +319,25 @@ async function runFix(options = {}) {
 
       if (verify) {
         if (shouldEnforceSecurityRescan && remediationCheck.incomplete) {
-          console.error(chalk.yellow('\n⚠️  Tests passed, but post-fix CVE rescan was incomplete — targeted vulnerabilities could not be confirmed fixed.\n'));
-        } else if (shouldEnforceSecurityRescan && remediationCheck.remaining.length > 0) {
+          console.error(chalk.yellow('\n⚠️  Application tests passed, but post-fix CVE rescan was incomplete — targeted vulnerabilities could not be confirmed fixed.\n'));
+          if (!migrateSyntaxEnabled) cleanupTemporarySession(fixSession);
+          process.exitCode = 2;
+          renderFixResult(executor, beforeScore, afterAnalysis.healthScore);
+          return {
+            status: 'security_verification_incomplete',
+            verified: false,
+            applicationVerified: true,
+            securityVerified: false,
+            exitCode: 2,
+            partialFailure: hasFailures,
+            rolledBack: false,
+            manifestRolledBack: null,
+            dependencyRollbackComplete: null,
+            remediationCheck,
+            summary
+          };
+        }
+        if (shouldEnforceSecurityRescan && remediationCheck.remaining.length > 0) {
           const names = remediationCheck.remaining.map(r => `${r.package}@${r.version}`).join(', ');
           console.error(chalk.red(`\n❌ Targeted security vulnerability(s) still remain after remediation (${names}) — rolling back changes...`));
           const rb = await performVerifyRollback({ projectPath, fixSession, npmSucceeded, packageManager, rollbackInstallRunner });
@@ -314,7 +345,9 @@ async function runFix(options = {}) {
           return {
             status: rb.rolledBack ? 'verification_failed' : 'rollback_incomplete',
             verified: false,
+            applicationVerified: true,
             securityVerified: false,
+            exitCode: 1,
             partialFailure: hasFailures,
             rolledBack: rb.rolledBack,
             manifestRolledBack: rb.manifestRolledBack,
@@ -340,7 +373,9 @@ async function runFix(options = {}) {
       return {
         status,
         verified: verify ? true : null,
+        applicationVerified: verify ? true : null,
         securityVerified,
+        exitCode: hasFailures ? 1 : 0,
         partialFailure: hasFailures,
         rolledBack: false,
         manifestRolledBack: null,

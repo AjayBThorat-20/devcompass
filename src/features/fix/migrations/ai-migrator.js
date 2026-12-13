@@ -112,11 +112,15 @@ let cachedOxcParser;
 function getOxcParser() {
   if (cachedOxcParser !== undefined) return cachedOxcParser;
   try {
-    const knipDir = path.dirname(require.resolve('knip'));
-    const oxcPath = require.resolve('oxc-parser', { paths: [path.resolve(__dirname, '../../../..'), knipDir] });
-    cachedOxcParser = require(oxcPath);
+    cachedOxcParser = require('oxc-parser');
   } catch {
-    cachedOxcParser = null;
+    try {
+      const knipDir = path.dirname(require.resolve('knip'));
+      const oxcPath = require.resolve('oxc-parser', { paths: [path.resolve(__dirname, '../../../..'), knipDir] });
+      cachedOxcParser = require(oxcPath);
+    } catch {
+      cachedOxcParser = null;
+    }
   }
   return cachedOxcParser;
 }

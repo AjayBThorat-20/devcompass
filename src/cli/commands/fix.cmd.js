@@ -17,6 +17,7 @@ module.exports = function registerFixCommand(program) {
     .option('--preview', 'Preview fixes without applying')
     .option('--verbose', 'Show detailed output')
     .option('--migrate-syntax', 'On major-version fixes, also rewrite source call-sites (built-in codemods, falling back to your configured AI provider) — nothing is committed; verify with your tests, or run `devcompass fix undo`')
+    .option('--allow-external-ai', 'Permit --migrate-syntax to upload source files to a configured external AI provider (required with -y/--yes in non-interactive runs)', false)
     .option('--verify', 'Run the project test suite after applying fixes and automatically roll back on failure')
     .option('--test-cmd <command>', 'Custom test command used with --verify (default: detected package manager test)')
     .action(async (action, options) => {
@@ -43,6 +44,7 @@ module.exports = function registerFixCommand(program) {
           includeOverrides: !!options.overrides,
           verbose: options.verbose,
           migrateSyntax: options.migrateSyntax,
+          allowExternalAI: !!options.allowExternalAi,
           verify: !!options.verify,
           testCmd: options.testCmd || null
         });
