@@ -29,7 +29,15 @@ const RULE_DESCRIPTIONS = {
   license: { name: 'License risk', text: 'A dependency uses a license flagged as risky.' },
   quality: { name: 'Package quality', text: 'A dependency is deprecated, abandoned or stale.' },
   outdated: { name: 'Outdated dependency', text: 'A dependency has a newer version available.' },
-  unused: { name: 'Unused dependency', text: 'A dependency looks unused (heuristic — verify before removing).' }
+  unused: { name: 'Unused dependency', text: 'A dependency looks unused (heuristic — verify before removing).' },
+  'unused-file': { name: 'Unused source file', text: 'A source file is unreachable from project entrypoints.' },
+  'unused-export': { name: 'Unused module export', text: 'An exported symbol is not imported anywhere in the project.' },
+  'unused-function': { name: 'Unused internal function', text: 'An unexported function or class is never referenced outside its own body.' },
+  'unused-type': { name: 'Unused TypeScript type', text: 'An exported TypeScript type, interface, or enum is not referenced.' },
+  'unlisted-dependency': { name: 'Unlisted dependency import', text: 'A source file imports a third-party package omitted from package.json.' },
+  'unresolved-import': { name: 'Unresolved import path', text: 'A module import specifier could not be resolved to any file or package.' },
+  'unused-enum-member': { name: 'Unused TypeScript enum member', text: 'An exported TypeScript enum member is never referenced.' },
+  'duplicate-export': { name: 'Duplicate module export', text: 'A binding is exported multiple times under different names.' }
 };
 
 const SEVERITY_TO_LEVEL = { CRITICAL: 'error', HIGH: 'error', MEDIUM: 'warning', LOW: 'note' };
@@ -143,6 +151,16 @@ function createLocationResolver(projectPath) {
   }
 
   return (issue) => {
+    if (issue.metadata?.file && issue.metadata?.kind !== 'dependency') {
+      const uri = String(issue.metadata.file).replace(/\\/g, '/');
+      if (Number.isFinite(issue.metadata.line)) {
+        const region = { startLine: Math.max(1, issue.metadata.line) };
+        if (Number.isFinite(issue.metadata.col)) region.startColumn = Math.max(1, issue.metadata.col);
+        return { artifactLocation: { uri }, region };
+      }
+      return { artifactLocation: { uri } };
+    }
+
     const name = issue.name || 'unknown';
     const version = issue.version || 'unknown';
 
@@ -205,21 +223,25 @@ function buildRules(issues) {
 
 function buildFingerprint(ruleId, issue, uri) {
   const advisories = Array.isArray(issue.advisoryIds) ? [...issue.advisoryIds].sort().join(',') : '';
-  const payload = `${ruleId}|${issue.name || 'unknown'}|${issue.version || 'unknown'}|${advisories}|${uri}`;
+  const sym = issue.metadata?.symbol || '';
+  const line = Number.isFinite(issue.metadata?.line) ? `:${issue.metadata.line}` : '';
+  const payload = `${ruleId}|${issue.name || 'unknown'}|${issue.version || 'unknown'}|${advisories}|${uri}${line}|${sym}`;
   return crypto.createHash('sha256').update(payload).digest('hex').slice(0, 32);
 }
 
 function buildResult(issue, resolveLocation) {
   const rule = ruleFor(issue);
   const level = SEVERITY_TO_LEVEL[issue.severity] || 'warning';
-  const pkgLabel = `${issue.name || 'unknown'}@${issue.version || 'unknown'}`;
+  const targetLabel = issue.metadata?.file && issue.metadata?.kind !== 'dependency'
+    ? (issue.metadata.file + (issue.metadata.symbol ? `#${issue.metadata.symbol}` : ''))
+    : `${issue.name || 'unknown'}@${issue.version || 'unknown'}`;
   const physicalLocation = resolveLocation(issue);
   const uri = physicalLocation.artifactLocation.uri;
 
   return {
     ruleId: rule.id,
     level,
-    message: { text: `${pkgLabel}: ${issue.message || rule.name}${issue.risk ? ` — ${issue.risk}` : ''}` },
+    message: { text: `${targetLabel}: ${issue.message || rule.name}${issue.risk ? ` — ${issue.risk}` : ''}` },
     locations: [{ physicalLocation }],
     partialFingerprints: {
       'primaryLocationLineHash/v1': buildFingerprint(rule.id, issue, uri)

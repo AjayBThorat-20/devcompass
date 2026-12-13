@@ -227,7 +227,7 @@ class GraphGenerator {
           node.isOutdated = true;
           const meta = issue.metadata || {};
           node.issues.push({ type: 'outdated', severity, message: issue.message || `Outdated: ${meta.current || node.version} → ${meta.latest || 'newer'}`, current: meta.current || node.version, latest: meta.latest });
-        } else if (issue.type === 'unused') {
+        } else if (issue.type === 'unused' && (!issue.ruleId || issue.ruleId === 'unused' || issue.metadata?.kind === 'dependency')) {
           node.isUnused = true;
           node.issues.push({ type: 'unused', severity, message: issue.message || 'Package appears to be unused' });
         } else if (issue.type === 'quality') {

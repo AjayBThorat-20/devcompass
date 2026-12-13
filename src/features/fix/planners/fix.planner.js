@@ -9,6 +9,15 @@ function uniqueStrings(values) {
   return [...new Set((values || []).filter(v => typeof v === 'string' && v.length > 0))];
 }
 
+function isUnusedDependencyIssue(issue) {
+  return Boolean(
+    issue
+    && issue.type === 'unused'
+    && (!issue.ruleId || issue.ruleId === 'unused' || issue.metadata?.kind === 'dependency')
+    && !issue.metadata?.signalType
+  );
+}
+
 class FixPlanner {
   constructor(issues, { directDependencies = null, directPackageIds = null, removeUnused = false, includeOverrides = false, allowFallbackRemovals = false } = {}) {
     this.issues = issues;
@@ -79,7 +88,7 @@ class FixPlanner {
     if (!this.removeUnused) return issues;
     const unusedNames = new Set(
       issues
-        .filter(issue => issue.type === 'unused' && !(issue.metadata?.fallbackHeuristic && !this.allowFallbackRemovals))
+        .filter(issue => isUnusedDependencyIssue(issue) && !(issue.metadata?.fallbackHeuristic && !this.allowFallbackRemovals))
         .map(issue => issue.name)
     );
     if (unusedNames.size === 0) return issues;
@@ -115,6 +124,7 @@ class FixPlanner {
 
   determineAction(issue, targetVersion) {
     if (issue.type === 'unused') {
+      if (!isUnusedDependencyIssue(issue)) return 'review';
       if (issue.metadata?.fallbackHeuristic && !this.allowFallbackRemovals) return 'review';
       return 'remove';
     }

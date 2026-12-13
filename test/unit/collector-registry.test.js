@@ -35,6 +35,11 @@ test('includeEcosystem (--ecosystem) turns on the GitHub-API collectors', () => 
   assert.deepEqual(enabled, ['cve', 'license', 'quality', 'security-local', 'security', 'outdated', 'unused', 'ecosystem', 'predictive']);
 });
 
+test('includeUnusedCode (--unused-code) turns on the opt-in unused-code collector (works offline)', () => {
+  const enabled = resolveEnabledCollectors({ includeUnusedCode: true, offline: true }).map(c => c.id);
+  assert.deepEqual(enabled, ['security-local', 'unused', 'unused-code']);
+});
+
 test('devcompass.config.json checks.<id>.enabled overrides the default either way', () => {
   const enabled = resolveEnabledCollectors({ checksConfig: { unused: { enabled: false }, predictive: { enabled: true } } }).map(c => c.id);
   assert.deepEqual(enabled, ['cve', 'license', 'quality', 'security-local', 'security', 'outdated', 'predictive']);

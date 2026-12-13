@@ -29,7 +29,11 @@ function enrichIssuesWithGraphContext(issues, { graph = null, packageJson = {} }
   if (!Array.isArray(issues) || issues.length === 0) return issues;
 
   const usableGraph = !!(graph && !graph.incomplete && graph.nodes instanceof Map && graph.nodes.size > 0);
-  const unusedNames = new Set(issues.filter(i => i.type === 'unused').map(i => i.name));
+  const unusedNames = new Set(
+    issues
+      .filter(i => i.type === 'unused' && (!i.ruleId || i.ruleId === 'unused' || i.metadata?.kind === 'dependency'))
+      .map(i => i.name)
+  );
 
   const prodDeclared = new Set(Object.keys(packageJson?.dependencies || {}));
   const optDeclared = new Set(Object.keys(packageJson?.optionalDependencies || {}));

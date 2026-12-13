@@ -29,7 +29,7 @@ function buildRuleId({ type, source, metadata }) {
   }
   if (type === 'outdated') return metadata?.updateType ? `outdated/${metadata.updateType}` : 'outdated';
   if (type === 'license') return 'license';
-  if (type === 'unused') return 'unused';
+  if (type === 'unused') return metadata?.signalType || 'unused';
   if (type === 'quality') return source === 'Predictive' ? 'quality/predictive' : 'quality';
   return type || 'other';
 }
@@ -37,7 +37,12 @@ function buildRuleId({ type, source, metadata }) {
 // "<ruleId>:<package>@<version>[:<advisoryId>]" — stable within a scan, and
 // precise enough for devcompass.config.json's `ignore[].id` and a baseline
 // to target one specific finding rather than everything for a package.
-function buildId({ ruleId, name, version, advisoryIds }) {
+function buildId({ ruleId, name, version, advisoryIds, metadata }) {
+  if (ruleId && ruleId !== 'unused' && metadata?.file) {
+    const cleanFile = String(metadata.file).replace(/\\/g, '/');
+    const sym = metadata.symbol || metadata.dependency || metadata.specifier;
+    return sym ? `${ruleId}:${cleanFile}#${sym}` : `${ruleId}:${cleanFile}`;
+  }
   const base = `${ruleId}:${name}@${version || 'unknown'}`;
   return advisoryIds && advisoryIds.length > 0 ? `${base}:${[...advisoryIds].sort()[0]}` : base;
 }
@@ -64,7 +69,7 @@ class Issue {
     this.safeFix = safeFix !== false;
     this.source = source;
     this.metadata = metadata || {};
-    this.id = id || buildId({ ruleId: this.ruleId, name, version, advisoryIds: this.advisoryIds });
+    this.id = id || buildId({ ruleId: this.ruleId, name, version, advisoryIds: this.advisoryIds, metadata: this.metadata });
   }
 
   get severityWeight() { return SEVERITY_WEIGHTS[this.severity] || 0; }

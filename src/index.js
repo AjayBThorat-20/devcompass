@@ -16,9 +16,11 @@ const { loadDependencyGraph } = require('./core/graph');
 const { why } = require('./core/graph/why');
 const { checkPackage, checkPackages } = require('./features/preinstall');
 const { createMcpServer } = require('./features/mcp/server');
+const { analyzeUnusedCode } = require('./features/unused');
 
 module.exports = {
   analyze: runAnalyze,
+  analyzeUnusedCode,
   checkPackage,
   checkPackages,
   createMcpServer,

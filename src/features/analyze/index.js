@@ -42,6 +42,9 @@ async function runAnalyze(options = {}) {
     // without a token) and are off unless asked for: --ecosystem, or
     // devcompass.config.json's checks.<id>.enabled.
     includeEcosystem = false,
+    // Also check unused files, exports, functions, TypeScript types, unlisted
+    // deps, and unresolved imports (--unused-code or checks['unused-code'].enabled).
+    includeUnusedCode = false,
     // Skip every check that needs the network.
     offline = false,
     // Policy gates. A flag wins over devcompass.config.json's failOn, which
@@ -113,9 +116,10 @@ async function runAnalyze(options = {}) {
     const workspacePackages = loadWorkspacePackages(projectPath, packageJson);
     const collectorPackageJson = mergeRootAndWorkspaceDeps(packageJson, workspacePackages);
 
-    const ctx = { projectPath, packageJson: collectorPackageJson, graph, useCache: !noCache };
-    const wantedCollectors = resolveEnabledCollectors({ checksConfig: projectConfig.checks, includeEcosystem: wantsEcosystem });
-    const activeCollectors = resolveEnabledCollectors({ checksConfig: projectConfig.checks, includeEcosystem: wantsEcosystem, offline });
+    const wantedCollectors = resolveEnabledCollectors({ checksConfig: projectConfig.checks, includeEcosystem: wantsEcosystem, includeUnusedCode });
+    const activeCollectors = resolveEnabledCollectors({ checksConfig: projectConfig.checks, includeEcosystem: wantsEcosystem, includeUnusedCode, offline });
+    const unusedDepsActive = activeCollectors.some(c => c.id === 'unused');
+    const ctx = { projectPath, packageJson: collectorPackageJson, graph, useCache: !noCache, unusedDepsActive };
     const skippedOffline = wantedCollectors.filter(c => !activeCollectors.includes(c)).map(c => c.id);
     if (skippedOffline.length > 0 && !quiet) {
       console.error(`\nℹ️  Offline: skipped the ${skippedOffline.join(', ')} check${skippedOffline.length > 1 ? 's' : ''}${skippedOffline.includes('cve') ? ' — vulnerabilities were not checked' : ''}.\n`);

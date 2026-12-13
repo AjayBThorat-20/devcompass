@@ -267,7 +267,30 @@ class IssueCollector {
         // only removes packages with --remove-unused.
         safeFix: false,
         source: 'Unused',
-        metadata: { heuristic: true, ...(isFallback ? { fallbackHeuristic: true } : {}) }
+        metadata: { kind: 'dependency', heuristic: true, ...(isFallback ? { fallbackHeuristic: true } : {}) }
+      });
+    });
+  }
+
+  addUnusedCodeIssues(unusedCodeData) {
+    if (!Array.isArray(unusedCodeData)) return;
+    unusedCodeData.forEach(item => {
+      if (!item || !item.name) return;
+      this.pending.push({
+        id: item.id,
+        ruleId: item.ruleId || item.metadata?.signalType || 'unused-export',
+        name: item.name,
+        version: item.version || 'local',
+        type: 'unused',
+        severity: item.severity || 'LOW',
+        confidence: item.confidence || 'medium',
+        score: item.score || 2,
+        message: item.message,
+        risk: item.risk,
+        fix: item.fix,
+        safeFix: false,
+        source: item.source || 'UnusedCode',
+        metadata: item.metadata || {}
       });
     });
   }
@@ -393,11 +416,16 @@ class IssueCollector {
     const resolvedVersion = this.resolveVersion(group);
 
     const byType = new Map();
-    const NON_CVE_SECURITY_SOURCES = new Set(['Typosquat', 'ScriptScanner', 'ManifestSource', 'SupplyChain']);
+    const NON_CVE_SECURITY_SOURCES = new Set(['Typosquat', 'ScriptScanner', 'SourceScanner', 'ProvenanceVerifier', 'Slopsquat', 'ManifestSource', 'SupplyChain']);
     for (const entry of group) {
-      const bucket = entry.type === 'security' && NON_CVE_SECURITY_SOURCES.has(entry.source)
-        ? `security:${entry.source}${entry.metadata?.signalType ? `:${entry.metadata.signalType}` : ''}`
-        : entry.type;
+      let bucket;
+      if (entry.type === 'security' && NON_CVE_SECURITY_SOURCES.has(entry.source)) {
+        bucket = `security:${entry.source}${entry.metadata?.signalType ? `:${entry.metadata.signalType}` : ''}`;
+      } else if (entry.type === 'unused' && entry.source === 'UnusedCode') {
+        bucket = `unused-code:${entry.ruleId || 'unused'}:${entry.id || entry.metadata?.file || entry.name}`;
+      } else {
+        bucket = entry.type;
+      }
       if (!byType.has(bucket)) byType.set(bucket, []);
       byType.get(bucket).push(entry);
     }

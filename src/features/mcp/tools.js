@@ -14,6 +14,7 @@ const { createFixPlan, selectActions } = require('../fix/planners/fix.planner');
 const { loadProjectConfig } = require('../../core/config/project-config');
 const { loadBaseline } = require('../../core/services/baseline');
 const { checkPackagesBeforeInstall } = require('../preinstall/preinstall.checker');
+const { analyzeUnusedCode } = require('../unused');
 
 const SCHEMA_DIR = path.resolve(__dirname, '../../../schema');
 
@@ -55,12 +56,45 @@ const TOOL_DEFINITIONS = [
         noCache: { type: 'boolean' },
         onlyDirect: { type: 'boolean' },
         includeEcosystem: { type: 'boolean' },
+        includeUnusedCode: { type: 'boolean', description: 'Also scan unused files, exports, functions, TypeScript types, unlisted deps, and unresolved imports.' },
         failOn: { type: 'string', enum: ['critical', 'high', 'medium', 'low', 'kev'] },
         failOnLicenses: { type: 'array', items: { type: 'string' } },
         failOnUnknownLicense: { type: 'boolean' },
         failOnInvalidLicense: { type: 'boolean' },
         failOnIncomplete: { type: 'boolean' },
         baseline: { type: 'boolean' }
+      }
+    }
+  },
+  {
+    name: 'devcompass_unused_code',
+    description: 'Complete unused code & dead-symbol analysis across JS/TS/JSX/TSX projects and workspaces using Knip + oxc-parser AST scanning (detects unused files, unused exports, unexported dead functions, unused TypeScript types/interfaces/enums, unused dependencies, unlisted imports, and unresolved paths).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectPath: { type: 'string', description: 'Project directory containing package.json.' },
+        types: {
+          oneOf: [
+            { type: 'string' },
+            { type: 'array', items: { type: 'string' } }
+          ],
+          description: 'Filter categories: "all" or subset of ["files","exports","functions","types","dependencies","unlisted","unresolved","enumMembers","duplicates"].'
+        },
+        production: { type: 'boolean', description: 'Analyze only production source code & dependencies.' },
+        includeEntryExports: { type: 'boolean', description: 'Also flag unused exports in entry files.' },
+        ignoreTests: { type: 'boolean', description: 'Keep tests as consumers while filtering findings inside test files.' },
+        workspace: {
+          oneOf: [
+            { type: 'string' },
+            { type: 'array', items: { type: 'string' } }
+          ],
+          description: 'Filter workspace name(s) or path(s).'
+        },
+        useKnip: { type: 'boolean', description: 'Use Knip cross-file analyzer when true (default true); falls back to oxc-parser AST.' },
+        includeAst: { type: 'boolean', description: 'Run oxc-parser AST unexported dead-function scan (default true).' },
+        failOnUnused: { type: 'boolean', description: 'Set exitCode 1 if any unused item is detected.' },
+        maxUnused: { type: 'integer', minimum: 0, description: 'Maximum allowed unused findings before exitCode 1.' },
+        failOnIncomplete: { type: 'boolean' }
       }
     }
   },
@@ -208,6 +242,7 @@ async function handleToolCall(name, args = {}) {
       noCache: !!args.noCache,
       onlyDirect: !!args.onlyDirect,
       includeEcosystem: !!args.includeEcosystem,
+      includeUnusedCode: !!args.includeUnusedCode,
       failOn: args.failOn || null,
       failOnLicenses: Array.isArray(args.failOnLicenses) ? args.failOnLicenses : null,
       failOnUnknownLicense: typeof args.failOnUnknownLicense === 'boolean' ? args.failOnUnknownLicense : null,
@@ -218,6 +253,27 @@ async function handleToolCall(name, args = {}) {
     return {
       content: [{ type: 'text', text: `${summarizeAnalyzeText(res)}\n\n${JSON.stringify(res, null, 2)}` }],
       structuredContent: res
+    };
+  }
+
+  if (name === 'devcompass_unused_code') {
+    const report = await analyzeUnusedCode(projectPath, {
+      types: args.types || 'all',
+      production: Boolean(args.production),
+      includeEntryExports: Boolean(args.includeEntryExports),
+      ignoreTests: Boolean(args.ignoreTests),
+      workspace: args.workspace || null,
+      useKnip: args.useKnip !== false,
+      includeAst: args.includeAst !== false,
+      failOnUnused: Boolean(args.failOnUnused),
+      maxUnused: typeof args.maxUnused === 'number' ? args.maxUnused : null,
+      failOnIncomplete: Boolean(args.failOnIncomplete)
+    });
+    const s = report.summary || {};
+    const summaryText = `Unused Code (${report.engine}): total=${s.total || 0} (files=${s.files || 0}, exports=${s.exports || 0}, functions=${s.functions || 0}, types=${s.types || 0}, deps=${s.dependencies || 0}, unlisted=${s.unlisted || 0}, unresolved=${s.unresolved || 0})`;
+    return {
+      content: [{ type: 'text', text: `${summaryText}\n\n${JSON.stringify(report, null, 2)}` }],
+      structuredContent: report
     };
   }
 

@@ -11,6 +11,7 @@ const { collectQualityData } = require('./quality.collector');
 const { collectSecurityLocalData } = require('./security-local.collector');
 const { collectSecurityData } = require('./security.collector');
 const { collectOutdatedData, collectUnusedData } = require('./dependency.collector');
+const { collectUnusedCodeData } = require('./unused-code.collector');
 const { collectEcosystemData } = require('./ecosystem.collector');
 const { collectPredictiveData } = require('./predictive.collector');
 const logger = require('../../../shared/utils/logger').default;
@@ -161,6 +162,15 @@ const COLLECTORS = [
     incompleteMessage: 'Unused-dependency results below may be incomplete.'
   },
   {
+    id: 'unused-code',
+    label: 'Unused Code',
+    needsNetwork: false,
+    defaultEnabled: false,
+    run: (ctx) => collectUnusedCodeData(ctx.projectPath, { includeDependencies: ctx.unusedDepsActive === false }),
+    addTo: (collector, data) => collector.addUnusedCodeIssues(data),
+    incompleteMessage: 'Unused files/exports/functions/types results below may be incomplete.'
+  },
+  {
     // Off unless --ecosystem or checks.ecosystem.enabled opts in: it calls
     // GitHub's API, which allows only 60 requests an hour without a token.
     id: 'ecosystem',
@@ -184,12 +194,14 @@ const COLLECTORS = [
 ];
 
 const GITHUB_API_CHECKS = ['ecosystem', 'predictive'];
+const UNUSED_CODE_CHECKS = ['unused-code'];
 
 // Which collectors run: devcompass.config.json's checks.<id>.enabled wins;
-// otherwise ecosystem/predictive follow includeEcosystem (--ecosystem) and
-// the rest follow their own defaultEnabled. offline then drops anything
-// that needs the network, whatever turned it on.
-function resolveEnabledCollectors({ checksConfig = {}, offline = false, includeEcosystem = false } = {}) {
+// otherwise ecosystem/predictive follow includeEcosystem (--ecosystem),
+// unused-code follows includeUnusedCode (--unused-code), and the rest follow
+// their own defaultEnabled. offline then drops anything that needs the network,
+// whatever turned it on.
+function resolveEnabledCollectors({ checksConfig = {}, offline = false, includeEcosystem = false, includeUnusedCode = false } = {}) {
   const knownIds = COLLECTORS.map(c => c.id);
   const unknown = Object.keys(checksConfig).filter(id => !knownIds.includes(id));
   if (unknown.length > 0) {
@@ -201,6 +213,7 @@ function resolveEnabledCollectors({ checksConfig = {}, offline = false, includeE
     const enabled = checksConfig[collector.id]?.enabled;
     if (typeof enabled === 'boolean') return enabled;
     if (GITHUB_API_CHECKS.includes(collector.id)) return includeEcosystem;
+    if (UNUSED_CODE_CHECKS.includes(collector.id)) return includeUnusedCode;
     return collector.defaultEnabled;
   });
 }

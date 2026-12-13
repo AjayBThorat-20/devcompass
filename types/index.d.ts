@@ -33,6 +33,7 @@ export interface AnalyzeOptions {
   silent?: boolean;
   ciThreshold?: number;
   includeEcosystem?: boolean;
+  includeUnusedCode?: boolean;
   offline?: boolean;
   failOn?: FailOnLevel | null;
   failOnLicenses?: string[] | null;
@@ -262,12 +263,84 @@ export interface PreinstallBatchResult {
   results: PreinstallPackageResult[];
 }
 
+export type UnusedCategory =
+  | 'files'
+  | 'exports'
+  | 'functions'
+  | 'types'
+  | 'dependencies'
+  | 'unlisted'
+  | 'unresolved'
+  | 'enumMembers'
+  | 'duplicates';
+
+export interface UnusedCodeOptions {
+  types?: 'all' | UnusedCategory | UnusedCategory[];
+  production?: boolean;
+  includeEntryExports?: boolean;
+  ignoreTests?: boolean;
+  noGitignore?: boolean;
+  workspace?: string | string[] | null;
+  useKnip?: boolean;
+  includeAst?: boolean;
+  failOnUnused?: boolean;
+  maxUnused?: number | null;
+  strict?: boolean;
+  failOnIncomplete?: boolean;
+}
+
+export interface UnusedLocationItem {
+  name?: string;
+  specifier?: string;
+  kind?: string;
+  parent?: string | null;
+  dev?: boolean;
+  file: string;
+  line?: number | null;
+  col?: number | null;
+}
+
+export interface UnusedCodeResult {
+  projectPath: string;
+  projectName: string;
+  projectVersion: string;
+  engine: 'knip+oxc' | 'knip' | 'oxc-fallback';
+  incomplete: boolean;
+  incompleteReason: string | null;
+  durationMs: number;
+  selectedTypes: UnusedCategory[];
+  summary: {
+    total: number;
+    files: number;
+    exports: number;
+    functions: number;
+    types: number;
+    dependencies: number;
+    unlisted: number;
+    unresolved: number;
+    enumMembers: number;
+    duplicates: number;
+  };
+  files: Array<{ file: string }>;
+  exports: UnusedLocationItem[];
+  functions: UnusedLocationItem[];
+  types: UnusedLocationItem[];
+  dependencies: UnusedLocationItem[];
+  unlisted: UnusedLocationItem[];
+  unresolved: UnusedLocationItem[];
+  enumMembers: UnusedLocationItem[];
+  duplicates: UnusedLocationItem[];
+  issues: Issue[];
+  exitCode: number;
+}
+
 export interface McpServer {
   start(): Promise<void>;
   close(): void;
 }
 
 export function analyze(options?: AnalyzeOptions): Promise<AnalyzeResult>;
+export function analyzeUnusedCode(projectPath?: string, options?: UnusedCodeOptions): Promise<UnusedCodeResult>;
 export function checkPackage(packageSpec: string, options?: PreinstallOptions): Promise<PreinstallPackageResult>;
 export function checkPackages(packageSpecs: string[], options?: PreinstallOptions): Promise<PreinstallBatchResult>;
 export function createMcpServer(options?: {

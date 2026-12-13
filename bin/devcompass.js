@@ -31,6 +31,7 @@ ${chalk.gray('Docs:')}   ${chalk.cyan('https://devcompass.ajaythorat.com')}
 
 require('../src/cli/commands/analyze.cmd')(program);
 require('../src/cli/commands/check.cmd')(program);
+require('../src/cli/commands/unused.cmd')(program);
 require('../src/cli/commands/mcp.cmd')(program);
 require('../src/cli/commands/baseline.cmd')(program);
 require('../src/cli/commands/fix.cmd')(program);

@@ -28,6 +28,7 @@ module.exports = function registerAnalyzeCommand(program) {
     .option('--ci', 'CI mode - exit with error code if score below threshold')
     .option('--threshold <score>', 'Health score threshold for CI mode (default: 7.0)', '7.0')
     .option('--ecosystem', 'Also run the ecosystem/predictive checks (they call GitHub\'s API: 60 requests an hour without GITHUB_TOKEN)')
+    .option('--unused-code', 'Also check unused files, exports, functions, TypeScript types, unlisted deps, and unresolved imports')
     .option('--offline', 'Skip every check that needs the network')
     .option('--silent', 'Silent mode - no output')
     .option('--no-history', 'Skip saving snapshot to history database')
@@ -72,6 +73,7 @@ module.exports = function registerAnalyzeCommand(program) {
           failOnIncomplete: !!options.failOnIncomplete,
           baseline: !!options.baseline,
           includeEcosystem: !!options.ecosystem,
+          includeUnusedCode: !!options.unusedCode,
           offline: !!options.offline,
           summaryFile: options.summaryFile || null
         });
