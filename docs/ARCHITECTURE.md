@@ -85,7 +85,7 @@ src/features/<name>/
   preinstall/                    pre-install package protection (`preinstall.checker.js`, `package-spec.js`, `index.js`)
   migrations/ | utils/           fix-specific: registry.js/usage-scanner.js/ai-migrator.js
                                   (--migrate-syntax codemods), package-diff.js
-src/features/security/           supply-chain.analyzer.js & script-scanner.js (install hooks, unpinned URLs, provenance/size/maintainer checks)
+src/features/security/           supply-chain.analyzer.js, script-scanner.js, source-scanner.js (package/tarball JS malware scan), provenance.verifier.js (Sigstore DSSE/SLSA crypto verification), & slopsquatting.detector.js (hallucination/confusion/compound risk)
 scripts/                         repo lint & hygiene check script (scripts/lint.js)
 
 src/dashboard/            static HTML/CSS/JS template for `graph`/`timeline` output

@@ -36,7 +36,8 @@ src/features/          One directory per feature area:
   analyze/              Core analysis + renderers (console/json/sarif/markdown/cyclonedx/sbom/spdx)
   ai/                    LLM providers (built-in fetch), prompts, chat/conversation state
   cve/                   OSV/NVD clients, exploit risk (KEV/EPSS), CVE caching
-  security/              Supply-chain analysis (typosquatting, install scripts, provenance/size/maintainer signals)
+  security/              Supply-chain, package/tarball source scanning, cryptographic provenance, & slopsquatting detection
+  preinstall/, mcp/      Pre-install gate (`devcompass check`) & stdio JSON-RPC MCP server (`devcompass mcp`)
   quality/               License, dependency, and security quality checks
   fix/                   Auto-fix planners/executors (npm/pnpm/yarn/bun), --overrides, --verify,
                           --migrate-syntax codemods (fix/migrations/), and undo trail (`devcompass fix undo`)

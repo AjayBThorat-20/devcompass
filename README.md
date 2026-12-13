@@ -40,13 +40,14 @@ npx devcompass check express lodash --install
 Screen candidate npm packages **before** `npm install` writes `node_modules` or runs lifecycle scripts:
 
 ```bash
-devcompass check express lodash          # verify before installing (alias: preinstall)
-devcompass check express --install       # runs npm/pnpm/yarn/bun ONLY when exitCode === 0
-devcompass check @scope/pkg@^2.0 --strict # treat non-blocking warnings as exit code 1
+devcompass check express lodash                  # verify before installing (alias: preinstall)
+devcompass check express --inspect-source        # force in-memory .tgz tarball source & SHA-512 verification
+devcompass check express --install               # runs npm/pnpm/yarn/bun ONLY when exitCode === 0
+devcompass check @scope/pkg@^2.0 --strict        # treat non-blocking warnings as exit code 1
 devcompass check my-pkg --fail-on-unknown-license --fail-on-invalid-license --json
 ```
 
-`devcompass check` detects missing/404 slopsquatting hints (`package-not-found`), malicious lifecycle scripts (`preinstall`/`install`/`postinstall`/`prepare`), unpinned `http://` / `git://` sources, OSV vulnerabilities enriched with CISA KEV & EPSS, download-verified typosquats, maintainer handoffs, tarball size spikes, missing npm provenance, and `devcompass.config.json` license rules.
+`devcompass check` detects missing/404 slopsquatting hints (`package-not-found`, AI hallucination affixes, delimiter/token swaps, scope confusion, internal dependency confusion), malicious lifecycle hooks and helper JS source (`credential-exfiltration`, `c2-webhook-exfil`, `install-hook-backdoor`, `obfuscated-execution` via in-memory `.tgz` scanning), unpinned `http://` / `git://` sources, OSV vulnerabilities enriched with CISA KEV & EPSS, download-verified typosquats, cryptographic Sigstore DSSE provenance verification (`digest-mismatch`, `repo-mismatch`, `invalid`) & provenance downgrades, maintainer handoffs, tarball size spikes, compound 0-day droppers, and `devcompass.config.json` license rules.
 
 Run DevCompass as a zero-dependency **Model Context Protocol (MCP)** stdio server for AI coding agents (Claude Code, Cursor, VS Code Copilot, Codex):
 
@@ -76,7 +77,7 @@ Exposes 5 tools (`devcompass_check_package`, `devcompass_analyze`, `devcompass_w
 | License risk | Installed package metadata | GPL/AGPL-family licenses flagged |
 | Unused dependencies | knip | Heuristic: never removed automatically |
 | Outdated packages | npm registry | Patch, minor and major |
-| Typosquatting & supply chain | Name similarity, install-script inspection (`curl\|sh`, base64/network eval, `http://`/`git://`), and registry signals (provenance, maintainer transfers, size jumps) | Heuristic / telemetry |
+| Typosquatting & supply chain | Name/slopsquat patterns, lifecycle & package JS source inspection (`node` install helpers, C2 webhooks, credential theft, obfuscated eval, `.tgz` integrity), cryptographic DSSE provenance & repo match, `http://`/`git://`, provenance downgrades, maintainer transfers, size jumps | Offline source + live registry |
 
 ## AI features (optional)
 
@@ -152,14 +153,14 @@ const policy = evaluatePolicy(result.issues, { failOn: 'high', onlyDirect: true 
 ## Testing & Verification
 
 ```bash
-npm run lint             # zero-dependency syntax, JSON, LF, and safety checks (219 JS, 9 JSON)
-npm run test:coverage    # 425 unit tests via node:test + c8 (--lines 85 gate; ~91.9% line coverage)
+npm run lint             # zero-dependency syntax, JSON, LF, and safety checks (223 JS, 9 JSON)
+npm run test:coverage    # 430 unit tests via node:test + c8 (--lines 85 gate; ~91.5% line coverage)
 npm run test:aggressive  # 22 fuzzing, policy-gate, SARIF/SBOM, traversal, and concurrency checks
 npm run benchmark        # reproducible 2,000-node offline benchmark (scripts/benchmark.js)
 ```
 
 Measured offline benchmark (`npm run benchmark`, Node `v24.23.0`, `linux-x64`, 2,000 nodes / 3,949 edges):
-`loadDependencyGraph`: 21.69 ms · `why` (100 queries): 14.18 ms · `evaluatePolicy` (2,000 SPDX checks): 12.00 ms · SARIF 2.1.0 (50 findings): 4.65 ms · CycloneDX 1.5 (2,000 nodes): 8.50 ms · SPDX 2.3 (2,000 nodes): 5.79 ms.
+`loadDependencyGraph`: 40.45 ms · `why` (100 queries): 24.87 ms · `evaluatePolicy` (2,000 SPDX checks): 20.97 ms · SARIF 2.1.0 (50 findings): 5.89 ms · CycloneDX 1.5 (2,000 nodes): 8.69 ms · SPDX 2.3 (2,000 nodes): 9.82 ms.
 
 ## Documentation
 

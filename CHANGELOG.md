@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Versions before 4.0.0: see [docs/archive/CHANGELOG-1.x-3.x.md](docs/archive/CHANGELOG-1.x-3.x.md).
 
+## [5.2.0] - 2026-12-13
+
+### Added
+
+- **Package source & in-memory `.tgz` malware analysis** (`src/features/security/source-scanner.js`, `http-client.js` `responseType: 'buffer'`): resolves JS files referenced by install hooks (e.g. `node ./scripts/setup.js`), package entry files, and bounded `node_modules` directories in `security-local` (offline) plus in-memory POSIX `ustar` `.tgz` archives with SRI SHA-512 digest verification (`--inspect-source` on `devcompass check` / `devcompass_check_package` MCP tool, and automatic when local install-hook targets exist alongside `dist.tarball`). Flags `credential-exfiltration`, `c2-webhook-exfil`, `install-hook-backdoor`, `obfuscated-execution`, and `tarball-integrity-mismatch` without false positives on benign HTTP/env/process libraries.
+- **Cryptographic Sigstore DSSE provenance & registry signature verification** (`src/features/security/provenance.verifier.js`): verifies DSSE Pre-Authentication Encoding signatures against Fulcio ECDSA P-256 X.509 certificates and Ed25519 keys using built-in `node:crypto`, validates Fulcio certificate validity windows against Rekor `integratedTime`, confirms in-toto Statement subject `<pkg>@<ver>` & SHA-512 tarball digests (`digest-mismatch`), cross-checks attested SLSA source repositories against declared `package.json` `repository` URLs (`repo-mismatch`), supports npm ECDSA `dist.signatures` verification, and detects **provenance downgrades** (`provenance-downgrade`) when an unattested release follows signed versions.
+- **Hallucinated package, slopsquatting & compound risk engine** (`src/features/security/slopsquatting.detector.js`, expanded `data/popular-packages.json`, `registryClient.wasNotFound`): detects LLM hallucination prefixes/suffixes, delimiter/token swaps, scoped impersonation, internal dependency-confusion patterns (`dependency-confusion`), declared-but-404 registry dependencies (`hallucinated-package`), and correlated 0-day dropper risk (`compound-risk`).
+- **Pipeline & reporting wiring**: registered `malicious-source`, `provenance-downgrade`, `provenance-mismatch`, `hallucinated-package`, `dependency-confusion`, and `compound-risk` across `IssueCollector`, `Issue`, `policy-gate`, SARIF v2.1.0, and CycloneDX 1.5 (`NON_VULN_SECURITY_RULES`).
+- **Verification**: added Step 23 tests (`430` unit tests passing across `19` suites with `91.53%` line coverage, `22` aggressive contract checks, and `223` JS / `9` JSON lint checks).
+
 ## [5.1.0] - 2026-12-13
 
 ### Added
