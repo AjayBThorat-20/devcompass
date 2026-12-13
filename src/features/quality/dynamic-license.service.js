@@ -152,10 +152,6 @@ function isCommercialCompatible(license) {
   return risk === 'low' || risk === 'unknown';
 }
 
-function normalizeLicense(license) {
-  return evaluateLicenseExpression(license).license;
-}
-
 module.exports = {
   analyzePackage,
   analyzePackageData,

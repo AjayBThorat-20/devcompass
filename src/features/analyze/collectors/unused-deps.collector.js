@@ -5,32 +5,17 @@ const { execFile } = require('child_process');
 const { promisify } = require('util');
 const path = require('path');
 const fs = require('fs');
+const {
+  loadKnipConfigData,
+  shouldSkipPackage,
+  resolveKnipBin
+} = require('../../unused/knip.runner');
 const { loadWorkspacePackages } = require('../../../core/graph/workspaces');
 const logger = require('../../../shared/utils/logger').default;
 
 const execFileAsync = promisify(execFile);
 
-let knipConfigData = null;
-try {
-  knipConfigData = JSON.parse(
-    fs.readFileSync(path.join(__dirname, '../../../../data/knip-config.json'), 'utf8')
-  );
-} catch (error) {
-  logger.debug('Could not load knip-config.json:', error.message);
-  knipConfigData = { skipPackages: [] };
-}
-
-// Exact-match against the skip list (or its scoped subpaths), not substring —
-// "eslint" must not also swallow "eslint-plugin-unicorn", nor "next" swallow "next-auth".
-function shouldSkipPackage(pkg, skipPackages) {
-  return skipPackages.some(skip => pkg === skip || pkg.startsWith(`${skip}/`));
-}
-
-// knip doesn't export its own package.json entry cleanly, so its CLI is
-// resolved from its main entry point (knip/dist/index.js -> knip/bin/knip.js).
-function resolveKnipBin() {
-  return path.join(path.dirname(require.resolve('knip')), '..', 'bin', 'knip.js');
-}
+const knipConfigData = loadKnipConfigData();
 
 async function analyzeUnusedDependencies(projectPath, packageJson = null) {
   try {
