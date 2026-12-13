@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Versions before 4.0.0: see [docs/archive/CHANGELOG-1.x-3.x.md](docs/archive/CHANGELOG-1.x-3.x.md).
 
+## [5.0.1] - 2026-12-13
+
+### Added
+
+- Offline `security-local` collector (`src/features/analyze/collectors/security-local.collector.js`) so local install-script and unpinned-source checks still run under `--offline`.
+- Single-scan `--summary-file` flag on `devcompass analyze`, updating `action.yml` to run a single scan for both SARIF and sticky PR Markdown summary comments.
+- Cached reverse-BFS adjacency indexing in `src/core/graph/why.js` and `npm run benchmark` (`scripts/benchmark.js`).
+- Blocking `windows-latest` (Node 22 and 24) CI matrix jobs in `.github/workflows/ci.yml`.
+
+### Fixed
+
+- Normalized collector execution contract (`CollectorResult` with `status`, `durationMs`, and `errors`) so rejected collectors propagate `incomplete` status instead of appearing as clean zero-finding scans.
+- Recursive SPDX `AND`/`OR`/`WITH` expression parser (`src/core/utils/spdx.js`) for license policy gating (`policy-gate.js`) and dynamic license evaluation (`dynamic-license.service.js`), preventing parenthesized expression bypasses.
+- Remediation state reporting (`RemediationStatus` including `partial_verified`, `partial_execution`, `verification_failed`, `verification_skipped`, `execution_failed`, `rolled_back`, and `rollback_incomplete`), post-fix targeted CVE rescanning, and exact `name@version` direct/transitive matching in `FixPlanner`.
+- Prerelease version preservation (`SemverValidator.parsePreservingPrerelease`) during patched-version selection and fix comparison.
+- Expanded fallback unused-dependency scanning across framework directories with a low-confidence guard preventing automatic fallback removal unless explicitly enabled.
+- AI source migration validation (`src/features/fix/migrations/ai-migrator.js`) with syntax verification, secret scanning, and explicit external-AI consent confirmation.
+- Graph `--output` relative directory path resolution from project root (`src/features/graph/index.js`).
+- Cross-platform Windows stability (`cross-spawn` `^7.1.2`, SQLite handle closure before temp directory cleanup, `os.tmpdir()`/`path.join` paths, LF `.gitattributes`) and CI/integration fixes (`NO_COLOR`/`FORCE_COLOR=0` isolation, `llm add` setup, and `snapshot list` count parsing across 413 unit tests and 22 aggressive checks).
+
 ## [5.0.0] - 2026-12-10
 
 Implements the correctness fixes, architecture updates, and competitive enhancements over v4.1.8. See [MIGRATION.md](MIGRATION.md) for the breaking changes.

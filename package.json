@@ -1,6 +1,6 @@
 {
   "name": "devcompass",
-  "version": "5.0.0",
+  "version": "5.0.1",
   "description": "CLI and GitHub Action for npm, pnpm, yarn, and bun dependency security (OSV/KEV/EPSS), SBOM & SARIF export, license risks, unused packages, and verified auto-fix.",
   "bin": {
     "devcompass": "bin/devcompass.js"
