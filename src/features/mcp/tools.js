@@ -38,7 +38,8 @@ const TOOL_DEFINITIONS = [
         failOnInvalidLicense: { type: 'boolean' },
         failOnIncomplete: { type: 'boolean' },
         offline: { type: 'boolean' },
-        noCache: { type: 'boolean' }
+        noCache: { type: 'boolean' },
+        inspectSource: { type: 'boolean', description: 'Download and statically scan tarball source code in memory without installing.' }
       },
       required: ['packages']
     }
@@ -187,7 +188,8 @@ async function handleToolCall(name, args = {}) {
       failOnInvalidLicense: typeof args.failOnInvalidLicense === 'boolean' ? args.failOnInvalidLicense : null,
       failOnIncomplete: !!args.failOnIncomplete,
       offline: !!args.offline,
-      useCache: !args.noCache
+      useCache: !args.noCache,
+      inspectSource: !!args.inspectSource
     });
     return {
       content: [{ type: 'text', text: `${summarizeCheckText(report)}\n\n${JSON.stringify(report, null, 2)}` }],

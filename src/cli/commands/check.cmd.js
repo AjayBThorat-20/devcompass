@@ -20,6 +20,7 @@ module.exports = function registerCheckCommand(program) {
     .option('--fail-on-incomplete', 'Exit 2 if npm registry, OSV, or download verification could not complete')
     .option('--offline', 'Skip network lookups and report incomplete state cleanly')
     .option('--no-cache', 'Bypass reading and writing ~/.devcompass/cache')
+    .option('--inspect-source', 'Download and statically inspect package tarball source code in memory without installing')
     .option('--install', 'Run the project package manager install ONLY if every package passes the check')
     .option('-D, --save-dev', 'With --install, add checked packages as devDependencies')
     .option('--dry-run', 'With --install, print the package manager command without installing')
@@ -41,6 +42,7 @@ module.exports = function registerCheckCommand(program) {
           failOnIncomplete: !!options.failOnIncomplete,
           offline: !!options.offline,
           useCache: options.cache !== false,
+          inspectSource: !!options.inspectSource,
           install: !!options.install,
           saveDev: !!options.saveDev,
           dryRun: !!options.dryRun

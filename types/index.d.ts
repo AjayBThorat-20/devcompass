@@ -232,6 +232,7 @@ export interface PreinstallOptions {
   failOnUnknownLicense?: boolean | null;
   failOnInvalidLicense?: boolean | null;
   failOnIncomplete?: boolean;
+  inspectSource?: boolean;
 }
 
 export interface PreinstallPackageResult {
@@ -244,6 +245,9 @@ export interface PreinstallPackageResult {
   incompleteReason?: string;
   license: string | null;
   provenance: boolean;
+  provenanceVerified?: boolean | null;
+  provenanceDetails?: Record<string, unknown>;
+  tarballScanned?: boolean;
   deprecated?: string | null;
   installScripts: Array<{ hook: string; command: string; suspicious: boolean; indicators: string[] }>;
   vulnerabilities: Array<Record<string, unknown>>;

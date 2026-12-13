@@ -103,8 +103,14 @@ function buildCycloneDxBom(issues = [], metadata = {}, { graph = null, packageJs
   const NON_VULN_SECURITY_RULES = new Set([
     'typosquat',
     'suspicious-script',
+    'malicious-source',
     'maintainer-transfer',
     'tarball-size-jump',
+    'provenance-downgrade',
+    'provenance-mismatch',
+    'hallucinated-package',
+    'dependency-confusion',
+    'compound-risk',
     'unpinned-source',
     'supply-chain'
   ]);

@@ -20,6 +20,9 @@ function buildRuleId({ type, source, metadata }) {
   if (type === 'security') {
     if (source === 'Typosquat') return 'typosquat';
     if (source === 'ScriptScanner') return 'suspicious-script';
+    if (source === 'SourceScanner') return 'malicious-source';
+    if (source === 'ProvenanceVerifier') return 'provenance-mismatch';
+    if (source === 'Slopsquat') return metadata?.signalType || 'hallucinated-package';
     if (source === 'ManifestSource') return 'unpinned-source';
     if (source === 'SupplyChain') return metadata?.signalType || 'supply-chain';
     return 'vuln';

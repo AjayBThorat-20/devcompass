@@ -11,10 +11,18 @@
 // - Maintainer transfer, unpacked tarball size jump, deprecation & provenance
 
 const registryClient = require('../../shared/services/registry-client');
+const httpClient = require('../../shared/utils/http-client');
 const osvClient = require('../cve/osv.client');
 const { annotateExploitRisk, compareByExploitRisk } = require('../cve/exploit-risk.service');
 const dynamicSecurity = require('../quality/dynamic-security.service');
 const { analyzeScriptString, scanManifestSources, scanRegistrySignals } = require('../security/script-scanner');
+const { verifyPackageProvenance } = require('../security/provenance.verifier');
+const { parseInstallScriptTargets, scanTarballBuffer } = require('../security/source-scanner');
+const {
+  detectSlopsquattingNamePattern,
+  detectDependencyConfusionRisk,
+  evaluateCompoundPackageRisk
+} = require('../security/slopsquatting.detector');
 const { classifyLicenseStatus, isLicenseBlocked, validateFailOn, EXIT_CODES } = require('../../core/services/policy-gate');
 const { loadProjectConfig } = require('../../core/config/project-config');
 const { getSeverityWeight } = require('../../core/utils/severity');
@@ -140,17 +148,30 @@ function resolveEffectivePolicy(options = {}) {
   };
 }
 
+async function defaultFetchTarball(tarballUrl) {
+  const response = await httpClient.get(tarballUrl, {
+    responseType: 'buffer',
+    timeout: 12000,
+    headers: { 'User-Agent': 'devcompass-cli' }
+  });
+  return response.data;
+}
+
 async function checkPackageBeforeInstall(rawSpec, options = {}) {
   const {
     offline = false,
     useCache = true,
     strict = false,
     failOnIncomplete = false,
+    inspectSource = false,
     nowMs = Date.now(),
     fetchPackument = pkg => registryClient.fetchRawPackument(pkg),
     queryOsv = (name, ver) => osvClient.queryPackage(name, ver),
     annotateExploits = (vulns, opts) => annotateExploitRisk(vulns, opts),
-    checkTyposquat = name => dynamicSecurity.checkTyposquattingRisk(name)
+    checkTyposquat = name => dynamicSecurity.checkTyposquattingRisk(name),
+    fetchDownloads = null,
+    fetchAttestations = undefined,
+    fetchTarball = url => defaultFetchTarball(url)
   } = options;
 
   const parsed = parsePackageSpec(rawSpec);
@@ -197,14 +218,27 @@ async function checkPackageBeforeInstall(rawSpec, options = {}) {
   const packumentResult = await fetchPackument(parsed.name);
   if (packumentResult.found === false) {
     const lookalike = dynamicSecurity.checkTyposquatting(parsed.name);
+    const slopPattern = !lookalike ? detectSlopsquattingNamePattern(parsed.name) : null;
+    const hintTarget = lookalike?.similarTo || slopPattern?.similarTo || null;
+    const confusion = detectDependencyConfusionRisk(parsed.name, { existsOnRegistry: false });
+
     findings.push({
       ruleId: 'package-not-found',
       severity: 'CRITICAL',
       blocking: true,
-      message: lookalike
-        ? `Package "${parsed.name}" does not exist on npm — looks like a typo of "${lookalike.similarTo}" (possible slopsquatting / hallucinated package)`
+      ...(hintTarget ? { similarTo: hintTarget } : {}),
+      message: hintTarget
+        ? `Package "${parsed.name}" does not exist on npm — looks like "${hintTarget}" (${slopPattern ? slopPattern.reason : 'possible slopsquatting / hallucinated package'})`
         : `Package "${parsed.name}" does not exist on the npm registry (possible hallucinated package or slopsquatting target)`
     });
+    if (confusion) {
+      findings.push({
+        ruleId: 'dependency-confusion',
+        severity: 'HIGH',
+        blocking: true,
+        message: confusion.reason
+      });
+    }
     const { verdict, exitCode } = summarizeVerdict(findings, false, { failOn: policy.failOn, strict, failOnIncomplete });
     return {
       spec: rawSpec,
@@ -217,7 +251,8 @@ async function checkPackageBeforeInstall(rawSpec, options = {}) {
       installScripts: [],
       vulnerabilities: [],
       license: null,
-      provenance: false
+      provenance: false,
+      provenanceVerified: false
     };
   }
 
@@ -304,15 +339,30 @@ async function checkPackageBeforeInstall(rawSpec, options = {}) {
     });
   }
 
-  // 3. Maintainer transfer and unpacked tarball size jump signals
+  // 3. Maintainer transfer, unpacked tarball size jump & provenance downgrade signals
   const telemetryWarnings = scanRegistrySignals(new Map([[parsed.name, { version, supplyChain }]]), { nowMs });
   for (const warn of telemetryWarnings) {
     findings.push({
       ruleId: warn.type,
       severity: (warn.severity || 'medium').toUpperCase(),
-      blocking: false,
+      blocking: warn.type === 'provenance-downgrade',
       message: warn.description,
       fix: warn.fix
+    });
+  }
+
+  // 3b. Internal dependency-confusion check for public packages
+  const publicConfusion = detectDependencyConfusionRisk(parsed.name, {
+    existsOnRegistry: true,
+    declaredRepoUrl: supplyChain.repositoryUrl,
+    hasProvenance: Boolean(supplyChain.hasProvenance)
+  });
+  if (publicConfusion) {
+    findings.push({
+      ruleId: 'dependency-confusion',
+      severity: 'HIGH',
+      blocking: true,
+      message: publicConfusion.reason
     });
   }
 
@@ -334,10 +384,34 @@ async function checkPackageBeforeInstall(rawSpec, options = {}) {
     });
   }
 
-  // 5. Concurrent OSV + KEV/EPSS vulnerability query and typosquat download verification
-  const [osvRes, typoRes] = await Promise.all([
+  // 5. Concurrent OSV + KEV/EPSS query, typosquat download check, cryptographic provenance verification & optional tarball scan
+  const localHookTargets = parseInstallScriptTargets(versionMeta.scripts);
+  const shouldScanTarball = Boolean(supplyChain.tarballUrl && (inspectSource || localHookTargets.length > 0));
+
+  const provenancePromise = supplyChain.attestationUrl
+    ? verifyPackageProvenance({
+      packageName: parsed.name,
+      version,
+      attestationUrl: supplyChain.attestationUrl,
+      integrity: supplyChain.integrity,
+      declaredRepoUrl: supplyChain.repositoryUrl,
+      offline,
+      ...(fetchAttestations ? { fetchAttestations } : {})
+    })
+    : Promise.resolve({ present: Boolean(supplyChain.hasProvenance), verified: null, status: supplyChain.hasProvenance ? 'declared' : 'missing', errors: [] });
+
+  const tarballPromise = shouldScanTarball
+    ? Promise.resolve()
+      .then(() => fetchTarball(supplyChain.tarballUrl))
+      .then(buf => ({ ok: true, scan: scanTarballBuffer(buf, { integrity: supplyChain.integrity }) }))
+      .catch(err => ({ ok: false, error: err.message || 'Could not download/scan package tarball' }))
+    : Promise.resolve(null);
+
+  const [osvRes, typoRes, provenanceDetails, tarballResult] = await Promise.all([
     queryOsv(parsed.name, version),
-    checkTyposquat(parsed.name)
+    checkTyposquat(parsed.name),
+    provenancePromise,
+    tarballPromise
   ]);
 
   let vulnerabilities = [];
@@ -363,6 +437,7 @@ async function checkPackageBeforeInstall(rawSpec, options = {}) {
     }
   }
 
+  let candidateDownloads = typoRes?.downloads ?? null;
   if (typoRes) {
     if (typoRes.unverified) {
       incomplete = true;
@@ -384,6 +459,91 @@ async function checkPackageBeforeInstall(rawSpec, options = {}) {
         message: `${typoRes.warning} (${typoRes.downloads.toLocaleString('en-US')}/mo vs ${typoRes.popularDownloads.toLocaleString('en-US')}/mo for "${typoRes.similarTo}")`
       });
     }
+  } else {
+    const slopPattern = detectSlopsquattingNamePattern(parsed.name);
+    if (slopPattern && (typeof fetchDownloads === 'function' || !options.checkTyposquat)) {
+      const dlFn = fetchDownloads || (name => dynamicSecurity.fetchDownloadsLastMonth(name));
+      const [dl, popDl] = await Promise.all([dlFn(parsed.name), dlFn(slopPattern.similarTo)]);
+      if (typeof dl === 'number') candidateDownloads = dl;
+      if (typeof dl === 'number' && typeof popDl === 'number' && dl < 100000 && popDl >= Math.max(dl, 1) * 50) {
+        findings.push({
+          ruleId: 'typosquat',
+          severity: 'HIGH',
+          blocking: true,
+          similarTo: slopPattern.similarTo,
+          downloads: dl,
+          popularDownloads: popDl,
+          message: `Possible slopsquatting (${slopPattern.reason}; ${dl.toLocaleString('en-US')}/mo vs ${popDl.toLocaleString('en-US')}/mo for "${slopPattern.similarTo}")`
+        });
+      }
+    }
+  }
+
+  // Provenance cryptographic failure findings
+  if (provenanceDetails && ['invalid', 'digest-mismatch', 'repo-mismatch'].includes(provenanceDetails.status)) {
+    findings.push({
+      ruleId: 'provenance-mismatch',
+      severity: provenanceDetails.status === 'repo-mismatch' ? 'HIGH' : 'CRITICAL',
+      blocking: true,
+      message: `Provenance verification failed (${provenanceDetails.status}): ${provenanceDetails.errors.join('; ')}`
+    });
+  }
+
+  // Tarball in-memory source & SRI integrity findings
+  let tarballScanned = false;
+  let tarballSourceHits = [];
+  if (tarballResult) {
+    if (!tarballResult.ok) {
+      incomplete = true;
+      incompleteReasons.push(`Tarball source scan failed: ${tarballResult.error}`);
+    } else {
+      tarballScanned = true;
+      tarballSourceHits = tarballResult.scan.findings || [];
+      if (tarballResult.scan.integrityMismatch) {
+        findings.push({
+          ruleId: 'malicious-source',
+          severity: 'CRITICAL',
+          blocking: true,
+          message: tarballSourceHits[0]?.reason || 'Tarball SHA digest mismatch'
+        });
+      } else {
+        for (const hit of tarballSourceHits) {
+          findings.push({
+            ruleId: 'malicious-source',
+            severity: hit.severity || 'HIGH',
+            blocking: true,
+            indicators: [hit.ruleId],
+            message: `${hit.reason} (${hit.file}:${hit.line})`
+          });
+        }
+      }
+    }
+  }
+
+  // Correlated multi-signal compound risk escalation
+  const compound = evaluateCompoundPackageRisk({
+    packageName: parsed.name,
+    version,
+    createdAt: supplyChain.createdAt,
+    versionCount: supplyChain.versionCount,
+    hasRepository: supplyChain.hasRepository,
+    hasProvenance: Boolean(supplyChain.hasProvenance),
+    installScripts,
+    hasLocalScriptTarget: localHookTargets.length > 0,
+    sourceFindings: tarballSourceHits,
+    downloads: candidateDownloads,
+    maintainerTransfer: supplyChain.maintainerTransfer,
+    sizeJumpRatio: supplyChain.sizeJumpRatio,
+    nowMs
+  });
+  if (compound) {
+    findings.push({
+      ruleId: compound.ruleId,
+      severity: compound.severity,
+      blocking: compound.blocking,
+      indicators: compound.signals,
+      message: compound.message
+    });
   }
 
   const { verdict, exitCode } = summarizeVerdict(findings, incomplete, {
@@ -402,6 +562,9 @@ async function checkPackageBeforeInstall(rawSpec, options = {}) {
     ...(incompleteReasons.length > 0 ? { incompleteReason: incompleteReasons.join('; ') } : {}),
     license: licenseStatus.expression,
     provenance: Boolean(supplyChain.hasProvenance),
+    provenanceVerified: provenanceDetails?.verified ?? null,
+    ...(provenanceDetails?.present ? { provenanceDetails } : {}),
+    tarballScanned,
     deprecated: versionMeta.deprecated || null,
     installScripts,
     vulnerabilities,

@@ -21,7 +21,10 @@ function renderCheckReport(report) {
     const versionSuffix = item.version ? `@${item.version}` : '';
     const flags = [
       item.license ? `license: ${item.license}` : null,
-      item.provenance ? 'provenance: verified' : null
+      item.provenanceVerified === true
+        ? 'provenance: crypto-verified'
+        : (item.provenance ? 'provenance: declared' : null),
+      item.tarballScanned ? 'source: scanned' : null
     ].filter(Boolean).join(' · ');
     console.log(`${formatVerdictBadge(item.verdict)} ${chalk.bold(`${item.package}${versionSuffix}`)}${flags ? chalk.gray(` (${flags})`) : ''}`);
 

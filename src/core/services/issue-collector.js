@@ -153,15 +153,65 @@ class IssueCollector {
           source: 'ManifestSource',
           metadata: { sourceUrl: w.version }
         });
-      } else if (w.type === 'maintainer-transfer' || w.type === 'tarball-size-jump') {
+      } else if (w.type === 'malicious-source') {
+        this.pending.push({
+          name: w.package,
+          version: w.version,
+          type: 'security',
+          severity: this.mapCVESeverity(w.severity || 'high'),
+          confidence: 'high',
+          score: w.severity === 'critical' ? 9.5 : 8,
+          message: w.description || 'Malicious code pattern detected in package source',
+          risk: w.risk || 'Package source contains backdoor, credential theft, or obfuscated execution patterns',
+          fix: w.fix || 'Audit package source files and remove immediately if unauthorized',
+          safeFix: false,
+          source: 'SourceScanner',
+          metadata: {
+            file: w.file,
+            line: w.line,
+            indicators: w.indicators || [],
+            files: w.files || []
+          }
+        });
+      } else if (w.type === 'hallucinated-package' || w.type === 'dependency-confusion') {
+        this.pending.push({
+          name: w.package,
+          version: w.version || 'unknown',
+          type: 'security',
+          severity: this.mapCVESeverity(w.severity || 'high'),
+          confidence: w.type === 'hallucinated-package' ? 'high' : 'medium',
+          score: w.type === 'hallucinated-package' ? 9 : 7.5,
+          message: w.description || w.reason || 'Potential hallucinated or dependency-confusion package',
+          risk: w.risk || w.reason || 'Supply-chain namespace or slopsquatting risk',
+          fix: w.fix || 'Verify package name and registry scope before installing',
+          safeFix: false,
+          source: 'Slopsquat',
+          metadata: { signalType: w.type }
+        });
+      } else if (w.type === 'provenance-mismatch') {
+        this.pending.push({
+          name: w.package,
+          version: w.version,
+          type: 'security',
+          severity: this.mapCVESeverity(w.severity || 'critical'),
+          confidence: 'high',
+          score: 9.5,
+          message: w.description || 'Cryptographic provenance verification failed',
+          risk: w.risk || 'Attestation signature, digest, or source repository does not match declared metadata',
+          fix: w.fix || 'Do not install until maintainer verifies provenance attestation',
+          safeFix: false,
+          source: 'ProvenanceVerifier',
+          metadata: { status: w.status }
+        });
+      } else if (w.type === 'maintainer-transfer' || w.type === 'tarball-size-jump' || w.type === 'provenance-downgrade' || w.type === 'compound-risk') {
         this.pending.push({
           name: w.package,
           version: w.version,
           type: 'security',
           severity: this.mapCVESeverity(w.severity),
-          confidence: 'medium',
-          score: w.severity === 'high' ? 7 : 5,
-          message: w.description || 'Supply-chain anomaly detected',
+          confidence: w.type === 'provenance-downgrade' || w.type === 'compound-risk' ? 'high' : 'medium',
+          score: w.severity === 'high' || w.severity === 'critical' ? 7.5 : 5,
+          message: w.description || w.message || 'Supply-chain anomaly detected',
           risk: w.risk,
           fix: w.fix || 'Review release diff before installing',
           safeFix: false,
