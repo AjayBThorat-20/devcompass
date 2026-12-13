@@ -201,7 +201,76 @@ export type RemediationStatus =
   | 'rolled_back'
   | 'rollback_incomplete';
 
+export type PreinstallVerdict = 'allow' | 'warn' | 'block';
+
+export interface PreinstallFinding {
+  ruleId: string;
+  severity: Severity;
+  blocking: boolean;
+  message: string;
+  fix?: string;
+  advisoryId?: string;
+  knownExploited?: boolean;
+  epssScore?: number | null;
+  cvssScore?: number | null;
+  fixedVersions?: string[];
+  hook?: string;
+  command?: string;
+  indicators?: string[];
+  license?: string;
+  licenseStatus?: string;
+  similarTo?: string;
+}
+
+export interface PreinstallOptions {
+  projectPath?: string;
+  offline?: boolean;
+  useCache?: boolean;
+  strict?: boolean;
+  failOn?: FailOnLevel | null;
+  failOnLicenses?: string[] | null;
+  failOnUnknownLicense?: boolean | null;
+  failOnInvalidLicense?: boolean | null;
+  failOnIncomplete?: boolean;
+}
+
+export interface PreinstallPackageResult {
+  spec: string;
+  package: string;
+  version: string | null;
+  verdict: PreinstallVerdict;
+  exitCode: number;
+  incomplete: boolean;
+  incompleteReason?: string;
+  license: string | null;
+  provenance: boolean;
+  deprecated?: string | null;
+  installScripts: Array<{ hook: string; command: string; suspicious: boolean; indicators: string[] }>;
+  vulnerabilities: Array<Record<string, unknown>>;
+  findings: PreinstallFinding[];
+}
+
+export interface PreinstallBatchResult {
+  verdict: PreinstallVerdict;
+  exitCode: number;
+  incomplete: boolean;
+  summary: { total: number; blocked: number; warned: number; allowed: number };
+  results: PreinstallPackageResult[];
+}
+
+export interface McpServer {
+  start(): Promise<void>;
+  close(): void;
+}
+
 export function analyze(options?: AnalyzeOptions): Promise<AnalyzeResult>;
+export function checkPackage(packageSpec: string, options?: PreinstallOptions): Promise<PreinstallPackageResult>;
+export function checkPackages(packageSpecs: string[], options?: PreinstallOptions): Promise<PreinstallBatchResult>;
+export function createMcpServer(options?: {
+  input?: NodeJS.ReadableStream;
+  output?: NodeJS.WritableStream;
+  serverInfo?: { name: string; version: string };
+}): McpServer;
 export function createFixPlan(
   issues: Issue[],
   options?: {

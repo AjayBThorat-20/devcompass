@@ -19,6 +19,9 @@ test('the package entry point exports the documented public API', () => {
   assert.equal(typeof api.HealthCalculator.calculate, 'function');
   assert.equal(typeof api.loadDependencyGraph, 'function');
   assert.equal(typeof api.why, 'function');
+  assert.equal(typeof api.checkPackage, 'function');
+  assert.equal(typeof api.checkPackages, 'function');
+  assert.equal(typeof api.createMcpServer, 'function');
 });
 
 test("require('devcompass') resolves through package.json's main field the same way", () => {

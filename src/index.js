@@ -14,9 +14,14 @@ const { saveBaseline, loadBaseline, applyBaseline } = require('./core/services/b
 const { HealthCalculator } = require('./core/services/health-calculator');
 const { loadDependencyGraph } = require('./core/graph');
 const { why } = require('./core/graph/why');
+const { checkPackage, checkPackages } = require('./features/preinstall');
+const { createMcpServer } = require('./features/mcp/server');
 
 module.exports = {
   analyze: runAnalyze,
+  checkPackage,
+  checkPackages,
+  createMcpServer,
   createFixPlan,
   loadProjectConfig,
   applyIgnores,
