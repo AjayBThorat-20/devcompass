@@ -140,6 +140,11 @@ async function request(url, options = {}) {
       };
     }
 
+    if (responseType === 'buffer' || responseType === 'arraybuffer') {
+      const ab = typeof response.arrayBuffer === 'function' ? await response.arrayBuffer() : new ArrayBuffer(0);
+      return { status, ok: response.ok ?? true, headers: response.headers, data: Buffer.from(ab) };
+    }
+
     if (responseType === 'text') {
       const text = typeof response.text === 'function' ? await response.text() : '';
       return { status, ok: response.ok ?? true, headers: response.headers, data: text };
