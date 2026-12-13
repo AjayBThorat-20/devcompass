@@ -55,6 +55,8 @@ const TOOL_DEFINITIONS = [
         projectPath: { type: 'string', description: 'Project directory containing package.json.' },
         offline: { type: 'boolean', description: 'Run offline-only checks (cve/registry skipped).' },
         noCache: { type: 'boolean' },
+        incremental: { type: 'boolean', description: 'Reuse unchanged collectors, lockfiles, and AST caches across runs (diffing lockfile changes).' },
+        cacheTtlSeconds: { type: 'integer', minimum: 0, description: 'Maximum age in seconds for reusing cached network collectors in incremental mode (default: 3600).' },
         onlyDirect: { type: 'boolean' },
         includeEcosystem: { type: 'boolean' },
         includeUnusedCode: { type: 'boolean', description: 'Also scan unused files, exports, functions, TypeScript types, unlisted deps, and unresolved imports.' },
@@ -95,6 +97,7 @@ const TOOL_DEFINITIONS = [
         },
         useKnip: { type: 'boolean', description: 'Use Knip cross-file analyzer when true (default true); falls back to oxc-parser AST.' },
         includeAst: { type: 'boolean', description: 'Run oxc-parser AST unexported dead-function scan (default true).' },
+        noCache: { type: 'boolean' },
         failOnUnused: { type: 'boolean', description: 'Set exitCode 1 if any unused item is detected.' },
         maxUnused: { type: 'integer', minimum: 0, description: 'Maximum allowed unused findings before exitCode 1.' },
         failOnIncomplete: { type: 'boolean' }
@@ -131,6 +134,7 @@ const TOOL_DEFINITIONS = [
         offline: { type: 'boolean', description: 'Skip OSV lookup and check direct/lockfile package reachability locally.' },
         production: { type: 'boolean', description: 'Ignore test files when checking reachability.' },
         inspectNodeModules: { type: 'boolean', description: 'Traverse installed node_modules dependencies along lockfile hops (default true).' },
+        noCache: { type: 'boolean' },
         failOnReachable: { type: 'boolean', description: 'Set exitCode 1 if any target/vulnerability is reachable.' },
         failOnIncomplete: { type: 'boolean' }
       }
@@ -266,6 +270,8 @@ async function handleToolCall(name, args = {}) {
       saveHistory: false,
       offline: !!args.offline,
       noCache: !!args.noCache,
+      incremental: typeof args.incremental === 'boolean' ? args.incremental : null,
+      cacheTtlSeconds: typeof args.cacheTtlSeconds === 'number' ? args.cacheTtlSeconds : null,
       onlyDirect: !!args.onlyDirect,
       includeEcosystem: !!args.includeEcosystem,
       includeUnusedCode: !!args.includeUnusedCode,
@@ -293,6 +299,7 @@ async function handleToolCall(name, args = {}) {
       workspace: args.workspace || null,
       useKnip: args.useKnip !== false,
       includeAst: args.includeAst !== false,
+      useCache: !args.noCache,
       failOnUnused: Boolean(args.failOnUnused),
       maxUnused: typeof args.maxUnused === 'number' ? args.maxUnused : null,
       failOnIncomplete: Boolean(args.failOnIncomplete)
@@ -342,6 +349,7 @@ async function handleToolCall(name, args = {}) {
       offline: Boolean(args.offline),
       production: Boolean(args.production),
       inspectNodeModules: args.inspectNodeModules !== false,
+      useCache: !args.noCache,
       failOnReachable: Boolean(args.failOnReachable),
       failOnIncomplete: Boolean(args.failOnIncomplete)
     });

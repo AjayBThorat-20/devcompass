@@ -31,6 +31,7 @@ module.exports = function registerUnusedCommand(program) {
     .option('--max-unused <count>', 'Exit 1 when total unused findings exceed <count>')
     .option('--strict', 'Exit 1 on any unused finding (alias for --fail-on-unused)')
     .option('--fail-on-incomplete', 'Exit 2 if full scan fell back to partial AST mode')
+    .option('--no-cache', 'Bypass ~/.devcompass/cache AST file cache')
     .action(async (targetPath, options) => {
       try {
         const format = options.format || (options.json ? 'json' : 'console');
@@ -63,6 +64,7 @@ module.exports = function registerUnusedCommand(program) {
           workspace: options.workspace || null,
           useKnip: options.knip !== false,
           includeAst: options.ast !== false,
+          useCache: options.cache !== false,
           failOnUnused: Boolean(options.failOnUnused),
           maxUnused,
           strict: Boolean(options.strict),

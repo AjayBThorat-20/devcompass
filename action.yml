@@ -19,6 +19,12 @@ inputs:
   reachable-only:
     description: Ignore statically proven unreachable vulnerabilities in policy gates
     default: 'false'
+  incremental:
+    description: Enable incremental collector, lockfile, and AST cache reuse across runs
+    default: 'false'
+  cache-ttl:
+    description: Maximum age in seconds for reusing cached network collectors in incremental mode
+    default: ''
   fail-on-incomplete:
     description: Exit 2 if any check did not complete (e.g. network or lockfile gap)
     default: 'false'
@@ -45,6 +51,8 @@ runs:
         INPUT_FAIL_ON_LICENSE: ${{ inputs.fail-on-license }}
         INPUT_ONLY_DIRECT: ${{ inputs.only-direct }}
         INPUT_REACHABLE_ONLY: ${{ inputs.reachable-only }}
+        INPUT_INCREMENTAL: ${{ inputs.incremental }}
+        INPUT_CACHE_TTL: ${{ inputs.cache-ttl }}
         INPUT_FAIL_ON_INCOMPLETE: ${{ inputs.fail-on-incomplete }}
         INPUT_BASELINE: ${{ inputs.baseline }}
         INPUT_VERSION: ${{ inputs.version }}
@@ -60,6 +68,12 @@ runs:
         fi
         if [ "$INPUT_REACHABLE_ONLY" = "true" ]; then
           COMMON_ARGS+=(--reachable-only)
+        fi
+        if [ "$INPUT_INCREMENTAL" = "true" ]; then
+          COMMON_ARGS+=(--incremental)
+        fi
+        if [ -n "$INPUT_CACHE_TTL" ]; then
+          COMMON_ARGS+=(--cache-ttl "$INPUT_CACHE_TTL")
         fi
         if [ "$INPUT_FAIL_ON_INCOMPLETE" = "true" ]; then
           COMMON_ARGS+=(--fail-on-incomplete)

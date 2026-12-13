@@ -6,13 +6,27 @@ const { createIssueCollector } = require('../../core/services/issue-collector');
 const { HealthCalculator } = require('../../core/services/health-calculator');
 const { saveSnapshot } = require('../../core/services/snapshot-manager');
 const { saveAnalysisCache } = require('../../shared/utils/analysis-cache');
+const { createAstProjectCache } = require('../../shared/utils/ast-cache');
 const fileCache = require('../../shared/utils/file-cache');
 
-const { resolveEnabledCollectors, runCollector, COLLECTOR_STATUS } = require('./collectors');
+const { resolveEnabledCollectors, runCollector, normalizeCollectorResult, COLLECTOR_STATUS } = require('./collectors');
+const { collectCVEData } = require('./collectors/cve.collector');
 const { resolveInstalledVersions } = require('../alerts/version-resolver.service');
 const { loadDependencyGraph, listInstallScripts } = require('../../core/graph');
 const { loadWorkspacePackages, mergeRootAndWorkspaceDeps } = require('../../core/graph/workspaces');
 const { loadProjectConfig, applyIgnores, matchesIgnoreEntry, isIgnoreExpired } = require('../../core/config/project-config');
+const {
+  DEFAULT_INCREMENTAL_TTL_SECONDS,
+  computeLockfileAndManifestSignature,
+  computeSourceSignature,
+  buildPackageMap,
+  diffPackageMaps,
+  dehydrateGraph,
+  hydrateCachedGraph,
+  loadIncrementalState,
+  saveIncrementalState,
+  isCollectorCacheValid
+} = require('../../core/services/incremental-cache');
 const { evaluatePolicy, validateFailOn, EXIT_CODES } = require('../../core/services/policy-gate');
 const { loadBaseline, applyBaseline, BASELINE_FILENAME } = require('../../core/services/baseline');
 const { enrichIssuesWithGraphContext } = require('../../core/services/issue-context');
@@ -62,6 +76,8 @@ async function runAnalyze(options = {}) {
     // Only findings missing from a previously-saved baseline can fail the
     // policy gate.
     baseline = false,
+    incremental = null,
+    cacheTtlSeconds = null,
     summaryFile = null
   } = options;
 
@@ -95,6 +111,13 @@ async function runAnalyze(options = {}) {
     const effectiveReachableOnly = reachableOnly !== null
       ? Boolean(reachableOnly)
       : Boolean(projectConfig.policy?.reachableOnly);
+    const effectiveIncremental = !noCache && (
+      incremental !== null ? Boolean(incremental) : Boolean(projectConfig.cache?.incremental)
+    );
+    const effectiveTtlSeconds = Number.isFinite(cacheTtlSeconds)
+      ? Math.max(0, cacheTtlSeconds)
+      : (Number.isFinite(projectConfig.cache?.ttlSeconds) ? projectConfig.cache.ttlSeconds : DEFAULT_INCREMENTAL_TTL_SECONDS);
+    const ttlMs = effectiveTtlSeconds * 1000;
     const policyConfigured = Boolean(
       effectiveFailOn
       || effectiveFailOnLicenses.length > 0
@@ -112,26 +135,62 @@ async function runAnalyze(options = {}) {
     // collectors. It reports `incomplete` for pnpm/yarn/bun (and a missing or
     // lockfileVersion 1 lockfile); collectors then fall back to their
     // direct-dependency behavior instead of reporting nothing.
+    const workspacePackages = loadWorkspacePackages(projectPath, packageJson);
+    const collectorPackageJson = mergeRootAndWorkspaceDeps(packageJson, workspacePackages);
+
+    const astCache = createAstProjectCache(projectPath, { useCache: !noCache });
+    const prevInc = effectiveIncremental ? loadIncrementalState(projectPath) : null;
+    const lockSig = effectiveIncremental
+      ? computeLockfileAndManifestSignature(projectPath, collectorPackageJson, workspacePackages)
+      : null;
+
     let graph = null;
+    let graphReused = false;
     try {
-      graph = await loadDependencyGraph(projectPath);
+      if (
+        effectiveIncremental
+        && prevInc?.graph
+        && prevInc.lockfileHash === lockSig.lockfileHash
+        && prevInc.manifestHash === lockSig.manifestHash
+      ) {
+        graph = hydrateCachedGraph(prevInc.graph);
+        if (graph) graphReused = true;
+      }
+      if (!graph) {
+        graph = await loadDependencyGraph(projectPath);
+      }
       if (graph.incomplete) logger.debug(`Dependency graph unavailable: ${graph.incompleteReason}`);
     } catch (error) {
       logger.debug('Dependency graph failed to build:', error.message);
     }
 
-    const workspacePackages = loadWorkspacePackages(projectPath, packageJson);
-    const collectorPackageJson = mergeRootAndWorkspaceDeps(packageJson, workspacePackages);
-
     const wantedCollectors = resolveEnabledCollectors({ checksConfig: projectConfig.checks, includeEcosystem: wantsEcosystem, includeUnusedCode });
     const activeCollectors = resolveEnabledCollectors({ checksConfig: projectConfig.checks, includeEcosystem: wantsEcosystem, includeUnusedCode, offline });
     const unusedDepsActive = activeCollectors.some(c => c.id === 'unused');
-    const ctx = { projectPath, packageJson: collectorPackageJson, graph, useCache: !noCache, unusedDepsActive };
+    const ctx = { projectPath, packageJson: collectorPackageJson, graph, useCache: !noCache, unusedDepsActive, astCache };
     const skippedOffline = wantedCollectors.filter(c => !activeCollectors.includes(c)).map(c => c.id);
     if (skippedOffline.length > 0 && !quiet) {
       console.error(`\nℹ️  Offline: skipped the ${skippedOffline.join(', ')} check${skippedOffline.length > 1 ? 's' : ''}${skippedOffline.includes('cve') ? ' — vulnerabilities were not checked' : ''}.\n`);
     }
-    const settledResults = await Promise.all(activeCollectors.map(c => runCollector(c, ctx)));
+
+    const runExecution = await executeCollectors({
+      projectPath,
+      collectorPackageJson,
+      graph,
+      activeCollectors,
+      ctx,
+      effectiveIncremental,
+      effectiveTtlSeconds,
+      ttlMs,
+      offline,
+      noCache,
+      wantsEcosystem,
+      includeUnusedCode,
+      unusedDepsActive,
+      prevInc,
+      lockSig
+    });
+    const settledResults = runExecution.settledResults;
 
     const resultById = {};
     settledResults.forEach((res, i) => {
@@ -161,26 +220,61 @@ async function runAnalyze(options = {}) {
     const { kept: allIssues, ignored: ignoredIssues, expired: expiredIgnores } = applyIgnores(collector.getAll(), projectConfig);
     enrichIssuesWithGraphContext(allIssues, { graph, packageJson: collectorPackageJson });
     let reachabilitySummary = { enabled: false };
+    let reachabilityReused = false;
+    const reachByIssueId = {};
+    const securitySig = buildSecurityIssuesSignature(allIssues);
     if (includeReachability !== false) {
       try {
-        const res = enrichIssuesWithReachability(allIssues, { projectPath, graph, packageJson: collectorPackageJson });
-        reachabilitySummary = {
-          enabled: true,
-          filesScanned: res.filesScanned,
-          entryFiles: res.entryFiles,
-          sourceEdges: res.sourceEdges,
-          dynamicImportFiles: res.dynamicImportFiles,
-          vulnerabilitiesAnalyzed: res.vulnerabilitiesAnalyzed,
-          reachableCount: res.reachableCount,
-          functionReachableCount: res.functionReachableCount,
-          unreachableCount: res.unreachableCount,
-          unknownCount: res.unknownCount
-        };
+        if (
+          effectiveIncremental
+          && !runExecution.depsChanged
+          && !runExecution.sourceChanged
+          && prevInc?.reachability?.enabled
+          && prevInc.reachability.securitySignature === securitySig
+        ) {
+          reachabilityReused = true;
+          for (const issue of allIssues) {
+            if (!issue || issue.type !== 'security') continue;
+            const cachedReach = prevInc.reachability.byIssueId?.[issue.id];
+            if (cachedReach) {
+              issue.metadata = { ...(issue.metadata || {}), reachability: cachedReach };
+              reachByIssueId[issue.id] = cachedReach;
+            }
+          }
+          reachabilitySummary = { ...prevInc.reachability.summary, cached: true };
+        } else {
+          const res = enrichIssuesWithReachability(allIssues, {
+            projectPath,
+            graph,
+            packageJson: collectorPackageJson,
+            useCache: !noCache,
+            astCache
+          });
+          for (const issue of allIssues) {
+            if (issue?.type === 'security' && issue.metadata?.reachability) {
+              reachByIssueId[issue.id] = issue.metadata.reachability;
+            }
+          }
+          reachabilitySummary = {
+            enabled: true,
+            filesScanned: res.filesScanned,
+            entryFiles: res.entryFiles,
+            sourceEdges: res.sourceEdges,
+            dynamicImportFiles: res.dynamicImportFiles,
+            vulnerabilitiesAnalyzed: res.vulnerabilitiesAnalyzed,
+            reachableCount: res.reachableCount,
+            functionReachableCount: res.functionReachableCount,
+            unreachableCount: res.unreachableCount,
+            unknownCount: res.unknownCount
+          };
+        }
       } catch (error) {
         logger.debug('Reachability analysis failed:', error.message);
         reachabilitySummary = { enabled: false, error: error.message };
       }
     }
+    astCache.flush();
+    const astCacheStats = astCache.getStats();
     if (expiredIgnores.length > 0 && !quiet) {
       console.error(`\n⚠️  ${expiredIgnores.length} ignore(s) in devcompass.config.json have expired — their finding(s) are back in this report.\n`);
     }
@@ -243,6 +337,16 @@ async function runAnalyze(options = {}) {
       // Informational only, never scored (see listInstallScripts + inspect script risks).
       installScripts: enrichInstallScripts(projectPath, listInstallScripts(graph), graph),
       reachability: reachabilitySummary,
+      ...(astCacheStats.totalFiles > 0 ? { astCache: astCacheStats } : {}),
+      ...(effectiveIncremental ? {
+        incremental: buildIncrementalMetadata({
+          runExecution,
+          graphReused,
+          reachabilityReused,
+          astCacheStats,
+          effectiveTtlSeconds
+        })
+      } : {}),
       ...(workspacePackages.length > 0 ? { workspaces: workspacePackages.map(w => w.name) } : {}),
       ignoredCount: ignoredIssues.length,
       ...(expiringIgnores.length > 0 ? { expiringIgnoresCount: expiringIgnores.length } : {}),
@@ -313,6 +417,23 @@ async function runAnalyze(options = {}) {
         projectName: metadata.projectName,
         version: metadata.projectVersion
       }, projectPath);
+
+      if (effectiveIncremental && lockSig) {
+        persistIncrementalRun({
+          projectPath,
+          lockSig,
+          runExecution,
+          graph,
+          activeCollectors,
+          settledResults,
+          prevInc,
+          ttlMs,
+          offline,
+          reachabilitySummary,
+          reachByIssueId,
+          securitySig
+        });
+      }
     }
 
     if (!silent && mode !== 'silent') {
@@ -435,6 +556,275 @@ function printPolicyResult(result, policy, skippedChecks) {
   policy.matched.slice(0, 20).forEach(m => console.error(`   - ${m.package}@${m.version}: ${m.reason}`));
   if (policy.matched.length > 20) console.error(`   ... and ${policy.matched.length - 20} more (see --json)`);
   console.error('');
+}
+
+function buildSecurityIssuesSignature(issues) {
+  return (issues || [])
+    .filter(i => i && i.type === 'security')
+    .map(i => `${i.id}:${(i.advisoryIds || []).join(',')}`)
+    .sort()
+    .join('|');
+}
+
+async function tryIncrementalCveDiff({
+  projectPath,
+  collectorPackageJson,
+  graph,
+  useCache,
+  cachedEntry,
+  packageMap,
+  depDiff
+}) {
+  const changedTargetsMap = new Map();
+  for (const item of [...depDiff.addedPackages, ...depDiff.updatedPackages]) {
+    if (!item?.name || !item?.version) continue;
+    changedTargetsMap.set(`${item.name}@${item.version}`, { name: item.name, version: item.version });
+  }
+  const changedTargets = Array.from(changedTargetsMap.values());
+  const totalCount = Object.keys(packageMap).length;
+  if (changedTargets.length >= totalCount && totalCount > 0) return null;
+
+  const unchangedIds = new Set(depDiff.unchangedIds);
+  const keptFindings = (cachedEntry.findings || []).filter(item =>
+    item?.package && item?.version && unchangedIds.has(`${item.package}@${item.version}`)
+  );
+
+  if (changedTargets.length === 0) {
+    return {
+      findings: keptFindings,
+      status: COLLECTOR_STATUS.COMPLETE,
+      durationMs: 0,
+      errors: [],
+      incomplete: false,
+      incompleteReason: null,
+      reusedMode: 'diff-removed'
+    };
+  }
+
+  const rawDiff = await collectCVEData(projectPath, collectorPackageJson, graph, {
+    useCache,
+    targetPackages: changedTargets
+  });
+  const normalized = normalizeCollectorResult(rawDiff, 'CVE');
+  return {
+    findings: [...keptFindings, ...normalized.findings],
+    status: normalized.status,
+    durationMs: normalized.durationMs,
+    errors: normalized.errors,
+    incomplete: normalized.incomplete,
+    incompleteReason: normalized.incompleteReason,
+    reusedMode: normalized.incomplete ? 'diff-partial' : 'diff'
+  };
+}
+
+async function executeCollectors({
+  projectPath,
+  collectorPackageJson,
+  graph,
+  activeCollectors,
+  ctx,
+  effectiveIncremental,
+  ttlMs,
+  offline,
+  noCache,
+  wantsEcosystem,
+  includeUnusedCode,
+  unusedDepsActive,
+  prevInc,
+  lockSig
+}) {
+  if (!effectiveIncremental || !lockSig) {
+    const settledResults = await Promise.all(activeCollectors.map(c => runCollector(c, ctx)));
+    return {
+      settledResults,
+      depsChanged: true,
+      sourceChanged: true,
+      sourceSig: null,
+      packageMap: null,
+      depDiff: null,
+      configKey: null,
+      reusedCollectors: [],
+      rerunCollectors: activeCollectors.map(c => c.id),
+      cveDiffMode: null
+    };
+  }
+
+  const nowMs = Date.now();
+  const sourceSig = computeSourceSignature(projectPath);
+  const packageMap = buildPackageMap(graph, collectorPackageJson);
+  const configKey = JSON.stringify({
+    offline: Boolean(offline),
+    unusedDepsActive,
+    includeEcosystem: wantsEcosystem,
+    includeUnusedCode
+  });
+
+  const depsChanged = !prevInc || prevInc.depsHash !== lockSig.depsHash;
+  const sourceChanged = !prevInc || prevInc.sourceHash !== sourceSig.sourceHash;
+  const depDiff = depsChanged && prevInc?.packages ? diffPackageMaps(prevInc.packages, packageMap) : null;
+
+  const reusedCollectors = [];
+  const rerunCollectors = [];
+  let cveDiffMode = null;
+
+  const promises = activeCollectors.map(async (collectorDef) => {
+    const cachedEntry = prevInc?.collectors?.[collectorDef.id];
+    if (isCollectorCacheValid(collectorDef.id, cachedEntry, {
+      nowMs,
+      ttlMs,
+      needsNetwork: collectorDef.needsNetwork,
+      offline,
+      depsChanged,
+      sourceChanged,
+      configKey
+    })) {
+      reusedCollectors.push(collectorDef.id);
+      return {
+        findings: cachedEntry.findings,
+        status: COLLECTOR_STATUS.COMPLETE,
+        durationMs: 0,
+        errors: [],
+        incomplete: false,
+        incompleteReason: null
+      };
+    }
+
+    if (
+      collectorDef.id === 'cve'
+      && depsChanged
+      && !offline
+      && depDiff
+      && graph
+      && !graph.incomplete
+      && cachedEntry?.status === COLLECTOR_STATUS.COMPLETE
+      && cachedEntry?.offline === false
+      && cachedEntry?.configKey === configKey
+      && nowMs - cachedEntry.savedAtMs <= ttlMs
+    ) {
+      const diffResult = await tryIncrementalCveDiff({
+        projectPath,
+        collectorPackageJson,
+        graph,
+        useCache: !noCache,
+        cachedEntry,
+        packageMap,
+        depDiff
+      });
+      if (diffResult) {
+        cveDiffMode = diffResult.reusedMode;
+        if (!diffResult.incomplete) reusedCollectors.push('cve(diff)');
+        else rerunCollectors.push('cve(partial)');
+        return diffResult;
+      }
+    }
+
+    rerunCollectors.push(collectorDef.id);
+    return runCollector(collectorDef, ctx);
+  });
+
+  const settledResults = await Promise.all(promises);
+  return {
+    settledResults,
+    depsChanged,
+    sourceChanged,
+    sourceSig,
+    packageMap,
+    depDiff,
+    configKey,
+    reusedCollectors,
+    rerunCollectors,
+    cveDiffMode
+  };
+}
+
+function buildIncrementalMetadata({ runExecution, graphReused, reachabilityReused, astCacheStats, effectiveTtlSeconds }) {
+  const { reusedCollectors, rerunCollectors, depsChanged, sourceChanged, depDiff, cveDiffMode } = runExecution;
+  const cacheHit = rerunCollectors.length === 0 && (reusedCollectors.length > 0 || graphReused)
+    ? true
+    : ((reusedCollectors.length > 0 || graphReused || reachabilityReused) ? 'partial' : false);
+  return {
+    enabled: true,
+    cacheHit,
+    graphReused,
+    reachabilityReused,
+    depsChanged,
+    sourceChanged,
+    ttlSeconds: effectiveTtlSeconds,
+    ...(cveDiffMode ? { cveDiffMode } : {}),
+    diff: depDiff
+      ? {
+        added: depDiff.addedIds.length,
+        updated: depDiff.updatedIds.length,
+        removed: depDiff.removedIds.length,
+        unchanged: depDiff.unchangedIds.length
+      }
+      : null,
+    reusedCollectors,
+    rerunCollectors,
+    astCache: astCacheStats
+  };
+}
+
+function persistIncrementalRun({
+  projectPath,
+  lockSig,
+  runExecution,
+  graph,
+  activeCollectors,
+  settledResults,
+  prevInc,
+  ttlMs,
+  offline,
+  reachabilitySummary,
+  reachByIssueId,
+  securitySig
+}) {
+  const saveNowMs = Date.now();
+  const nextCollectors = {};
+  for (const prevId of Object.keys(prevInc?.collectors || {})) {
+    const prevEntry = prevInc.collectors[prevId];
+    if (isCollectorCacheValid(prevId, prevEntry, {
+      nowMs: saveNowMs,
+      ttlMs,
+      needsNetwork: true,
+      offline,
+      depsChanged: runExecution.depsChanged,
+      sourceChanged: runExecution.sourceChanged,
+      configKey: runExecution.configKey
+    })) {
+      nextCollectors[prevId] = prevEntry;
+    }
+  }
+  activeCollectors.forEach((collectorDef, i) => {
+    const res = settledResults[i];
+    if (res?.status === COLLECTOR_STATUS.COMPLETE) {
+      nextCollectors[collectorDef.id] = {
+        status: COLLECTOR_STATUS.COMPLETE,
+        savedAtMs: saveNowMs,
+        depsHash: lockSig.depsHash,
+        sourceHash: runExecution.sourceSig.sourceHash,
+        configKey: runExecution.configKey,
+        offline: Boolean(offline),
+        findings: res.findings
+      };
+    }
+  });
+
+  saveIncrementalState(projectPath, {
+    lockfileHash: lockSig.lockfileHash,
+    manifestHash: lockSig.manifestHash,
+    depsHash: lockSig.depsHash,
+    sourceHash: runExecution.sourceSig.sourceHash,
+    packages: runExecution.packageMap,
+    graph: dehydrateGraph(graph),
+    collectors: nextCollectors,
+    reachability: {
+      enabled: Boolean(reachabilitySummary?.enabled),
+      securitySignature: securitySig,
+      summary: reachabilitySummary,
+      byIssueId: reachByIssueId
+    }
+  });
 }
 
 module.exports = { runAnalyze };

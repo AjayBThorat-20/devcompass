@@ -72,6 +72,22 @@
         },
         "additionalProperties": false
       }
+    },
+    "cache": {
+      "type": "object",
+      "description": "Incremental scan and cache reuse defaults.",
+      "properties": {
+        "incremental": {
+          "type": "boolean",
+          "description": "Enable incremental scanning by default (reuse unchanged collector/lockfile state within TTL)."
+        },
+        "ttlSeconds": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Maximum age in seconds for reusing cached network collectors in incremental mode (default: 3600)."
+        }
+      },
+      "additionalProperties": false
     }
   },
   "additionalProperties": false

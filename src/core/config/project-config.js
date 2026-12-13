@@ -19,8 +19,9 @@ const path = require('path');
 const { validateFailOn } = require('../services/policy-gate');
 
 const CONFIG_FILENAME = 'devcompass.config.json';
-const TOP_LEVEL_KEYS = ['$schema', 'failOn', 'policy', 'ignore', 'checks'];
+const TOP_LEVEL_KEYS = ['$schema', 'failOn', 'policy', 'ignore', 'checks', 'cache'];
 const POLICY_KEYS = ['failOnUnknownLicense', 'failOnInvalidLicense', 'reachableOnly'];
+const CACHE_KEYS = ['incremental', 'ttlSeconds'];
 const IGNORE_KEYS = ['id', 'package', 'rule', 'reason', 'expires'];
 
 const DEFAULT_CONFIG = Object.freeze({
@@ -28,6 +29,7 @@ const DEFAULT_CONFIG = Object.freeze({
   schema: null,
   failOn: Object.freeze({ severity: null, licenses: Object.freeze([]) }),
   policy: Object.freeze({ failOnUnknownLicense: false, failOnInvalidLicense: false }),
+  cache: Object.freeze({ incremental: false, ttlSeconds: 3600 }),
   ignore: Object.freeze([]),
   checks: Object.freeze({})
 });
@@ -94,11 +96,27 @@ function normalizeConfig(raw, configPath = null) {
     if (entry.enabled !== undefined && typeof entry.enabled !== 'boolean') fail(`checks.${id}.enabled must be true or false`);
   }
 
+  const rawCache = raw.cache ?? {};
+  if (!rawCache || typeof rawCache !== 'object' || Array.isArray(rawCache)) fail('"cache" must be an object');
+  const unknownCache = Object.keys(rawCache).filter(key => !CACHE_KEYS.includes(key));
+  if (unknownCache.length > 0) fail(`cache has unknown key${unknownCache.length > 1 ? 's' : ''} ${unknownCache.map(k => `"${k}"`).join(', ')} (expected: ${CACHE_KEYS.join(', ')})`);
+  if (rawCache.incremental !== undefined && typeof rawCache.incremental !== 'boolean') {
+    fail('cache.incremental must be true or false');
+  }
+  if (rawCache.ttlSeconds !== undefined && (!Number.isInteger(rawCache.ttlSeconds) || rawCache.ttlSeconds < 0)) {
+    fail('cache.ttlSeconds must be a non-negative integer');
+  }
+  const cache = {
+    incremental: Boolean(rawCache.incremental),
+    ttlSeconds: rawCache.ttlSeconds !== undefined ? rawCache.ttlSeconds : 3600
+  };
+
   return {
     path: configPath,
     schema: raw.$schema || null,
     failOn: { severity, licenses },
     policy,
+    cache,
     ignore: ignore.map(validateIgnoreEntry),
     checks
   };

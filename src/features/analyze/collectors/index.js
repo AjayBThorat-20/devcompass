@@ -166,7 +166,11 @@ const COLLECTORS = [
     label: 'Unused Code',
     needsNetwork: false,
     defaultEnabled: false,
-    run: (ctx) => collectUnusedCodeData(ctx.projectPath, { includeDependencies: ctx.unusedDepsActive === false }),
+    run: (ctx) => collectUnusedCodeData(ctx.projectPath, {
+      includeDependencies: ctx.unusedDepsActive === false,
+      useCache: ctx.useCache !== false,
+      astCache: ctx.astCache || null
+    }),
     addTo: (collector, data) => collector.addUnusedCodeIssues(data),
     incompleteMessage: 'Unused files/exports/functions/types results below may be incomplete.'
   },

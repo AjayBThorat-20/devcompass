@@ -29,6 +29,8 @@ export interface AnalyzeOptions {
   format?: OutputFormat | null;
   saveHistory?: boolean;
   noCache?: boolean;
+  incremental?: boolean | null;
+  cacheTtlSeconds?: number | null;
   ci?: boolean;
   silent?: boolean;
   ciThreshold?: number;
@@ -98,6 +100,26 @@ export interface AnalyzeMetadata {
     unreachableCount?: number;
     unknownCount?: number;
     error?: string;
+    cached?: boolean;
+  };
+  astCache?: {
+    hits: number;
+    misses: number;
+    totalFiles: number;
+  };
+  incremental?: {
+    enabled: boolean;
+    cacheHit: boolean | 'partial';
+    graphReused: boolean;
+    reachabilityReused: boolean;
+    depsChanged: boolean;
+    sourceChanged: boolean;
+    ttlSeconds: number;
+    cveDiffMode?: string;
+    diff?: { added: number; updated: number; removed: number; unchanged: number } | null;
+    reusedCollectors: string[];
+    rerunCollectors: string[];
+    astCache: { hits: number; misses: number; totalFiles: number };
   };
   [key: string]: unknown;
 }
@@ -128,6 +150,10 @@ export interface ProjectConfig {
     failOnUnknownLicense: boolean;
     failOnInvalidLicense: boolean;
     reachableOnly?: boolean;
+  };
+  cache?: {
+    incremental: boolean;
+    ttlSeconds: number;
   };
   ignore: IgnoreRule[];
   checks: Record<string, { enabled: boolean }>;
@@ -300,6 +326,7 @@ export interface UnusedCodeOptions {
   workspace?: string | string[] | null;
   useKnip?: boolean;
   includeAst?: boolean;
+  useCache?: boolean;
   failOnUnused?: boolean;
   maxUnused?: number | null;
   strict?: boolean;
@@ -326,6 +353,7 @@ export interface UnusedCodeResult {
   incompleteReason: string | null;
   durationMs: number;
   selectedTypes: UnusedCategory[];
+  astCache?: { hits: number; misses: number; totalFiles: number };
   summary: {
     total: number;
     files: number;
@@ -406,12 +434,14 @@ export interface SourceImportGraphStats {
   entryFiles: number;
   sourceEdges: number;
   dynamicImportFiles: number;
+  astCache?: { hits: number; misses: number; totalFiles: number };
 }
 
 export interface SourceImportGraph {
   projectPath: string;
   entries: string[];
   dynamicImportFiles: string[];
+  astCache?: { hits: number; misses: number; totalFiles: number };
   stats: SourceImportGraphStats;
 }
 
@@ -445,7 +475,10 @@ export interface McpServer {
 export function analyze(options?: AnalyzeOptions): Promise<AnalyzeResult>;
 export function analyzeUnusedCode(projectPath?: string, options?: UnusedCodeOptions): Promise<UnusedCodeResult>;
 export function analyzeReachability(projectPath?: string, options?: ReachabilityOptions): Promise<ReachabilityResult>;
-export function buildSourceImportGraph(projectPath: string, options?: { production?: boolean; ignoreTests?: boolean }): SourceImportGraph;
+export function buildSourceImportGraph(
+  projectPath: string,
+  options?: { production?: boolean; ignoreTests?: boolean; useCache?: boolean }
+): SourceImportGraph;
 export function checkPackage(packageSpec: string, options?: PreinstallOptions): Promise<PreinstallPackageResult>;
 export function checkPackages(packageSpecs: string[], options?: PreinstallOptions): Promise<PreinstallBatchResult>;
 export function createMcpServer(options?: {

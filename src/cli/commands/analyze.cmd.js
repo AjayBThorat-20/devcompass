@@ -35,6 +35,9 @@ module.exports = function registerAnalyzeCommand(program) {
     .option('--silent', 'Silent mode - no output')
     .option('--no-history', 'Skip saving snapshot to history database')
     .option('--no-cache', 'Bypass reading and writing analysis and registry caches under ~/.devcompass/cache')
+    .option('--incremental', 'Reuse unchanged collectors, lockfiles, and AST caches across runs (diffing lockfile changes)')
+    .option('--no-incremental', 'Force full collector execution even if cache.incremental is enabled in devcompass.config.json')
+    .option('--cache-ttl <seconds>', 'Maximum age in seconds for reusing network collectors in --incremental mode (default: 3600)')
     .option('--summary-file <file>', 'Write a Markdown summary alongside primary output without scanning twice')
     .action(async (options) => {
       try {
@@ -56,6 +59,16 @@ module.exports = function registerAnalyzeCommand(program) {
           ? options.failOnLicense.split(',').map(s => s.trim()).filter(Boolean)
           : null;
 
+        let cacheTtlSeconds = null;
+        if (options.cacheTtl !== undefined) {
+          const parsedTtl = Number(options.cacheTtl);
+          if (!Number.isInteger(parsedTtl) || parsedTtl < 0) {
+            console.error(chalk.red('\n❌ --cache-ttl must be a non-negative integer (seconds)\n'));
+            process.exit(EXIT_ERROR);
+          }
+          cacheTtlSeconds = parsedTtl;
+        }
+
         const { runAnalyze } = require('../../features/analyze');
         const result = await runAnalyze({
           mode: options.deep ? 'deep' : 'default',
@@ -64,6 +77,8 @@ module.exports = function registerAnalyzeCommand(program) {
           format,
           saveHistory: options.history !== false,
           noCache: options.cache === false,
+          incremental: options.incremental !== undefined ? Boolean(options.incremental) : null,
+          cacheTtlSeconds,
           ci: options.ci,
           ciThreshold: options.ciThreshold !== undefined ? options.ciThreshold : 7.0,
           silent: options.silent,
