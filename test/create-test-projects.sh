@@ -51,14 +51,11 @@ cat > package.json << 'EOF'
   "description": "Simple healthy test project",
   "main": "index.js",
   "scripts": {
-    "test": "echo \"Test passed\""
+    "test": "node --test"
   },
   "dependencies": {
-    "express": "^4.18.2",
-    "lodash": "^4.17.21"
-  },
-  "devDependencies": {
-    "jest": "^29.5.0"
+    "express": "^5.3.0",
+    "lodash": "^4.18.1"
   }
 }
 EOF
@@ -74,15 +71,19 @@ cat > package-lock.json << 'EOF'
       "name": "test-project-simple",
       "version": "1.0.0",
       "dependencies": {
-        "express": "^4.18.2",
-        "lodash": "^4.17.21"
-      },
-      "devDependencies": {
-        "jest": "^29.5.0"
+        "express": "^5.3.0",
+        "lodash": "^4.18.1"
       }
     }
   }
 }
+EOF
+
+cat > index.js << 'EOF'
+const express = require('express');
+const _ = require('lodash');
+
+module.exports = { express, _ };
 EOF
 
 echo -e "${GREEN}✓ Project 1 created${NC}"
