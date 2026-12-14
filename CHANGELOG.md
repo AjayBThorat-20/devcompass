@@ -23,7 +23,7 @@ Versions before 4.0.0: see [docs/archive/CHANGELOG-1.x-3.x.md](docs/archive/CHAN
 
 ### Verified
 
-- Added `test/unit/step26-v550-incremental.test.js` and updated `step20-section5-and-coverage.test.js` (`447` unit tests passing across `22` suites with `91.56%` line coverage, `22` aggressive contract checks, and `241` JS / `10` JSON lint checks).
+- Added `test/unit/step26-v550-incremental.test.js` and updated `step20-section5-and-coverage.test.js` (`447` unit tests passing across `22` suites with `91.48%` line coverage, `22` aggressive contract checks, and `241` JS / `10` JSON lint checks).
 
 ## [5.4.1] - 2026-12-13
 
