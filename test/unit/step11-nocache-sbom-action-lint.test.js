@@ -59,12 +59,16 @@ test('--no-cache --no-history --offline skips writing ~/.devcompass/cache', asyn
 
 test('vulnerabilityChecker and registryClient respect useCache: false without reading or writing cache', async () => {
   const origGet = cacheManager.get;
+  const origGetMany = cacheManager.getMany;
   const origSet = cacheManager.set;
+  const origSetMany = cacheManager.setMany;
   const origBatch = osvClient.batchQuery;
   let cacheReads = 0;
   let cacheWrites = 0;
   cacheManager.get = () => { cacheReads++; return []; };
+  cacheManager.getMany = () => { cacheReads++; return new Map(); };
   cacheManager.set = () => { cacheWrites++; };
+  cacheManager.setMany = () => { cacheWrites++; };
   osvClient.batchQuery = async (pkgs) => pkgs.map(p => ({ package: p.name, version: p.version, vulnerabilities: [] }));
 
   const origFetch = globalThis.fetch;
@@ -89,7 +93,9 @@ test('vulnerabilityChecker and registryClient respect useCache: false without re
     assert.equal(fetchCalls, 2, 'useCache: false must bypass memory and disk caches');
   } finally {
     cacheManager.get = origGet;
+    cacheManager.getMany = origGetMany;
     cacheManager.set = origSet;
+    cacheManager.setMany = origSetMany;
     osvClient.batchQuery = origBatch;
     globalThis.fetch = origFetch;
   }

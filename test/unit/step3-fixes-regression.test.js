@@ -219,15 +219,16 @@ test('devcompass fix accepts pnpm lockfile projects cleanly and graph --help acc
     fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'pnpm-proj', version: '1.0.0', dependencies: {} }));
     fs.writeFileSync(path.join(dir, 'pnpm-lock.yaml'), 'lockfileVersion: 9.0\n');
 
+    const isolatedEnv = { ...process.env, HOME: homeDir, USERPROFILE: homeDir, DEVCOMPASS_HOME: path.join(homeDir, '.devcompass'), FORCE_COLOR: '0', NO_COLOR: '1' };
     const fixRes = spawnSync(process.execPath, [BIN_PATH, 'fix', '--path', dir, '--yes'], {
-      env: { ...process.env, HOME: homeDir, FORCE_COLOR: '0', NO_COLOR: '1' },
+      env: isolatedEnv,
       encoding: 'utf8'
     });
     assert.equal(fixRes.status, 0);
     assert.match(fixRes.stdout, /No issues to fix/i);
 
     const helpRes = spawnSync(process.execPath, [BIN_PATH, 'graph', '--help'], {
-      env: { ...process.env, HOME: homeDir, FORCE_COLOR: '0', NO_COLOR: '1' },
+      env: isolatedEnv,
       encoding: 'utf8'
     });
     assert.equal(helpRes.status, 0);
@@ -246,18 +247,19 @@ test('devcompass clean --cache --force clears CVE cache DB rows alongside regist
     fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'clean-proj', version: '1.0.0' }));
 
     // Seed CVE cache inside isolated homeDir using child process so module singleton points cleanly at homeDir
+    const isolatedEnv = { ...process.env, HOME: homeDir, USERPROFILE: homeDir, DEVCOMPASS_HOME: path.join(homeDir, '.devcompass') };
     const seedScript = `
       const cveCache = require(${JSON.stringify(path.join(REPO_ROOT, 'src/features/cve/cache.manager'))});
       cveCache.set('seeded-pkg', '1.0.0', [{ id: 'GHSA-1' }]);
     `;
     const seedRes = spawnSync(process.execPath, ['-e', seedScript], {
-      env: { ...process.env, HOME: homeDir },
+      env: isolatedEnv,
       encoding: 'utf8'
     });
     assert.equal(seedRes.status, 0, seedRes.stderr);
 
     const cleanRes = spawnSync(process.execPath, [BIN_PATH, 'clean', '--path', dir, '--cache', '--force'], {
-      env: { ...process.env, HOME: homeDir, FORCE_COLOR: '0', NO_COLOR: '1' },
+      env: { ...isolatedEnv, FORCE_COLOR: '0', NO_COLOR: '1' },
       encoding: 'utf8'
     });
     assert.equal(cleanRes.status, 0, cleanRes.stderr);
@@ -268,7 +270,7 @@ test('devcompass clean --cache --force clears CVE cache DB rows alongside regist
       console.log(JSON.stringify(cveCache.get('seeded-pkg', '1.0.0')));
     `;
     const verifyRes = spawnSync(process.execPath, ['-e', verifyScript], {
-      env: { ...process.env, HOME: homeDir },
+      env: isolatedEnv,
       encoding: 'utf8'
     });
     assert.equal(verifyRes.status, 0, verifyRes.stderr);

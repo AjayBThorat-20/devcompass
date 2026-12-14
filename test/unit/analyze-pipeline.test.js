@@ -69,7 +69,9 @@ function stubNetwork() {
     fetchBatch: registryClient.fetchBatch,
     fetchPackage: registryClient.fetchPackage,
     cacheGet: cacheManager.get,
-    cacheSet: cacheManager.set
+    cacheGetMany: cacheManager.getMany,
+    cacheSet: cacheManager.set,
+    cacheSetMany: cacheManager.setMany
   };
 
   // The CVE cache is a real SQLite table in ~/.devcompass that persists
@@ -77,7 +79,9 @@ function stubNetwork() {
   // depending on whatever a previous real scan happened to leave there —
   // and a cache hit means osvClient.batchQuery is never called at all.
   cacheManager.get = () => null;
+  cacheManager.getMany = () => new Map();
   cacheManager.set = () => {};
+  cacheManager.setMany = () => {};
 
   // One real, well-known CVE (Prototype Pollution in minimist 1.2.5,
   // CVE-2021-44906 / GHSA-9c47-m6qq-7p4h) so the KEV/EPSS/NVD-alias steps
@@ -108,7 +112,9 @@ function stubNetwork() {
     registryClient.fetchBatch = originals.fetchBatch;
     registryClient.fetchPackage = originals.fetchPackage;
     cacheManager.get = originals.cacheGet;
+    cacheManager.getMany = originals.cacheGetMany;
     cacheManager.set = originals.cacheSet;
+    cacheManager.setMany = originals.cacheSetMany;
   };
 }
 
