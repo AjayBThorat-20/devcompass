@@ -19,6 +19,8 @@ const { renderSarifOutput } = require('../src/features/analyze/renderers/sarif.r
 const { buildCycloneDxBom } = require('../src/features/analyze/renderers/cyclonedx.renderer');
 const { buildSpdxBom } = require('../src/features/analyze/renderers/spdx.renderer');
 const { buildSourceImportGraph } = require('../src/features/reachability/source-graph.builder');
+const { scanContainerConfigs } = require('../src/features/container/dockerfile.scanner');
+const { inspectImageTarball } = require('../src/features/container/image.tar');
 const { runAnalyze } = require('../src/features/analyze');
 const cacheManager = require('../src/features/cve/cache.manager');
 const cveDb = require('../src/features/cve/database');
@@ -94,6 +96,8 @@ function buildSyntheticFixture(dir, nodeCount = 2000) {
     path.join(dir, 'src', 'index.js'),
     `${srcImports.join('\n')}\nmodule.exports = { run: () => m0.fn0(1) };\n`
   );
+  fs.writeFileSync(path.join(dir, 'Dockerfile'), 'FROM node:22-alpine\nWORKDIR /app\nCOPY . .\nRUN npm install\nUSER 1000\nCMD ["node", "src/index.js"]\n');
+  fs.writeFileSync(path.join(dir, 'docker-compose.yml'), 'services:\n  app:\n    build: .\n    ports:\n      - "8080:8080"\n');
 }
 
 async function runBenchmark({ nodeCount = 2000 } = {}) {
@@ -184,6 +188,42 @@ async function runBenchmark({ nodeCount = 2000 } = {}) {
       saveHistory: false
     }));
 
+    const containerCfgStep = measureMs('scanContainerConfigs(Dockerfile+Compose)', () => scanContainerConfigs(tmpDir));
+
+    const tarPath = path.join(tmpDir, 'container-bench.tar');
+    const makeUstarBlock = (name, contentBuf) => {
+      const hdr = Buffer.alloc(512, 0);
+      hdr.write(name, 0, Math.min(99, name.length), 'utf8');
+      hdr.write('0000644\0', 100, 8, 'ascii');
+      hdr.write('0000000\0', 108, 8, 'ascii');
+      hdr.write('0000000\0', 116, 8, 'ascii');
+      hdr.write(contentBuf.length.toString(8).padStart(11, '0') + '\0', 124, 12, 'ascii');
+      hdr.write('00000000000\0', 136, 12, 'ascii');
+      hdr.fill(0x20, 148, 156);
+      hdr.write('0', 156, 1, 'ascii');
+      hdr.write('ustar\0', 257, 6, 'ascii');
+      hdr.write('00', 263, 2, 'ascii');
+      let sum = 0;
+      for (let i = 0; i < 512; i++) sum += hdr[i];
+      hdr.write(sum.toString(8).padStart(6, '0') + '\0 ', 148, 8, 'ascii');
+      const pad = contentBuf.length % 512 === 0 ? Buffer.alloc(0) : Buffer.alloc(512 - (contentBuf.length % 512), 0);
+      return Buffer.concat([hdr, contentBuf, pad]);
+    };
+    const benchDpkg = Array.from({ length: 200 }, (_, i) => `Package: os-pkg-${i}\nStatus: install ok installed\nArchitecture: amd64\nVersion: 1.${i % 10}.0-1\n\n`).join('');
+    const benchLayer = Buffer.concat([
+      makeUstarBlock('etc/os-release', Buffer.from('ID=debian\nVERSION_ID="12"\n')),
+      makeUstarBlock('var/lib/dpkg/status', Buffer.from(benchDpkg)),
+      Buffer.alloc(1024, 0)
+    ]);
+    const benchSave = Buffer.concat([
+      makeUstarBlock('manifest.json', Buffer.from(JSON.stringify([{ Config: 'cfg.json', RepoTags: ['bench:1'], Layers: ['l.tar'] }]))),
+      makeUstarBlock('cfg.json', Buffer.from(JSON.stringify({ config: { User: '1000', Healthcheck: { Test: ['CMD', 'true'] } } }))),
+      makeUstarBlock('l.tar', benchLayer),
+      Buffer.alloc(1024, 0)
+    ]);
+    fs.writeFileSync(tarPath, benchSave);
+    const tarStep = await measureAsyncMs('inspectImageTarball(200 OS pkgs)', () => inspectImageTarball(tarPath));
+
     return {
       nodeVersion: process.version,
       platform: `${process.platform}-${process.arch}`,
@@ -201,7 +241,9 @@ async function runBenchmark({ nodeCount = 2000 } = {}) {
         { name: astColdStep.label, ms: astColdStep.ms },
         { name: astWarmStep.label, ms: astWarmStep.ms },
         { name: incColdStep.label, ms: incColdStep.ms },
-        { name: incWarmStep.label, ms: incWarmStep.ms }
+        { name: incWarmStep.label, ms: incWarmStep.ms },
+        { name: containerCfgStep.label, ms: containerCfgStep.ms },
+        { name: tarStep.label, ms: tarStep.ms }
       ]
     };
   } finally {

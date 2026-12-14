@@ -376,7 +376,7 @@ describe('Step 20: Section 5 remediation, TypeScript AST, SPDX edges, benchmark 
     const { runBenchmark } = require(path.join(ROOT, 'scripts/benchmark'));
     const bench = await runBenchmark({ nodeCount: 80 });
     assert.equal(bench.nodeCount, 80);
-    assert.equal(bench.benchmarks.length, 12);
+    assert.equal(bench.benchmarks.length, 14);
     assert.ok(bench.benchmarks.every(b => typeof b.ms === 'number' && b.ms >= 0));
 
     // Collector catch / missing-manifest branches

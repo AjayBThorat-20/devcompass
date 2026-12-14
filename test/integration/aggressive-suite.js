@@ -431,6 +431,33 @@ async function main() {
     await Promise.all(tasks);
   });
 
+  test('Container: Dockerfile secret assignment is redacted and enforces --fail-on critical exit 1 in SARIF', () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'devcompass-container-agg-'));
+    try {
+      fs.writeFileSync(path.join(tmp, 'Dockerfile'), 'FROM node:latest\nENV DB_PASSWORD="agg-secret-never-leak"\nCMD ["node", "app.js"]\n');
+      const res = runCLI(['container', tmp, '--offline', '--fail-on', 'critical', '--format', 'sarif']);
+      assert.strictEqual(res.code, 1);
+      assert.ok(!res.stdout.includes('agg-secret-never-leak'));
+      const sarif = JSON.parse(res.stdout);
+      assert.strictEqual(sarif.version, '2.1.0');
+      assert.ok(sarif.runs[0].results.some(r => r.ruleId === 'container-secret-env'));
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  test('Container: missing image tarball returns incomplete status with --fail-on-incomplete exit 2', () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'devcompass-container-miss-'));
+    try {
+      const res = runCLI(['container', tmp, '--tarball', path.join(tmp, 'does-not-exist.tar'), '--fail-on-incomplete', '--json']);
+      assert.strictEqual(res.code, 2);
+      const parsed = JSON.parse(res.stdout);
+      assert.strictEqual(parsed.incomplete, true);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
   // --- Summary ---
   console.log('\n===============================================================');
   console.log(`AGGRESSIVE TEST SUMMARY: ${passed} PASSED | ${failed} FAILED`);
