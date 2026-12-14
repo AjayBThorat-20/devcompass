@@ -297,6 +297,30 @@ class IssueCollector {
     });
   }
 
+  addContainerIssues(containerData) {
+    if (!Array.isArray(containerData)) return;
+    containerData.forEach(item => {
+      if (!item || !item.name) return;
+      this.pending.push({
+        id: item.id,
+        ruleId: item.ruleId || (item.source === 'OSPackageCVE' ? 'container-os-vuln' : 'container-root-user'),
+        name: item.name,
+        version: item.version || 'container',
+        type: item.type || 'security',
+        severity: item.severity || 'MEDIUM',
+        confidence: item.confidence || 'high',
+        advisoryIds: Array.isArray(item.advisoryIds) ? item.advisoryIds : [],
+        score: typeof item.score === 'number' ? item.score : 5,
+        message: item.message || 'Container security issue detected',
+        risk: item.risk || 'Container configuration or OS package vulnerability',
+        fix: item.fix || 'Review container configuration or rebuild base image',
+        safeFix: false,
+        source: item.source || 'ContainerDockerfile',
+        metadata: { kind: 'container', ...(item.metadata || {}) }
+      });
+    });
+  }
+
   addEcosystemIssues(ecosystemData) {
     if (!Array.isArray(ecosystemData)) return;
     ecosystemData.forEach(alert => {
@@ -360,22 +384,26 @@ class IssueCollector {
     for (const entry of entries) {
       if (!entry || !entry.name) continue;
 
-      const key = entry.name;
+      const key = entry.metadata?.kind === 'container'
+        ? (entry.metadata?.ecosystem
+          ? `container-os:${entry.metadata.ecosystem}:${entry.name}`
+          : `container-cfg:${entry.id || `${entry.ruleId}:${entry.name}:${entry.version}`}`)
+        : entry.name;
       if (!groups.has(key)) {
-        groups.set(key, []);
+        groups.set(key, { canonicalName: entry.name, entries: [] });
       }
-      groups.get(key).push(entry);
+      groups.get(key).entries.push(entry);
     }
 
     const merged = [];
 
-    for (const [name, group] of groups.entries()) {
+    for (const { canonicalName, entries: group } of groups.values()) {
       if (group.length === 1) {
         merged.push(this.finalizeEntry(group[0]));
         continue;
       }
 
-      const groupResults = this.mergeGroup(name, group);
+      const groupResults = this.mergeGroup(canonicalName, group);
       for (const result of groupResults) {
         merged.push(result);
       }
@@ -421,7 +449,11 @@ class IssueCollector {
     const NON_CVE_SECURITY_SOURCES = new Set(['Typosquat', 'ScriptScanner', 'SourceScanner', 'ProvenanceVerifier', 'Slopsquat', 'ManifestSource', 'SupplyChain']);
     for (const entry of group) {
       let bucket;
-      if (entry.type === 'security' && NON_CVE_SECURITY_SOURCES.has(entry.source)) {
+      if (entry.metadata?.kind === 'container') {
+        bucket = entry.metadata?.ecosystem
+          ? `container-os:${entry.metadata.ecosystem}`
+          : `container-cfg:${entry.ruleId || 'container'}:${entry.id || entry.metadata?.line || entry.version}`;
+      } else if (entry.type === 'security' && NON_CVE_SECURITY_SOURCES.has(entry.source)) {
         bucket = `security:${entry.source}${entry.metadata?.signalType ? `:${entry.metadata.signalType}` : ''}`;
       } else if (entry.type === 'unused' && entry.source === 'UnusedCode') {
         bucket = `unused-code:${entry.ruleId || 'unused'}:${entry.id || entry.metadata?.file || entry.name}`;

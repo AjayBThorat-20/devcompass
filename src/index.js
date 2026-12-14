@@ -18,11 +18,13 @@ const { checkPackage, checkPackages } = require('./features/preinstall');
 const { createMcpServer } = require('./features/mcp/server');
 const { analyzeUnusedCode } = require('./features/unused');
 const { analyzeReachability, buildSourceImportGraph } = require('./features/reachability');
+const { analyzeContainer } = require('./features/container');
 
 module.exports = {
   analyze: runAnalyze,
   analyzeUnusedCode,
   analyzeReachability,
+  analyzeContainer,
   buildSourceImportGraph,
   checkPackage,
   checkPackages,

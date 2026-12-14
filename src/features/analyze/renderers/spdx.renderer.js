@@ -34,7 +34,7 @@ function normalizeSpdxLicense(license) {
   return !trimmed || trimmed === 'Unknown' ? 'NOASSERTION' : trimmed;
 }
 
-function buildSpdxBom(issues = [], metadata = {}, { graph = null, packageJson = {} } = {}) {
+function buildSpdxBom(issues = [], metadata = {}, { graph = null, packageJson = {}, extraPackages = [] } = {}) {
   const projectName = metadata.projectName || packageJson.name || 'unknown';
   const projectVersion = metadata.projectVersion || packageJson.version || '1.0.0';
   const rootId = 'SPDXRef-Root';
@@ -67,12 +67,12 @@ function buildSpdxBom(issues = [], metadata = {}, { graph = null, packageJson = 
     relationships.push({ spdxElementId: fromId, relationshipType: relType, relatedSpdxElement: toId });
   };
 
-  const addDepPackage = ({ name, version, license, optional = false, dev = false }) => {
-    const key = `${name}@${version}`;
+  const addDepPackage = ({ name, version, license, optional = false, dev = false, purl: customPurl = null, ecosystem = null }) => {
+    const key = customPurl || `${ecosystem ? `${ecosystem}:` : ''}${name}@${version}`;
     if (spdxByKey.has(key)) return spdxByKey.get(key);
     const spdxId = allocateSpdxId(key, usedSpdxIds);
     const spdxLicense = normalizeSpdxLicense(license);
-    const purl = toNpmPurl(name, version);
+    const purl = customPurl || toNpmPurl(name, version);
     packages.push({
       SPDXID: spdxId,
       name,
@@ -120,6 +120,20 @@ function buildSpdxBom(issues = [], metadata = {}, { graph = null, packageJson = 
         if (group.reverse) addRel(spdxId, group.relType, rootId);
         else addRel(rootId, group.relType, spdxId);
       }
+    }
+  }
+
+  if (Array.isArray(extraPackages) && extraPackages.length > 0) {
+    for (const pkg of extraPackages) {
+      if (!pkg || !pkg.name) continue;
+      const { spdxId } = addDepPackage({
+        name: pkg.name,
+        version: pkg.version,
+        license: pkg.license,
+        purl: pkg.purl || null,
+        ecosystem: pkg.ecosystem || null
+      });
+      addRel(rootId, 'DEPENDS_ON', spdxId);
     }
   }
 

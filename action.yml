@@ -31,6 +31,15 @@ inputs:
   baseline:
     description: Ignore findings already accepted in .devcompass-baseline.json
     default: 'false'
+  container:
+    description: Also scan Dockerfiles, Compose manifests, image tarballs, and OS package CVEs
+    default: 'false'
+  image:
+    description: Local Docker/Podman image reference to inspect (implies container scan)
+    default: ''
+  container-tarball:
+    description: Path to Docker/OCI image tarball to inspect (implies container scan)
+    default: ''
   version:
     description: DevCompass npm version or dist-tag to run (e.g. 5, 5.0.0, latest)
     default: '5'
@@ -55,6 +64,9 @@ runs:
         INPUT_CACHE_TTL: ${{ inputs.cache-ttl }}
         INPUT_FAIL_ON_INCOMPLETE: ${{ inputs.fail-on-incomplete }}
         INPUT_BASELINE: ${{ inputs.baseline }}
+        INPUT_CONTAINER: ${{ inputs.container }}
+        INPUT_IMAGE: ${{ inputs.image }}
+        INPUT_CONTAINER_TARBALL: ${{ inputs.container-tarball }}
         INPUT_VERSION: ${{ inputs.version }}
         INPUT_PR_COMMENT: ${{ inputs.pr-comment }}
       run: |
@@ -80,6 +92,15 @@ runs:
         fi
         if [ "$INPUT_BASELINE" = "true" ]; then
           COMMON_ARGS+=(--baseline)
+        fi
+        if [ "$INPUT_CONTAINER" = "true" ]; then
+          COMMON_ARGS+=(--container)
+        fi
+        if [ -n "$INPUT_IMAGE" ]; then
+          COMMON_ARGS+=(--image "$INPUT_IMAGE")
+        fi
+        if [ -n "$INPUT_CONTAINER_TARBALL" ]; then
+          COMMON_ARGS+=(--container-tarball "$INPUT_CONTAINER_TARBALL")
         fi
         DC_TOOL_DIR="${RUNNER_TEMP:-/tmp}/devcompass-cli"
         npm install --no-save --silent --no-audit --no-fund --prefix "$DC_TOOL_DIR" "devcompass@${INPUT_VERSION}" >/dev/null

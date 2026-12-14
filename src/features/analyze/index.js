@@ -78,6 +78,12 @@ async function runAnalyze(options = {}) {
     baseline = false,
     incremental = null,
     cacheTtlSeconds = null,
+    // Also check Dockerfiles, Compose manifests, image tarballs, and OS packages
+    // (--container or checks.container.enabled).
+    includeContainer = false,
+    containerImage = null,
+    containerTarball = null,
+    dockerfile = null,
     summaryFile = null
   } = options;
 
@@ -164,10 +170,21 @@ async function runAnalyze(options = {}) {
       logger.debug('Dependency graph failed to build:', error.message);
     }
 
-    const wantedCollectors = resolveEnabledCollectors({ checksConfig: projectConfig.checks, includeEcosystem: wantsEcosystem, includeUnusedCode });
-    const activeCollectors = resolveEnabledCollectors({ checksConfig: projectConfig.checks, includeEcosystem: wantsEcosystem, includeUnusedCode, offline });
+    const wantedCollectors = resolveEnabledCollectors({ checksConfig: projectConfig.checks, includeEcosystem: wantsEcosystem, includeUnusedCode, includeContainer });
+    const activeCollectors = resolveEnabledCollectors({ checksConfig: projectConfig.checks, includeEcosystem: wantsEcosystem, includeUnusedCode, includeContainer, offline });
     const unusedDepsActive = activeCollectors.some(c => c.id === 'unused');
-    const ctx = { projectPath, packageJson: collectorPackageJson, graph, useCache: !noCache, unusedDepsActive, astCache };
+    const ctx = {
+      projectPath,
+      packageJson: collectorPackageJson,
+      graph,
+      offline,
+      useCache: !noCache,
+      unusedDepsActive,
+      astCache,
+      containerImage,
+      containerTarball,
+      dockerfile
+    };
     const skippedOffline = wantedCollectors.filter(c => !activeCollectors.includes(c)).map(c => c.id);
     if (skippedOffline.length > 0 && !quiet) {
       console.error(`\nℹ️  Offline: skipped the ${skippedOffline.join(', ')} check${skippedOffline.length > 1 ? 's' : ''}${skippedOffline.includes('cve') ? ' — vulnerabilities were not checked' : ''}.\n`);
@@ -186,6 +203,10 @@ async function runAnalyze(options = {}) {
       noCache,
       wantsEcosystem,
       includeUnusedCode,
+      includeContainer,
+      containerImage,
+      containerTarball,
+      dockerfile,
       unusedDepsActive,
       prevInc,
       lockSig
@@ -198,6 +219,13 @@ async function runAnalyze(options = {}) {
       resultById[collectorDef.id] = res;
       collectorDef.addTo(collector, res.findings);
     });
+
+    const containerFindingsArr = resultById.container?.findings;
+    const containerPackages = [
+      ...(Array.isArray(containerFindingsArr?.osPackages) ? containerFindingsArr.osPackages : []),
+      ...(Array.isArray(containerFindingsArr?.bundledNpmPackages) ? containerFindingsArr.bundledNpmPackages : [])
+    ];
+    const containerSummary = containerFindingsArr?.containerSummary || null;
 
     const directDependencies = new Set(Object.keys({ ...collectorPackageJson.dependencies, ...collectorPackageJson.devDependencies, ...collectorPackageJson.optionalDependencies }));
     const directPackageIds = graph && !graph.incomplete
@@ -350,6 +378,7 @@ async function runAnalyze(options = {}) {
       ...(workspacePackages.length > 0 ? { workspaces: workspacePackages.map(w => w.name) } : {}),
       ignoredCount: ignoredIssues.length,
       ...(expiringIgnores.length > 0 ? { expiringIgnoresCount: expiringIgnores.length } : {}),
+      ...(containerSummary ? { container: containerSummary } : {}),
       skippedChecks: skippedOffline
     };
 
@@ -444,9 +473,9 @@ async function runAnalyze(options = {}) {
       } else if (outputFormat === 'markdown') {
         renderMarkdownOutput(allIssues, metadata);
       } else if (outputFormat === 'cyclonedx' || outputFormat === 'sbom') {
-        renderCycloneDxOutput(allIssues, metadata, { graph, packageJson: collectorPackageJson, ignoredFindings: ignoredIssues });
+        renderCycloneDxOutput(allIssues, metadata, { graph, packageJson: collectorPackageJson, ignoredFindings: ignoredIssues, extraPackages: containerPackages });
       } else if (outputFormat === 'spdx') {
-        renderSpdxOutput(allIssues, metadata, { graph, packageJson: collectorPackageJson });
+        renderSpdxOutput(allIssues, metadata, { graph, packageJson: collectorPackageJson, extraPackages: containerPackages });
       } else if (mode === 'deep') {
         renderDeepOutput(allIssues, metadata);
       } else {
@@ -629,6 +658,10 @@ async function executeCollectors({
   noCache,
   wantsEcosystem,
   includeUnusedCode,
+  includeContainer = false,
+  containerImage = null,
+  containerTarball = null,
+  dockerfile = null,
   unusedDepsActive,
   prevInc,
   lockSig
@@ -656,7 +689,11 @@ async function executeCollectors({
     offline: Boolean(offline),
     unusedDepsActive,
     includeEcosystem: wantsEcosystem,
-    includeUnusedCode
+    includeUnusedCode,
+    includeContainer: Boolean(includeContainer),
+    containerImage: containerImage || null,
+    containerTarball: containerTarball || null,
+    dockerfile: dockerfile || null
   });
 
   const depsChanged = !prevInc || prevInc.depsHash !== lockSig.depsHash;
@@ -669,7 +706,8 @@ async function executeCollectors({
 
   const promises = activeCollectors.map(async (collectorDef) => {
     const cachedEntry = prevInc?.collectors?.[collectorDef.id];
-    if (isCollectorCacheValid(collectorDef.id, cachedEntry, {
+    const skipIncReuse = collectorDef.id === 'container' && Boolean(containerImage || containerTarball);
+    if (!skipIncReuse && isCollectorCacheValid(collectorDef.id, cachedEntry, {
       nowMs,
       ttlMs,
       needsNetwork: collectorDef.needsNetwork,

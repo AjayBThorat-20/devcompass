@@ -14,6 +14,7 @@ const { collectOutdatedData, collectUnusedData } = require('./dependency.collect
 const { collectUnusedCodeData } = require('./unused-code.collector');
 const { collectEcosystemData } = require('./ecosystem.collector');
 const { collectPredictiveData } = require('./predictive.collector');
+const { collectContainerData } = require('./container.collector');
 const logger = require('../../../shared/utils/logger').default;
 
 const COLLECTOR_STATUS = Object.freeze({
@@ -194,18 +195,34 @@ const COLLECTORS = [
     run: (ctx) => collectPredictiveData(ctx.projectPath, ctx.packageJson),
     addTo: (collector, data) => collector.addPredictiveIssues(data),
     incompleteMessage: 'Bug-activity warnings below may be missing entries for those packages.'
+  },
+  {
+    id: 'container',
+    label: 'Container security',
+    needsNetwork: false,
+    defaultEnabled: false,
+    run: (ctx) => collectContainerData(ctx.projectPath, {
+      offline: Boolean(ctx.offline),
+      useCache: ctx.useCache,
+      image: ctx.containerImage || null,
+      tarball: ctx.containerTarball || null,
+      dockerfile: ctx.dockerfile || null
+    }),
+    addTo: (collector, data) => collector.addContainerIssues(data),
+    incompleteMessage: 'Container OS CVE lookups below may be missing entries for some image packages.'
   }
 ];
 
 const GITHUB_API_CHECKS = ['ecosystem', 'predictive'];
 const UNUSED_CODE_CHECKS = ['unused-code'];
+const CONTAINER_CHECKS = ['container'];
 
 // Which collectors run: devcompass.config.json's checks.<id>.enabled wins;
 // otherwise ecosystem/predictive follow includeEcosystem (--ecosystem),
 // unused-code follows includeUnusedCode (--unused-code), and the rest follow
 // their own defaultEnabled. offline then drops anything that needs the network,
 // whatever turned it on.
-function resolveEnabledCollectors({ checksConfig = {}, offline = false, includeEcosystem = false, includeUnusedCode = false } = {}) {
+function resolveEnabledCollectors({ checksConfig = {}, offline = false, includeEcosystem = false, includeUnusedCode = false, includeContainer = false } = {}) {
   const knownIds = COLLECTORS.map(c => c.id);
   const unknown = Object.keys(checksConfig).filter(id => !knownIds.includes(id));
   if (unknown.length > 0) {
@@ -218,6 +235,7 @@ function resolveEnabledCollectors({ checksConfig = {}, offline = false, includeE
     if (typeof enabled === 'boolean') return enabled;
     if (GITHUB_API_CHECKS.includes(collector.id)) return includeEcosystem;
     if (UNUSED_CODE_CHECKS.includes(collector.id)) return includeUnusedCode;
+    if (CONTAINER_CHECKS.includes(collector.id)) return includeContainer;
     return collector.defaultEnabled;
   });
 }

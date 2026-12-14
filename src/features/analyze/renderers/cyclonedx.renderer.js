@@ -25,7 +25,7 @@ function formatLicenseEntry(licenseStr) {
   return [{ license: { id: trimmed } }];
 }
 
-function buildCycloneDxBom(issues = [], metadata = {}, { graph = null, packageJson = {}, ignoredFindings = [] } = {}) {
+function buildCycloneDxBom(issues = [], metadata = {}, { graph = null, packageJson = {}, ignoredFindings = [], extraPackages = [] } = {}) {
   const projectName = metadata.projectName || packageJson.name || 'unknown';
   const projectVersion = metadata.projectVersion || packageJson.version || '1.0.0';
   const rootRef = toNpmPurl(projectName, projectVersion);
@@ -112,10 +112,60 @@ function buildCycloneDxBom(issues = [], metadata = {}, { graph = null, packageJs
     'dependency-confusion',
     'compound-risk',
     'unpinned-source',
-    'supply-chain'
+    'supply-chain',
+    'container-root-user',
+    'container-image-root-user',
+    'container-latest-tag',
+    'container-unpinned-digest',
+    'container-secret-env',
+    'container-image-secret-env',
+    'container-tls-disabled',
+    'container-unverified-http',
+    'container-exposed-insecure-port',
+    'container-pipe-shell',
+    'container-sudo-usage',
+    'container-npm-unsafe-lifecycle',
+    'container-pkg-cache-leftover',
+    'container-missing-healthcheck',
+    'container-image-missing-healthcheck',
+    'container-missing-dockerignore',
+    'container-compose-privileged',
+    'container-compose-docker-sock',
+    'container-compose-host-namespace',
+    'container-compose-capabilities'
   ]);
 
-  const findComponentRef = (name, version) => {
+  if (Array.isArray(extraPackages) && extraPackages.length > 0) {
+    for (const pkg of extraPackages) {
+      if (!pkg || !pkg.name) continue;
+      const ref = pkg.purl || toNpmPurl(pkg.name, pkg.version);
+      if (!componentMap.has(ref)) {
+        const isOs = Boolean(pkg.purl && !pkg.purl.startsWith('pkg:npm/'));
+        const comp = {
+          type: isOs ? 'operating-system' : 'library',
+          'bom-ref': ref,
+          name: pkg.name,
+          version: pkg.version || 'unknown',
+          purl: ref,
+          scope: 'required',
+          ...(pkg.ecosystem ? {
+            properties: [
+              { name: 'devcompass:ecosystem', value: pkg.ecosystem },
+              ...(pkg.image ? [{ name: 'devcompass:image', value: pkg.image }] : [])
+            ]
+          } : {})
+        };
+        const licenses = formatLicenseEntry(pkg.license);
+        if (licenses) comp.licenses = licenses;
+        componentMap.set(ref, comp);
+      }
+      ensureDepSet(rootRef).add(ref);
+      ensureDepSet(ref);
+    }
+  }
+
+  const findComponentRef = (name, version, metadataObj = null) => {
+    if (metadataObj?.purl) return metadataObj.purl;
     const exactNodeRef = refByNodeId.get(`${name}@${version}`);
     if (exactNodeRef) return exactNodeRef;
     const candidatePurl = toNpmPurl(name, version);
@@ -135,12 +185,12 @@ function buildCycloneDxBom(issues = [], metadata = {}, { graph = null, packageJs
       && issue.advisoryIds.some(id => /^(CVE|GHSA|NPM)-/i.test(id));
     if (NON_VULN_SECURITY_RULES.has(issue.ruleId) && !hasAdvisoryId) return;
 
-    const targetRef = findComponentRef(issue.name, issue.version);
+    const targetRef = findComponentRef(issue.name, issue.version, issue.metadata);
     const ids = Array.isArray(issue.advisoryIds) && issue.advisoryIds.length > 0
       ? issue.advisoryIds
       : [issue.id || `vuln:${issue.name}@${issue.version || 'unknown'}`];
     const hasCvssScore = typeof issue.score === 'number' && issue.score > 0 && issue.score <= 10
-      && (typeof issue.metadata?.cvss === 'number' || ['OSV', 'NVD', 'CVE'].includes(issue.source));
+      && (typeof issue.metadata?.cvss === 'number' || ['OSV', 'NVD', 'CVE', 'OSPackageCVE'].includes(issue.source));
 
     for (const vulnId of ids) {
       vulnerabilities.push({

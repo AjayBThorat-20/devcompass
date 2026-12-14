@@ -36,6 +36,10 @@ export interface AnalyzeOptions {
   ciThreshold?: number;
   includeEcosystem?: boolean;
   includeUnusedCode?: boolean;
+  includeContainer?: boolean;
+  containerImage?: string | null;
+  containerTarball?: string | null;
+  dockerfile?: string | null;
   includeReachability?: boolean;
   offline?: boolean;
   failOn?: FailOnLevel | null;
@@ -76,6 +80,16 @@ export interface AnalyzeMetadata {
   workspaces?: string[];
   ignoredCount?: number;
   expiringIgnoresCount?: number;
+  container?: {
+    dockerfiles: number;
+    composeFiles: number;
+    imagesInspected: number;
+    osPackages: number;
+    bundledNpmPackages: number;
+    vulnerablePackages: number;
+    totalFindings: number;
+    knownExploited: number;
+  };
   skippedChecks?: string[];
   baseline?: { savedAt: string | null; knownCount: number; newCount: number; newIds: string[] } | null;
   policy?: {
@@ -475,6 +489,19 @@ export interface McpServer {
 export function analyze(options?: AnalyzeOptions): Promise<AnalyzeResult>;
 export function analyzeUnusedCode(projectPath?: string, options?: UnusedCodeOptions): Promise<UnusedCodeResult>;
 export function analyzeReachability(projectPath?: string, options?: ReachabilityOptions): Promise<ReachabilityResult>;
+export function analyzeContainer(
+  targetPath?: string,
+  options?: {
+    dockerfile?: string | null;
+    tarball?: string | null;
+    image?: string | null;
+    offline?: boolean;
+    useCache?: boolean;
+    noCache?: boolean;
+    failOn?: FailOnLevel | null;
+    failOnIncomplete?: boolean;
+  }
+): Promise<Record<string, unknown>>;
 export function buildSourceImportGraph(
   projectPath: string,
   options?: { production?: boolean; ignoreTests?: boolean; useCache?: boolean }

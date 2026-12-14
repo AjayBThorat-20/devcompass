@@ -31,6 +31,9 @@ module.exports = function registerAnalyzeCommand(program) {
     .option('--threshold <score>', 'Health score threshold for CI mode (default: 7.0)', '7.0')
     .option('--ecosystem', 'Also run the ecosystem/predictive checks (they call GitHub\'s API: 60 requests an hour without GITHUB_TOKEN)')
     .option('--unused-code', 'Also check unused files, exports, functions, TypeScript types, unlisted deps, and unresolved imports')
+    .option('--container', 'Also scan Dockerfiles, Compose files, container image archives, and OS package CVEs')
+    .option('--image <ref>', 'Inspect a local Docker/Podman image reference alongside project dependencies (implies --container)')
+    .option('--container-tarball <file>', 'Inspect a Docker/OCI image tarball alongside project dependencies (implies --container)')
     .option('--offline', 'Skip every check that needs the network')
     .option('--silent', 'Silent mode - no output')
     .option('--no-history', 'Skip saving snapshot to history database')
@@ -93,6 +96,9 @@ module.exports = function registerAnalyzeCommand(program) {
           baseline: !!options.baseline,
           includeEcosystem: !!options.ecosystem,
           includeUnusedCode: !!options.unusedCode,
+          includeContainer: !!(options.container || options.image || options.containerTarball),
+          containerImage: options.image || null,
+          containerTarball: options.containerTarball || null,
           offline: !!options.offline,
           summaryFile: options.summaryFile || null
         });

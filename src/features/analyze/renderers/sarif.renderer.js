@@ -37,7 +37,28 @@ const RULE_DESCRIPTIONS = {
   'unlisted-dependency': { name: 'Unlisted dependency import', text: 'A source file imports a third-party package omitted from package.json.' },
   'unresolved-import': { name: 'Unresolved import path', text: 'A module import specifier could not be resolved to any file or package.' },
   'unused-enum-member': { name: 'Unused TypeScript enum member', text: 'An exported TypeScript enum member is never referenced.' },
-  'duplicate-export': { name: 'Duplicate module export', text: 'A binding is exported multiple times under different names.' }
+  'duplicate-export': { name: 'Duplicate module export', text: 'A binding is exported multiple times under different names.' },
+  'container-os-vuln': { name: 'Container OS package vulnerability', text: 'An OS or bundled package inside a container image is affected by a known vulnerability.' },
+  'container-root-user': { name: 'Container runs as root', text: 'Final Dockerfile stage runs as UID 0 without switching to a non-root USER.' },
+  'container-image-root-user': { name: 'Container image config uses root user', text: 'Built container image config specifies no non-root User.' },
+  'container-latest-tag': { name: 'Floating :latest image tag', text: 'Container base image uses an unpinned :latest or omitted tag.' },
+  'container-unpinned-digest': { name: 'Unpinned container image digest', text: 'Container base image is not pinned by an immutable @sha256 digest.' },
+  'container-secret-env': { name: 'Hardcoded secret in container manifest', text: 'Container ENV, ARG, or Compose environment variable embeds a literal secret.' },
+  'container-image-secret-env': { name: 'Secret baked into container image Env', text: 'Built container image Env configuration embeds sensitive credentials.' },
+  'container-tls-disabled': { name: 'TLS verification disabled in container', text: 'Container manifest disables TLS verification (NODE_TLS_REJECT_UNAUTHORIZED=0 or insecure curl/npm flags).' },
+  'container-unverified-http': { name: 'Plaintext HTTP download in container', text: 'Container manifest fetches executable or external artifacts over plaintext HTTP.' },
+  'container-exposed-insecure-port': { name: 'Insecure cleartext or DB port exposed', text: 'Dockerfile EXPOSE opens a cleartext protocol or internal database port.' },
+  'container-pipe-shell': { name: 'Remote script piped to shell', text: 'Dockerfile downloads a remote script and pipes it directly into a shell interpreter.' },
+  'container-sudo-usage': { name: 'Unnecessary sudo in Dockerfile', text: 'Dockerfile uses sudo unnecessarily during build or execution.' },
+  'container-npm-unsafe-lifecycle': { name: 'Unsafe npm lifecycle privileges in Dockerfile', text: 'Dockerfile invokes npm with unsafe lifecycle script privileges (--unsafe-perm).' },
+  'container-pkg-cache-leftover': { name: 'Package manager cache retained', text: 'Dockerfile retains apt/apk package caches in image layers, increasing attack surface and size.' },
+  'container-missing-healthcheck': { name: 'Missing container HEALTHCHECK', text: 'Dockerfile omits a HEALTHCHECK probe.' },
+  'container-image-missing-healthcheck': { name: 'Image config missing Healthcheck', text: 'Built container image config defines no Healthcheck probe.' },
+  'container-missing-dockerignore': { name: 'Missing or incomplete .dockerignore', text: 'Broad COPY/ADD in Dockerfile risks leaking .env, .git, or .npmrc into image layers.' },
+  'container-compose-privileged': { name: 'Privileged Compose container', text: 'Compose service enables privileged: true.' },
+  'container-compose-docker-sock': { name: 'Compose mounts Docker socket', text: 'Compose service bind-mounts /var/run/docker.sock.' },
+  'container-compose-host-namespace': { name: 'Compose uses host namespace', text: 'Compose service shares host network, PID, IPC, or user namespace.' },
+  'container-compose-capabilities': { name: 'Compose grants broad Linux capabilities', text: 'Compose service adds dangerous capabilities such as ALL or SYS_ADMIN.' }
 };
 
 const SEVERITY_TO_LEVEL = { CRITICAL: 'error', HIGH: 'error', MEDIUM: 'warning', LOW: 'note' };
@@ -213,8 +234,12 @@ function buildRules(issues) {
     shortDescription: { text: rule.text },
     defaultConfiguration: { level: SEVERITY_TO_LEVEL[maxSeverity] || 'warning' },
     properties: {
-      tags: rule.id === 'vuln' || rule.id === 'typosquat' || rule.id === 'suspicious-script' || rule.id === 'unpinned-source'
-        ? ['security', 'dependencies']
+      tags: rule.id === 'vuln'
+        || rule.id === 'typosquat'
+        || rule.id === 'suspicious-script'
+        || rule.id === 'unpinned-source'
+        || rule.id.startsWith('container-')
+        ? (rule.id.startsWith('container-') ? ['security', 'container'] : ['security', 'dependencies'])
         : ['dependencies'],
       'security-severity': maxScore.toFixed(1)
     }
@@ -310,7 +335,7 @@ function buildResult(issue, resolveLocation) {
   };
 }
 
-function renderSarifOutput(issues, metadata = {}, context = {}) {
+function buildSarifLog(issues, metadata = {}, context = {}) {
   const resolveLocation = createLocationResolver(metadata?.projectPath || null);
   const ignoredFindings = context?.ignoredFindings || [];
   const ruleSourceIssues = ignoredFindings.length > 0
@@ -324,7 +349,7 @@ function renderSarifOutput(issues, metadata = {}, context = {}) {
       suppressions: [{ kind: 'external', justification: entry.reason }]
     }));
 
-  const sarif = {
+  return {
     version: '2.1.0',
     $schema: 'https://json.schemastore.org/sarif-2.1.0.json',
     runs: [{
@@ -339,7 +364,11 @@ function renderSarifOutput(issues, metadata = {}, context = {}) {
       results: [...activeResults, ...suppressedResults]
     }]
   };
+}
+
+function renderSarifOutput(issues, metadata = {}, context = {}) {
+  const sarif = buildSarifLog(issues, metadata, context);
   console.log(JSON.stringify(sarif, null, 2));
 }
 
-module.exports = { renderSarifOutput };
+module.exports = { renderSarifOutput, buildSarifLog };

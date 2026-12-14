@@ -16,6 +16,7 @@ const { loadBaseline } = require('../../core/services/baseline');
 const { checkPackagesBeforeInstall } = require('../preinstall/preinstall.checker');
 const { analyzeUnusedCode } = require('../unused');
 const { analyzeReachability } = require('../reachability');
+const { analyzeContainer } = require('../container');
 
 const SCHEMA_DIR = path.resolve(__dirname, '../../../schema');
 
@@ -60,6 +61,9 @@ const TOOL_DEFINITIONS = [
         onlyDirect: { type: 'boolean' },
         includeEcosystem: { type: 'boolean' },
         includeUnusedCode: { type: 'boolean', description: 'Also scan unused files, exports, functions, TypeScript types, unlisted deps, and unresolved imports.' },
+        includeContainer: { type: 'boolean', description: 'Also scan Dockerfiles, Compose manifests, container image archives, and OS package CVEs.' },
+        containerImage: { type: 'string', description: 'Optional local Docker/Podman image reference to inspect (implies includeContainer).' },
+        containerTarball: { type: 'string', description: 'Optional Docker/OCI image tarball path to inspect (implies includeContainer).' },
         includeReachability: { type: 'boolean', description: 'Run AST source-import & vulnerable-function reachability analysis (default true).' },
         reachableOnly: { type: 'boolean', description: 'Ignore statically proven unreachable vulnerabilities in policy gates.' },
         failOn: { type: 'string', enum: ['critical', 'high', 'medium', 'low', 'kev'] },
@@ -161,6 +165,23 @@ const TOOL_DEFINITIONS = [
       type: 'object',
       properties: {
         projectPath: { type: 'string', description: 'Project directory.' }
+      }
+    }
+  },
+  {
+    name: 'devcompass_container',
+    description: 'Scan Dockerfiles, Compose YAML, .dockerignore, container image tarballs (Docker save / OCI), rootfs directories, and local images for misconfigurations and OS package CVEs (OSV + KEV/EPSS).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectPath: { type: 'string', description: 'Project directory, Dockerfile, rootfs/OCI dir, or image tarball path.' },
+        dockerfile: { type: 'string', description: 'Optional specific Dockerfile or Compose file path.' },
+        tarball: { type: 'string', description: 'Optional Docker save or OCI image tarball path.' },
+        image: { type: 'string', description: 'Optional local Docker or Podman image reference.' },
+        offline: { type: 'boolean', description: 'Run local Dockerfile/Compose/image extraction without querying OSV.' },
+        noCache: { type: 'boolean' },
+        failOn: { type: 'string', enum: ['critical', 'high', 'medium', 'low', 'kev'] },
+        failOnIncomplete: { type: 'boolean' }
       }
     }
   }
@@ -275,6 +296,9 @@ async function handleToolCall(name, args = {}) {
       onlyDirect: !!args.onlyDirect,
       includeEcosystem: !!args.includeEcosystem,
       includeUnusedCode: !!args.includeUnusedCode,
+      includeContainer: Boolean(args.includeContainer || args.containerImage || args.containerTarball),
+      containerImage: args.containerImage || null,
+      containerTarball: args.containerTarball || null,
       includeReachability: args.includeReachability !== false,
       reachableOnly: typeof args.reachableOnly === 'boolean' ? args.reachableOnly : null,
       failOn: args.failOn || null,
@@ -355,6 +379,24 @@ async function handleToolCall(name, args = {}) {
     });
     const s = report.summary || {};
     const summaryText = `Reachability (${report.mode}): total=${s.total || 0}, reachable=${s.reachable || 0} (function=${s.functionReachable || 0}), unreachable=${(s.functionNotReached || 0) + (s.notImported || 0)}, unknown=${s.unknown || 0}`;
+    return {
+      content: [{ type: 'text', text: `${summaryText}\n\n${JSON.stringify(report, null, 2)}` }],
+      structuredContent: report
+    };
+  }
+
+  if (name === 'devcompass_container') {
+    const report = await analyzeContainer(projectPath, {
+      dockerfile: args.dockerfile || null,
+      tarball: args.tarball || null,
+      image: args.image || null,
+      offline: Boolean(args.offline),
+      useCache: !args.noCache,
+      failOn: args.failOn || null,
+      failOnIncomplete: Boolean(args.failOnIncomplete)
+    });
+    const s = report.summary || {};
+    const summaryText = `Container scan (${report.projectName}): dockerfiles=${s.dockerfiles || 0}, compose=${s.composeFiles || 0}, images=${s.imagesInspected || 0}, osPackages=${s.osPackages || 0}, findings=${s.totalFindings || 0}, health=${report.healthScore}/10, exitCode=${report.exitCode}`;
     return {
       content: [{ type: 'text', text: `${summaryText}\n\n${JSON.stringify(report, null, 2)}` }],
       structuredContent: report

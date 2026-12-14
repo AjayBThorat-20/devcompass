@@ -52,7 +52,7 @@ class FixPlanner {
   markTransitive(issues) {
     return issues.map(issue => {
       const updatable = issue.type === 'security' || issue.type === 'outdated';
-      if (!updatable || this.isDirect(issue)) return issue;
+      if (!updatable || issue.metadata?.kind === 'container' || this.isDirect(issue)) return issue;
       return { ...issue, safeFix: false, metadata: { ...(issue.metadata || {}), transitive: true } };
     });
   }
@@ -127,6 +127,9 @@ class FixPlanner {
       if (!isUnusedDependencyIssue(issue)) return 'review';
       if (issue.metadata?.fallbackHeuristic && !this.allowFallbackRemovals) return 'review';
       return 'remove';
+    }
+    if (issue.metadata?.kind === 'container') {
+      return 'review';
     }
     if (issue.type === 'security' || issue.type === 'outdated') {
       // No concrete version to move to (npm audit's "Run npm audit fix", or
