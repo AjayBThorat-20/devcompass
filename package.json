@@ -1,7 +1,7 @@
 {
   "name": "devcompass",
-  "version": "5.5.0",
-  "description": "CLI, MCP server, and GitHub Action for pre-install package screening, incremental scanning & lockfile diffing, vulnerability reachability analysis, complete unused code & dead-symbol analysis, npm/pnpm/yarn/bun dependency security (OSV/KEV/EPSS), SBOM/VEX & SARIF export, license compliance, and verified auto-fix.",
+  "version": "5.6.0",
+  "description": "CLI, MCP server, and GitHub Action for container security (Dockerfiles, Compose, OCI/Docker image tarballs & OS package CVEs), pre-install package screening, incremental scanning & lockfile diffing, vulnerability reachability analysis, complete unused code analysis, npm/pnpm/yarn/bun dependency security (OSV/KEV/EPSS), SBOM/VEX & SARIF export, license compliance, and verified auto-fix.",
   "bin": {
     "devcompass": "bin/devcompass.js"
   },
@@ -66,6 +66,10 @@
     "reachability",
     "cve-reachability",
     "call-graph",
+    "container-security",
+    "docker",
+    "dockerfile",
+    "oci",
     "github-actions",
     "cli",
     "ci",

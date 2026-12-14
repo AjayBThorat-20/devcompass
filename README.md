@@ -1,6 +1,6 @@
 # 🧭 DevCompass
 
-Check packages BEFORE you install (`devcompass check`), prove which vulnerabilities your source code actually reaches (`devcompass reachability`), expose dependency security tools to AI coding agents over MCP (`devcompass mcp`), and audit `npm`, `pnpm`, `yarn`, and `bun` trees for known vulnerabilities (OSV, npm audit, CISA KEV, EPSS), supply-chain risks, risky licenses, unused code, and outdated packages — with SARIF/CycloneDX+VEX/SPDX export, a GitHub Action CI gate, and verified auto-fix.
+Check packages BEFORE you install (`devcompass check`), scan Dockerfiles, Compose files & container images (`devcompass container`), prove which vulnerabilities your source code actually reaches (`devcompass reachability`), expose dependency security tools to AI coding agents over MCP (`devcompass mcp`), and audit `npm`, `pnpm`, `yarn`, and `bun` trees for known vulnerabilities (OSV, npm audit, CISA KEV, EPSS), supply-chain risks, risky licenses, unused code, and outdated packages — with SARIF/CycloneDX+VEX/SPDX export, a GitHub Action CI gate, and verified auto-fix.
 
 [![CI](https://github.com/AjayBThorat-20/devcompass/actions/workflows/ci.yml/badge.svg)](https://github.com/AjayBThorat-20/devcompass/actions/workflows/ci.yml)
 [![CodeQL](https://github.com/AjayBThorat-20/devcompass/actions/workflows/codeql.yml/badge.svg)](https://github.com/AjayBThorat-20/devcompass/actions/workflows/codeql.yml)
@@ -56,7 +56,19 @@ devcompass mcp --print-config   # print ready-to-paste mcpServers JSON
 devcompass mcp                  # start stdio JSON-RPC 2.0 MCP server
 ```
 
-Exposes 7 tools (`devcompass_check_package`, `devcompass_analyze`, `devcompass_unused_code`, `devcompass_reachability`, `devcompass_why`, `devcompass_fix_plan`, `devcompass_check_config`) and 2 schema resources (`devcompass://schema/analysis-result-v1`, `devcompass://schema/config-v1`) supporting MCP `2025-03-26` and `2024-11-05` with strict stdout framing.
+Exposes 8 tools (`devcompass_check_package`, `devcompass_analyze`, `devcompass_unused_code`, `devcompass_reachability`, `devcompass_container`, `devcompass_why`, `devcompass_fix_plan`, `devcompass_check_config`) and 2 schema resources (`devcompass://schema/analysis-result-v1`, `devcompass://schema/config-v1`) supporting MCP `2025-03-26` and `2024-11-05` with strict stdout framing.
+
+## Container & OS package security
+
+Audit Dockerfiles, Compose manifests, `.dockerignore`, OCI/Docker image tarballs (`.tar` / `.tar.gz` streamed in O(1) memory with AUFS/OCI layer whiteouts), extracted Linux rootfs trees, and local Docker/Podman images for misconfigurations, redacted inline secrets, and OS package CVEs (Alpine APK, Debian/Ubuntu/Distroless DPKG) enriched with CISA KEV + EPSS:
+
+```bash
+devcompass container                              # scan Dockerfiles, Compose YAML & local image tree
+devcompass container --tarball ./image.tar.gz --format sarif > container.sarif
+devcompass container --image my-api:latest --fail-on critical
+devcompass container ./image.tar --format cyclonedx > container-bom.json
+devcompass analyze --container --fail-on high     # include container & OS CVEs inside unified project scan
+```
 
 ## Vulnerability reachability
 
@@ -101,6 +113,7 @@ devcompass analyze --unused-code              # include dead files/exports/funct
 | Check | Source | Notes |
 |---|---|---|
 | Vulnerability reachability | `oxc-parser` AST + OSV + `data/vulnerable-symbols.json` | Maps source import chains, transitive `node_modules` hops, SARIF `codeFlows`, and CycloneDX VEX (`devcompass reachability`, `--reachable-only`) |
+| Container & OS package security | Dockerfile / Compose / streaming tar + OSV + KEV/EPSS | Audits multi-stage Dockerfiles, redacted secrets, Compose flags, OCI/Docker image archives (`.tar.gz`), and Alpine/Debian/Distroless OS CVEs (`devcompass container`, `analyze --container`) |
 | Known vulnerabilities | OSV (whole tree via the lockfile) + npm audit (full tree, HIGH/CRITICAL) | Cached for 24 h |
 | License risk | Installed package metadata | GPL/AGPL-family licenses flagged |
 | Unused dependencies & dead code | knip + `oxc-parser` AST | Unused deps (default) + files, exports, unexported functions, TS types, unlisted & unresolved imports (`devcompass unused` / `--unused-code`) |
@@ -141,6 +154,7 @@ devcompass backup list        # find the backup to restore if you need to roll b
 ## Other commands
 
 - `devcompass baseline save` / `show` — snapshot today's findings so `analyze --baseline --fail-on high` only fails on new ones
+- `devcompass container [target]` — audit Dockerfiles, Compose YAML, OCI/Docker image tarballs, rootfs dirs & OS CVEs (`alias: docker`; also `analyze --container`, `--image`, `--container-tarball`)
 - `devcompass why <package>` — show every path from the project root to an installed package across `package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`, or `bun.lock` (`--reach` includes source import chains)
 - `devcompass reachability [package]` — trace source import graphs and vulnerable-function call sites (`alias: reach`)
 - `devcompass graph` — interactive dependency graph (5 layouts), `--open` to view in a browser
@@ -165,6 +179,7 @@ DevCompass also exports its core engine with shipped declarations ([`types/index
 ```js
 const {
   analyze,
+  analyzeContainer,
   analyzeReachability,
   buildSourceImportGraph,
   analyzeUnusedCode,
@@ -178,6 +193,7 @@ const {
 } = require('devcompass');
 
 const gate = await checkPackage('express@^4.18.0', { offline: false });
+const container = await analyzeContainer('.', { tarball: './image.tar.gz', failOn: 'critical' });
 const reach = await analyzeReachability('.', { targetPackage: 'lodash', symbols: ['template'], offline: true });
 const unused = await analyzeUnusedCode('.', { ignoreTests: true });
 const result = await analyze({ projectPath: '.', offline: true });
@@ -187,14 +203,14 @@ const policy = evaluatePolicy(result.issues, { failOn: 'high', reachableOnly: tr
 ## Testing & Verification
 
 ```bash
-npm run lint             # zero-dependency syntax, JSON, LF, and safety checks (241 JS, 10 JSON)
-npm run test:coverage    # 447 unit tests via node:test + c8 (--lines 85 gate; 91.48% line coverage)
-npm run test:aggressive  # 22 fuzzing, policy-gate, SARIF/SBOM, traversal, and concurrency checks
-npm run benchmark        # reproducible 2,000-node offline, AST cache, SQLite batch & incremental benchmarks
+npm run lint             # zero-dependency syntax, JSON, LF, and safety checks (248 JS, 10 JSON)
+npm run test:coverage    # 453 unit tests via node:test + c8 (--lines 85 gate; 91.15% line coverage)
+npm run test:aggressive  # 24 fuzzing, policy-gate, container, SARIF/SBOM, traversal, and concurrency checks
+npm run benchmark        # reproducible 2,000-node offline, container tar, AST cache & incremental benchmarks
 ```
 
-Measured offline benchmark (`npm run benchmark`, Node `v24.23.0`, `linux-x64`, 2,000 nodes / 3,949 edges, 101 source files):
-`loadDependencyGraph`: 21.84 ms · `why` (100 queries): 18.06 ms · `evaluatePolicy` (2,000 SPDX checks): 2.35 ms · SARIF 2.1.0 (50 findings): 4.65 ms · CycloneDX 1.5 (2,000 nodes): 7.18 ms · SPDX 2.3 (2,000 nodes): 8.9 ms · SQLite CVE cache (`getMany` 2,000 pkgs): 0.38 ms · `buildSourceImportGraph` (101 files cold → warm): 55.75 ms → 2.07 ms · `analyze --incremental` (2,000 nodes cold → warm): 504.17 ms → 17.1 ms.
+Measured offline benchmark (`npm run benchmark -- --json`, Node `v24.23.0`, `linux-x64`, 2,000 nodes / 3,949 edges, 101 source files):
+`loadDependencyGraph`: 93.07 ms · `why` (100 queries): 57.55 ms · `evaluatePolicy` (2,000 SPDX checks): 9.87 ms · SARIF 2.1.0 (50 findings): 21.1 ms · CycloneDX 1.5 (2,000 nodes): 30.9 ms · SPDX 2.3 (2,000 nodes): 31.8 ms · SQLite CVE cache (`getMany` 2,000 pkgs): 3.18 ms · `buildSourceImportGraph` (101 files cold → warm): 247.83 ms → 8.36 ms · `analyze --incremental` (2,000 nodes cold → warm): 2276.38 ms → 75.59 ms · `scanContainerConfigs` (Dockerfile+Compose): 15.41 ms · `inspectImageTarball` (200 OS pkgs streaming): 38.26 ms.
 
 ## Documentation
 
