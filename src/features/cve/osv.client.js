@@ -43,7 +43,10 @@ class OSVClient {
   // documented pattern for batch responses) before parsing.
   async _queryBatchChunk(packages, ecosystem) {
     try {
-      const queries = packages.map(pkg => ({ package: { name: pkg.name, ecosystem }, version: pkg.version }));
+      const queries = packages.map(pkg => ({
+        package: { name: pkg.name, ecosystem: pkg.ecosystem || ecosystem },
+        version: pkg.version
+      }));
       const response = await httpClient.post(`${OSV_API}/querybatch`, { queries }, {
         timeout: 30000,
         headers: { 'Content-Type': 'application/json' }
@@ -57,11 +60,18 @@ class OSVClient {
       return packages.map((pkg, index) => ({
         package: pkg.name,
         version: pkg.version,
+        ecosystem: pkg.ecosystem || ecosystem,
         vulns: (results[index]?.vulns || [])
       }));
     } catch (error) {
       logger.debug(chalk.red('❌ OSV batch query failed:'), error.message);
-      return packages.map(pkg => ({ package: pkg.name, version: pkg.version, vulns: [], error: error.message }));
+      return packages.map(pkg => ({
+        package: pkg.name,
+        version: pkg.version,
+        ecosystem: pkg.ecosystem || ecosystem,
+        vulns: [],
+        error: error.message
+      }));
     }
   }
 
@@ -94,10 +104,11 @@ class OSVClient {
     }
 
     const results = rawResults.map(r => (r.error
-      ? { package: r.package, version: r.version, vulnerabilities: [], error: r.error }
+      ? { package: r.package, version: r.version, ecosystem: r.ecosystem, vulnerabilities: [], error: r.error }
       : {
         package: r.package,
         version: r.version,
+        ecosystem: r.ecosystem,
         vulnerabilities: r.vulns.map(v => this.parseVulnerability(detailsById.get(v.id) || v)),
         source: 'OSV'
       }));
@@ -182,20 +193,24 @@ class OSVClient {
   }
 
   extractSeverity(vuln) {
-    if (vuln.database_specific && vuln.database_specific.severity) {
-      const s = vuln.database_specific.severity.toUpperCase();
-      if (s === 'MODERATE') return 'MEDIUM';
-      if (['CRITICAL', 'HIGH', 'MEDIUM', 'LOW'].includes(s)) return s;
-      return s;
-    }
+    const mapSeverityLabel = (raw) => {
+      if (!raw || typeof raw !== 'string') return null;
+      const s = raw.trim().toUpperCase();
+      if (s === 'MODERATE' || s === 'MEDIUM') return 'MEDIUM';
+      if (s === 'IMPORTANT' || s === 'HIGH') return 'HIGH';
+      if (s === 'CRITICAL') return 'CRITICAL';
+      if (s === 'NEGLIGIBLE' || s === 'UNIMPORTANT' || s === 'LOW') return 'LOW';
+      return ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW'].includes(s) ? s : null;
+    };
+
+    const topLabel = mapSeverityLabel(vuln.database_specific?.severity || vuln.ecosystem_specific?.severity);
+    if (topLabel) return topLabel;
 
     const cvssScore = this.computeCVSSFromVuln(vuln);
     if (cvssScore !== null) return this.severityFromScore(cvssScore);
 
-    if (vuln.affected && vuln.affected[0] && vuln.affected[0].database_specific && vuln.affected[0].database_specific.severity) {
-      const s = vuln.affected[0].database_specific.severity.toUpperCase();
-      return s === 'MODERATE' ? 'MEDIUM' : s;
-    }
+    const affectedLabel = mapSeverityLabel(vuln.affected?.[0]?.database_specific?.severity || vuln.affected?.[0]?.ecosystem_specific?.severity);
+    if (affectedLabel) return affectedLabel;
     return 'MEDIUM';
   }
 
