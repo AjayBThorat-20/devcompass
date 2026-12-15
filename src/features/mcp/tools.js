@@ -17,6 +17,7 @@ const { checkPackagesBeforeInstall } = require('../preinstall/preinstall.checker
 const { analyzeUnusedCode } = require('../unused');
 const { analyzeReachability } = require('../reachability');
 const { analyzeContainer } = require('../container');
+const { analyzeEcosystems } = require('../ecosystems');
 
 const SCHEMA_DIR = path.resolve(__dirname, '../../../schema');
 
@@ -64,6 +65,8 @@ const TOOL_DEFINITIONS = [
         includeContainer: { type: 'boolean', description: 'Also scan Dockerfiles, Compose manifests, container image archives, and OS package CVEs.' },
         containerImage: { type: 'string', description: 'Optional local Docker/Podman image reference to inspect (implies includeContainer).' },
         containerTarball: { type: 'string', description: 'Optional Docker/OCI image tarball path to inspect (implies includeContainer).' },
+        includePolyglot: { type: 'boolean', description: 'Also scan detected Python, Go, Rust, and Java dependencies alongside JS/TS.' },
+        polyglotLangs: { type: 'string', description: 'Comma-separated multi-language filter (e.g. "python,go,rust,java").' },
         includeReachability: { type: 'boolean', description: 'Run AST source-import & vulnerable-function reachability analysis (default true).' },
         reachableOnly: { type: 'boolean', description: 'Ignore statically proven unreachable vulnerabilities in policy gates.' },
         failOn: { type: 'string', enum: ['critical', 'high', 'medium', 'low', 'kev'] },
@@ -184,6 +187,24 @@ const TOOL_DEFINITIONS = [
         failOnIncomplete: { type: 'boolean' }
       }
     }
+  },
+  {
+    name: 'devcompass_polyglot',
+    description: 'Scan Python (PyPI), Go (go.mod/go.sum/go.work), Rust (Cargo.lock/Cargo.toml), and Java (pom.xml/Gradle) dependencies for OSV CVEs, KEV/EPSS, licenses, and transitive paths.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectPath: { type: 'string', description: 'Project directory.' },
+        langs: { type: 'string', description: 'Optional comma-separated ecosystem/language filter (e.g. "python,go,rust,java").' },
+        offline: { type: 'boolean', description: 'Parse lockfiles/manifests locally and use cache without querying OSV.' },
+        noCache: { type: 'boolean' },
+        onlyDirect: { type: 'boolean' },
+        baseline: { type: 'boolean' },
+        failOn: { type: 'string', enum: ['critical', 'high', 'medium', 'low', 'kev'] },
+        failOnLicenses: { type: 'array', items: { type: 'string' } },
+        failOnIncomplete: { type: 'boolean' }
+      }
+    }
   }
 ];
 
@@ -299,6 +320,8 @@ async function handleToolCall(name, args = {}) {
       includeContainer: Boolean(args.includeContainer || args.containerImage || args.containerTarball),
       containerImage: args.containerImage || null,
       containerTarball: args.containerTarball || null,
+      includePolyglot: Boolean(args.includePolyglot || args.polyglotLangs),
+      polyglotLangs: args.polyglotLangs || null,
       includeReachability: args.includeReachability !== false,
       reachableOnly: typeof args.reachableOnly === 'boolean' ? args.reachableOnly : null,
       failOn: args.failOn || null,
@@ -397,6 +420,25 @@ async function handleToolCall(name, args = {}) {
     });
     const s = report.summary || {};
     const summaryText = `Container scan (${report.projectName}): dockerfiles=${s.dockerfiles || 0}, compose=${s.composeFiles || 0}, images=${s.imagesInspected || 0}, osPackages=${s.osPackages || 0}, findings=${s.totalFindings || 0}, health=${report.healthScore}/10, exitCode=${report.exitCode}`;
+    return {
+      content: [{ type: 'text', text: `${summaryText}\n\n${JSON.stringify(report, null, 2)}` }],
+      structuredContent: report
+    };
+  }
+
+  if (name === 'devcompass_polyglot') {
+    const report = await analyzeEcosystems(projectPath, {
+      langs: args.langs || null,
+      offline: Boolean(args.offline),
+      useCache: !args.noCache,
+      onlyDirect: Boolean(args.onlyDirect),
+      baseline: Boolean(args.baseline),
+      failOn: args.failOn || null,
+      failOnLicenses: Array.isArray(args.failOnLicenses) ? args.failOnLicenses : null,
+      failOnIncomplete: Boolean(args.failOnIncomplete)
+    });
+    const s = report.summary || {};
+    const summaryText = `Polyglot scan (${report.projectName}): ecosystems=${s.ecosystemsDetected || 0}, packages=${s.totalPackages || 0}, findings=${s.totalFindings || 0}, health=${report.healthScore}/10, exitCode=${report.exitCode}`;
     return {
       content: [{ type: 'text', text: `${summaryText}\n\n${JSON.stringify(report, null, 2)}` }],
       structuredContent: report

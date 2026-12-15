@@ -321,6 +321,30 @@ class IssueCollector {
     });
   }
 
+  addPolyglotIssues(polyglotData) {
+    if (!Array.isArray(polyglotData)) return;
+    polyglotData.forEach(item => {
+      if (!item || !item.name) return;
+      this.pending.push({
+        id: item.id,
+        ruleId: item.ruleId || 'polyglot-vuln',
+        name: item.name,
+        version: item.version || 'unknown',
+        type: item.type || 'security',
+        severity: item.severity || 'MEDIUM',
+        confidence: item.confidence || 'high',
+        advisoryIds: Array.isArray(item.advisoryIds) ? item.advisoryIds : [],
+        score: typeof item.score === 'number' ? item.score : 5,
+        message: item.message || 'Vulnerability detected',
+        risk: item.risk || 'Known vulnerability in ecosystem dependency',
+        fix: item.fix || 'Upgrade dependency to a patched version',
+        safeFix: false,
+        source: item.source || 'OSV',
+        metadata: { kind: 'ecosystem', ...(item.metadata || {}) }
+      });
+    });
+  }
+
   addEcosystemIssues(ecosystemData) {
     if (!Array.isArray(ecosystemData)) return;
     ecosystemData.forEach(alert => {
@@ -388,7 +412,9 @@ class IssueCollector {
         ? (entry.metadata?.ecosystem
           ? `container-os:${entry.metadata.ecosystem}:${entry.name}`
           : `container-cfg:${entry.id || `${entry.ruleId}:${entry.name}:${entry.version}`}`)
-        : entry.name;
+        : (entry.metadata?.kind === 'ecosystem'
+          ? `polyglot:${entry.metadata?.ecosystem || entry.metadata?.lang || 'eco'}:${entry.name}`
+          : entry.name);
       if (!groups.has(key)) {
         groups.set(key, { canonicalName: entry.name, entries: [] });
       }
@@ -453,6 +479,8 @@ class IssueCollector {
         bucket = entry.metadata?.ecosystem
           ? `container-os:${entry.metadata.ecosystem}`
           : `container-cfg:${entry.ruleId || 'container'}:${entry.id || entry.metadata?.line || entry.version}`;
+      } else if (entry.metadata?.kind === 'ecosystem') {
+        bucket = `polyglot:${entry.metadata?.ecosystem || 'eco'}:${entry.ruleId || 'polyglot-vuln'}`;
       } else if (entry.type === 'security' && NON_CVE_SECURITY_SOURCES.has(entry.source)) {
         bucket = `security:${entry.source}${entry.metadata?.signalType ? `:${entry.metadata.signalType}` : ''}`;
       } else if (entry.type === 'unused' && entry.source === 'UnusedCode') {
@@ -510,24 +538,32 @@ class IssueCollector {
 
     const sourceList = Array.from(sources);
     const advisoryIdList = Array.from(advisoryIds);
-    const message = entries.length > 1
-      ? `Security vulnerability detected (confirmed by ${sourceList.join(' + ')})`
-      : (best.message || 'Security vulnerability detected');
+    const isGenericVulnMsg = (msg) => !msg || /^Security vulnerability(?:\s+detected)?$/i.test(msg.trim()) || msg === 'No summary available';
+    const cveEntryWithScore = entries.find(e => e.metadata && e.metadata.cve && typeof e.score === 'number' && e.score > 0);
+    const cveEntryAny = cveEntryWithScore || entries.find(e => e.metadata && e.metadata.cve);
+    const descriptiveEntry = [
+      cveEntryAny,
+      best,
+      ...entries
+    ].find(e => e && !isGenericVulnMsg(e.message));
+    const message = descriptiveEntry
+      ? descriptiveEntry.message
+      : (entries.length > 1
+        ? `Security vulnerability detected (confirmed by ${sourceList.join(' + ')})`
+        : (best.message || 'Security vulnerability detected'));
 
     // `best` picks which entry decides severity, but when a CVE-sourced entry
     // ties (or loses) on severity rank against e.g. an npm-audit entry, `best`
     // could end up being the npm-audit one — which carries a flat placeholder
     // score (7) and no CVSS metadata, silently discarding the real computed
-    // CVSS score/advisory data. Surface the CVE entry's score/metadata
-    // whenever one exists in the group, independent of which entry "won".
-    const cveEntry = entries.find(e => e.metadata && e.metadata.cve && typeof e.score === 'number' && e.score > 0);
-
+    // CVSS score/advisory data. Surface the CVE entry's metadata whenever one
+    // exists, and prefer a real computed CVSS score when available.
     let risk = best.risk || `${best.severity} security vulnerability`;
     if (advisoryIdList.length > 1) {
       risk += ` (${advisoryIdList.length} advisories: ${advisoryIdList.slice(0, 5).join(', ')}${advisoryIdList.length > 5 ? ', ...' : ''})`;
     }
 
-    const mergedMetadata = { ...(cveEntry ? cveEntry.metadata : (best.metadata || {})) };
+    const mergedMetadata = { ...(cveEntryAny ? cveEntryAny.metadata : (best.metadata || {})) };
     const mergedSymbols = new Set(Array.isArray(mergedMetadata.vulnerableSymbols) ? mergedMetadata.vulnerableSymbols : []);
     const mergedPaths = new Set(Array.isArray(mergedMetadata.vulnerablePaths) ? mergedMetadata.vulnerablePaths : []);
     entries.forEach(e => {
@@ -544,7 +580,7 @@ class IssueCollector {
       severity: best.severity,
       confidence: this.highestConfidence(entries),
       advisoryIds: advisoryIdList,
-      score: cveEntry ? cveEntry.score : best.score,
+      score: cveEntryWithScore ? cveEntryWithScore.score : best.score,
       message,
       risk,
       fix: preferredFix,

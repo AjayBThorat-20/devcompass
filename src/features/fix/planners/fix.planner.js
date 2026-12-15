@@ -52,7 +52,7 @@ class FixPlanner {
   markTransitive(issues) {
     return issues.map(issue => {
       const updatable = issue.type === 'security' || issue.type === 'outdated';
-      if (!updatable || issue.metadata?.kind === 'container' || this.isDirect(issue)) return issue;
+      if (!updatable || issue.metadata?.kind === 'container' || issue.metadata?.kind === 'ecosystem' || this.isDirect(issue)) return issue;
       return { ...issue, safeFix: false, metadata: { ...(issue.metadata || {}), transitive: true } };
     });
   }
@@ -128,7 +128,7 @@ class FixPlanner {
       if (issue.metadata?.fallbackHeuristic && !this.allowFallbackRemovals) return 'review';
       return 'remove';
     }
-    if (issue.metadata?.kind === 'container') {
+    if (issue.metadata?.kind === 'container' || issue.metadata?.kind === 'ecosystem') {
       return 'review';
     }
     if (issue.type === 'security' || issue.type === 'outdated') {
@@ -253,4 +253,4 @@ function collapseUpdates(actions) {
     });
 }
 
-module.exports = { FixPlanner, createFixPlan, selectActions };
+module.exports = { FixPlanner, createFixPlan, selectActions, collapseUpdates };

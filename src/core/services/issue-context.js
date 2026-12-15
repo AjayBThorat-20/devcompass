@@ -48,6 +48,9 @@ function enrichIssuesWithGraphContext(issues, { graph = null, packageJson = {} }
   }
 
   return issues.map(issue => {
+    if (issue.metadata?.kind === 'container' || issue.metadata?.kind === 'ecosystem') {
+      return issue;
+    }
     const matchedNodes = [];
     if (usableGraph) {
       if (issue.version && issue.version !== 'unknown') {

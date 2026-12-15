@@ -63,7 +63,7 @@
       "type": "object",
       "description": "Turn individual checks on or off. ecosystem and predictive are off by default (they call GitHub's API); the rest are on.",
       "propertyNames": {
-        "enum": ["cve", "license", "quality", "security-local", "security", "outdated", "unused", "unused-code", "container", "ecosystem", "predictive"]
+        "enum": ["cve", "license", "quality", "security-local", "security", "outdated", "unused", "unused-code", "container", "polyglot", "ecosystem", "predictive"]
       },
       "additionalProperties": {
         "type": "object",

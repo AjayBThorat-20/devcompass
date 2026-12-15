@@ -58,7 +58,8 @@ const RULE_DESCRIPTIONS = {
   'container-compose-privileged': { name: 'Privileged Compose container', text: 'Compose service enables privileged: true.' },
   'container-compose-docker-sock': { name: 'Compose mounts Docker socket', text: 'Compose service bind-mounts /var/run/docker.sock.' },
   'container-compose-host-namespace': { name: 'Compose uses host namespace', text: 'Compose service shares host network, PID, IPC, or user namespace.' },
-  'container-compose-capabilities': { name: 'Compose grants broad Linux capabilities', text: 'Compose service adds dangerous capabilities such as ALL or SYS_ADMIN.' }
+  'container-compose-capabilities': { name: 'Compose grants broad Linux capabilities', text: 'Compose service adds dangerous capabilities such as ALL or SYS_ADMIN.' },
+  'polyglot-vuln': { name: 'Multi-language ecosystem vulnerability', text: 'A Python, Go, Rust, or Java package in your dependency tree has a known OSV advisory.' }
 };
 
 const SEVERITY_TO_LEVEL = { CRITICAL: 'error', HIGH: 'error', MEDIUM: 'warning', LOW: 'note' };
@@ -181,6 +182,10 @@ function createLocationResolver(projectPath) {
       }
       return { artifactLocation: { uri } };
     }
+    if (issue.metadata?.kind === 'ecosystem' && issue.metadata?.sourceFile) {
+      const uri = String(issue.metadata.sourceFile).replace(/\\/g, '/');
+      return { artifactLocation: { uri }, region: { startLine: Math.max(1, issue.metadata.line || 1) } };
+    }
 
     const name = issue.name || 'unknown';
     const version = issue.version || 'unknown';
@@ -235,6 +240,7 @@ function buildRules(issues) {
     defaultConfiguration: { level: SEVERITY_TO_LEVEL[maxSeverity] || 'warning' },
     properties: {
       tags: rule.id === 'vuln'
+        || rule.id === 'polyglot-vuln'
         || rule.id === 'typosquat'
         || rule.id === 'suspicious-script'
         || rule.id === 'unpinned-source'

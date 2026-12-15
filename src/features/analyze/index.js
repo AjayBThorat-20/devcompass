@@ -14,6 +14,7 @@ const { collectCVEData } = require('./collectors/cve.collector');
 const { resolveInstalledVersions } = require('../alerts/version-resolver.service');
 const { loadDependencyGraph, listInstallScripts } = require('../../core/graph');
 const { loadWorkspacePackages, mergeRootAndWorkspaceDeps } = require('../../core/graph/workspaces');
+const { detectEcosystems } = require('../ecosystems/registry');
 const { loadProjectConfig, applyIgnores, matchesIgnoreEntry, isIgnoreExpired } = require('../../core/config/project-config');
 const {
   DEFAULT_INCREMENTAL_TTL_SECONDS,
@@ -84,6 +85,9 @@ async function runAnalyze(options = {}) {
     containerImage = null,
     containerTarball = null,
     dockerfile = null,
+    // Also scan detected Python, Go, Rust, and Java ecosystems (--polyglot / --langs)
+    includePolyglot = false,
+    polyglotLangs = null,
     summaryFile = null
   } = options;
 
@@ -92,14 +96,28 @@ async function runAnalyze(options = {}) {
 
   try {
     const packageJsonPath = path.join(projectPath, 'package.json');
+    let hasPackageJson = true;
+    let packageJson = null;
 
     if (!fs.existsSync(packageJsonPath)) {
-      throw new Error('No package.json found in project directory');
-    }
-
-    const packageJson = fileCache.readJSON(packageJsonPath);
-    if (!packageJson || typeof packageJson !== 'object' || Array.isArray(packageJson)) {
-      throw new Error('package.json must contain a JSON object');
+      const detectedPoly = fs.existsSync(projectPath)
+        ? detectEcosystems(projectPath, { langs: polyglotLangs })
+        : [];
+      if (detectedPoly.length === 0) {
+        throw new Error('No package.json found in project directory');
+      }
+      hasPackageJson = false;
+      const firstParsed = detectedPoly[0].adapter.parse(projectPath, detectedPoly[0].files);
+      packageJson = {
+        name: firstParsed.projectName || path.basename(projectPath),
+        version: firstParsed.projectVersion || '1.0.0',
+        dependencies: {}
+      };
+    } else {
+      packageJson = fileCache.readJSON(packageJsonPath);
+      if (!packageJson || typeof packageJson !== 'object' || Array.isArray(packageJson)) {
+        throw new Error('package.json must contain a JSON object');
+      }
     }
     const quiet = silent || mode === 'silent';
 
@@ -141,37 +159,55 @@ async function runAnalyze(options = {}) {
     // collectors. It reports `incomplete` for pnpm/yarn/bun (and a missing or
     // lockfileVersion 1 lockfile); collectors then fall back to their
     // direct-dependency behavior instead of reporting nothing.
-    const workspacePackages = loadWorkspacePackages(projectPath, packageJson);
-    const collectorPackageJson = mergeRootAndWorkspaceDeps(packageJson, workspacePackages);
+    const workspacePackages = hasPackageJson ? loadWorkspacePackages(projectPath, packageJson) : [];
+    const collectorPackageJson = hasPackageJson ? mergeRootAndWorkspaceDeps(packageJson, workspacePackages) : packageJson;
+    const effectiveIncludePolyglot = Boolean(includePolyglot || polyglotLangs || !hasPackageJson);
+    const effectiveIncludeReachability = hasPackageJson && includeReachability !== false;
 
     const astCache = createAstProjectCache(projectPath, { useCache: !noCache });
     const prevInc = effectiveIncremental ? loadIncrementalState(projectPath) : null;
-    const lockSig = effectiveIncremental
+    const lockSig = effectiveIncremental && hasPackageJson
       ? computeLockfileAndManifestSignature(projectPath, collectorPackageJson, workspacePackages)
       : null;
 
     let graph = null;
     let graphReused = false;
-    try {
-      if (
-        effectiveIncremental
-        && prevInc?.graph
-        && prevInc.lockfileHash === lockSig.lockfileHash
-        && prevInc.manifestHash === lockSig.manifestHash
-      ) {
-        graph = hydrateCachedGraph(prevInc.graph);
-        if (graph) graphReused = true;
+    if (hasPackageJson) {
+      try {
+        if (
+          effectiveIncremental
+          && prevInc?.graph
+          && prevInc.lockfileHash === lockSig.lockfileHash
+          && prevInc.manifestHash === lockSig.manifestHash
+        ) {
+          graph = hydrateCachedGraph(prevInc.graph);
+          if (graph) graphReused = true;
+        }
+        if (!graph) {
+          graph = await loadDependencyGraph(projectPath);
+        }
+        if (graph.incomplete) logger.debug(`Dependency graph unavailable: ${graph.incompleteReason}`);
+      } catch (error) {
+        logger.debug('Dependency graph failed to build:', error.message);
       }
-      if (!graph) {
-        graph = await loadDependencyGraph(projectPath);
-      }
-      if (graph.incomplete) logger.debug(`Dependency graph unavailable: ${graph.incompleteReason}`);
-    } catch (error) {
-      logger.debug('Dependency graph failed to build:', error.message);
     }
 
-    const wantedCollectors = resolveEnabledCollectors({ checksConfig: projectConfig.checks, includeEcosystem: wantsEcosystem, includeUnusedCode, includeContainer });
-    const activeCollectors = resolveEnabledCollectors({ checksConfig: projectConfig.checks, includeEcosystem: wantsEcosystem, includeUnusedCode, includeContainer, offline });
+    const polyOnlyFilter = list => (hasPackageJson ? list : list.filter(c => c.id === 'polyglot' || c.id === 'container'));
+    const wantedCollectors = polyOnlyFilter(resolveEnabledCollectors({
+      checksConfig: projectConfig.checks,
+      includeEcosystem: wantsEcosystem,
+      includeUnusedCode,
+      includeContainer,
+      includePolyglot: effectiveIncludePolyglot
+    }));
+    const activeCollectors = polyOnlyFilter(resolveEnabledCollectors({
+      checksConfig: projectConfig.checks,
+      includeEcosystem: wantsEcosystem,
+      includeUnusedCode,
+      includeContainer,
+      includePolyglot: effectiveIncludePolyglot,
+      offline
+    }));
     const unusedDepsActive = activeCollectors.some(c => c.id === 'unused');
     const ctx = {
       projectPath,
@@ -183,7 +219,8 @@ async function runAnalyze(options = {}) {
       astCache,
       containerImage,
       containerTarball,
-      dockerfile
+      dockerfile,
+      polyglotLangs
     };
     const skippedOffline = wantedCollectors.filter(c => !activeCollectors.includes(c)).map(c => c.id);
     if (skippedOffline.length > 0 && !quiet) {
@@ -207,6 +244,8 @@ async function runAnalyze(options = {}) {
       containerImage,
       containerTarball,
       dockerfile,
+      includePolyglot: effectiveIncludePolyglot,
+      polyglotLangs,
       unusedDepsActive,
       prevInc,
       lockSig
@@ -227,15 +266,28 @@ async function runAnalyze(options = {}) {
     ];
     const containerSummary = containerFindingsArr?.containerSummary || null;
 
-    const directDependencies = new Set(Object.keys({ ...collectorPackageJson.dependencies, ...collectorPackageJson.devDependencies, ...collectorPackageJson.optionalDependencies }));
-    const directPackageIds = graph && !graph.incomplete
-      ? new Set(Array.from(graph.nodes.values()).filter(node => node.direct).map(node => node.id))
+    const polyglotFindingsArr = resultById.polyglot?.findings;
+    const polyglotPackages = Array.isArray(polyglotFindingsArr?.ecosystemPackages) ? polyglotFindingsArr.ecosystemPackages : [];
+    const polyglotSummary = polyglotFindingsArr?.polyglotSummary || null;
+    const bomExtraPackages = [...containerPackages, ...polyglotPackages];
+
+    const directDependencies = new Set([
+      ...Object.keys({ ...collectorPackageJson.dependencies, ...collectorPackageJson.devDependencies, ...collectorPackageJson.optionalDependencies }),
+      ...polyglotPackages.filter(p => p.direct).map(p => p.name)
+    ]);
+    const directPackageIds = (graph && !graph.incomplete) || polyglotPackages.length > 0
+      ? new Set([
+        ...(graph && !graph.incomplete ? Array.from(graph.nodes.values()).filter(node => node.direct).map(node => node.id) : []),
+        ...polyglotPackages.filter(p => p.direct).map(p => p.id)
+      ])
       : null;
 
     // Show the version that is actually installed, never an advisory's
     // vulnerable range, for findings whose collector didn't report one.
     // node_modules first, then the lockfile — CI often runs before `npm ci`.
-    const installed = await resolveInstalledVersions(projectPath, Object.fromEntries(collector.getPendingNames().map(n => [n, ''])));
+    const installed = hasPackageJson
+      ? await resolveInstalledVersions(projectPath, Object.fromEntries(collector.getPendingNames().map(n => [n, ''])))
+      : {};
     collector.setInstalledVersions({
       ...graphFallbackVersions(graph),
       ...topLevelVersions(graph),
@@ -251,7 +303,7 @@ async function runAnalyze(options = {}) {
     let reachabilityReused = false;
     const reachByIssueId = {};
     const securitySig = buildSecurityIssuesSignature(allIssues);
-    if (includeReachability !== false) {
+    if (effectiveIncludeReachability) {
       try {
         if (
           effectiveIncremental
@@ -319,10 +371,11 @@ async function runAnalyze(options = {}) {
     }
 
     const healthScore = HealthCalculator.calculate(allIssues);
-    const totalDependencies = Object.keys({
+    const jsDepCount = Object.keys({
       ...(collectorPackageJson.dependencies || {}),
       ...(collectorPackageJson.devDependencies || {})
     }).length;
+    const totalDependencies = hasPackageJson ? (jsDepCount + polyglotPackages.length) : polyglotPackages.length;
 
     // One generic "scan incomplete" announcement per collector, driven by
     // its own incompleteMessage. Never treat a rejected/failed collector as complete.
@@ -379,6 +432,7 @@ async function runAnalyze(options = {}) {
       ignoredCount: ignoredIssues.length,
       ...(expiringIgnores.length > 0 ? { expiringIgnoresCount: expiringIgnores.length } : {}),
       ...(containerSummary ? { container: containerSummary } : {}),
+      ...(polyglotSummary ? { polyglot: polyglotSummary } : {}),
       skippedChecks: skippedOffline
     };
 
@@ -473,9 +527,9 @@ async function runAnalyze(options = {}) {
       } else if (outputFormat === 'markdown') {
         renderMarkdownOutput(allIssues, metadata);
       } else if (outputFormat === 'cyclonedx' || outputFormat === 'sbom') {
-        renderCycloneDxOutput(allIssues, metadata, { graph, packageJson: collectorPackageJson, ignoredFindings: ignoredIssues, extraPackages: containerPackages });
+        renderCycloneDxOutput(allIssues, metadata, { graph, packageJson: collectorPackageJson, ignoredFindings: ignoredIssues, extraPackages: bomExtraPackages });
       } else if (outputFormat === 'spdx') {
-        renderSpdxOutput(allIssues, metadata, { graph, packageJson: collectorPackageJson, extraPackages: containerPackages });
+        renderSpdxOutput(allIssues, metadata, { graph, packageJson: collectorPackageJson, extraPackages: bomExtraPackages });
       } else if (mode === 'deep') {
         renderDeepOutput(allIssues, metadata);
       } else {
@@ -662,6 +716,8 @@ async function executeCollectors({
   containerImage = null,
   containerTarball = null,
   dockerfile = null,
+  includePolyglot = false,
+  polyglotLangs = null,
   unusedDepsActive,
   prevInc,
   lockSig
@@ -693,7 +749,9 @@ async function executeCollectors({
     includeContainer: Boolean(includeContainer),
     containerImage: containerImage || null,
     containerTarball: containerTarball || null,
-    dockerfile: dockerfile || null
+    dockerfile: dockerfile || null,
+    includePolyglot: Boolean(includePolyglot),
+    polyglotLangs: polyglotLangs || null
   });
 
   const depsChanged = !prevInc || prevInc.depsHash !== lockSig.depsHash;

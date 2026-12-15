@@ -34,6 +34,8 @@ module.exports = function registerAnalyzeCommand(program) {
     .option('--container', 'Also scan Dockerfiles, Compose files, container image archives, and OS package CVEs')
     .option('--image <ref>', 'Inspect a local Docker/Podman image reference alongside project dependencies (implies --container)')
     .option('--container-tarball <file>', 'Inspect a Docker/OCI image tarball alongside project dependencies (implies --container)')
+    .option('--polyglot', 'Also scan Python, Go, Rust, and Java dependencies alongside npm/pnpm/yarn/bun')
+    .option('--langs <list>', 'Filter multi-language ecosystems (e.g. python,go,rust,java — implies --polyglot)')
     .option('--offline', 'Skip every check that needs the network')
     .option('--silent', 'Silent mode - no output')
     .option('--no-history', 'Skip saving snapshot to history database')
@@ -99,6 +101,8 @@ module.exports = function registerAnalyzeCommand(program) {
           includeContainer: !!(options.container || options.image || options.containerTarball),
           containerImage: options.image || null,
           containerTarball: options.containerTarball || null,
+          includePolyglot: !!(options.polyglot || options.langs),
+          polyglotLangs: options.langs || null,
           offline: !!options.offline,
           summaryFile: options.summaryFile || null
         });

@@ -13,14 +13,50 @@ module.exports = function registerWhyCommand(program) {
     .command('why <package>')
     .description('Show how a package got into the dependency tree')
     .option('-p, --path <path>', 'Project path', process.cwd())
+    .option('--lang <lang>', 'Inspect a multi-language ecosystem (python, go, rust, java)')
     .option('--reach', 'Include source-code import paths and function call sites')
     .action(async (packageName, options) => {
       const projectPath = options.path;
       try {
         const { loadDependencyGraph } = require('../../core/graph');
         const { why } = require('../../core/graph/why');
+        const { whyEcosystem } = require('../../features/ecosystems');
 
-        const graph = await loadDependencyGraph(projectPath);
+        if (options.lang) {
+          const ecoMatches = whyEcosystem(projectPath, packageName, { langs: options.lang });
+          if (ecoMatches.length === 0) {
+            console.log(chalk.yellow(`\n"${packageName}" was not found in detected ${options.lang} manifests/lockfiles.\n`));
+            return;
+          }
+          console.log('');
+          for (const entry of ecoMatches) {
+            console.log(chalk.bold.cyan(`${entry.node.id} [${entry.ecosystem}] (${entry.paths.length} path${entry.paths.length === 1 ? '' : 's'})`) + (entry.node.direct ? chalk.gray('  [direct dependency]') : ''));
+            entry.paths.forEach(trail => {
+              console.log(`  ${[entry.projectName || path.basename(projectPath), ...trail.slice(1)].join(chalk.gray(' → '))}`);
+            });
+            console.log('');
+          }
+          return;
+        }
+
+        const hasPackageJson = fs.existsSync(path.join(projectPath, 'package.json'));
+        const graph = hasPackageJson ? await loadDependencyGraph(projectPath) : { incomplete: true, incompleteReason: 'No package.json' };
+        const results = graph.incomplete ? [] : why(graph, packageName);
+
+        if (results.length === 0) {
+          const ecoMatches = whyEcosystem(projectPath, packageName);
+          if (ecoMatches.length > 0) {
+            console.log('');
+            for (const entry of ecoMatches) {
+              console.log(chalk.bold.cyan(`${entry.node.id} [${entry.ecosystem}] (${entry.paths.length} path${entry.paths.length === 1 ? '' : 's'})`) + (entry.node.direct ? chalk.gray('  [direct dependency]') : ''));
+              entry.paths.forEach(trail => {
+                console.log(`  ${[entry.projectName || path.basename(projectPath), ...trail.slice(1)].join(chalk.gray(' → '))}`);
+              });
+              console.log('');
+            }
+            return;
+          }
+        }
 
         if (graph.incomplete) {
           console.error(chalk.yellow(`\n⚠️  ${graph.incompleteReason}\n`));
@@ -28,7 +64,6 @@ module.exports = function registerWhyCommand(program) {
           return;
         }
 
-        const results = why(graph, packageName);
         if (results.length === 0) {
           console.log(chalk.yellow(`\n"${packageName}" isn't in the installed dependency tree.\n`));
           return;

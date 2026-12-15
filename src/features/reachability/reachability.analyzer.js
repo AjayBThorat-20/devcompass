@@ -707,6 +707,7 @@ function enrichIssuesWithReachability(issues, {
   if (Array.isArray(issues)) {
     for (const issue of issues) {
       if (!issue || issue.type !== 'security') continue;
+      if (issue.metadata?.kind === 'container' || issue.metadata?.kind === 'ecosystem') continue;
       // Malicious preinstall / registry metadata rules without code import dependency
       const skipCodeReachability = new Set(['typosquat', 'suspicious-script', 'hallucinated-package', 'dependency-confusion', 'unpinned-source', 'provenance-downgrade', 'provenance-mismatch']);
       if (skipCodeReachability.has(issue.ruleId)) continue;

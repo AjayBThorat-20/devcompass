@@ -40,9 +40,15 @@ inputs:
   container-tarball:
     description: Path to Docker/OCI image tarball to inspect (implies container scan)
     default: ''
+  polyglot:
+    description: Also scan Python, Go, Rust, and Java ecosystems alongside JS/TS
+    default: 'false'
+  langs:
+    description: Comma-separated language filter for polyglot scanning (e.g. python,go,rust,java)
+    default: ''
   version:
-    description: DevCompass npm version or dist-tag to run (e.g. 5, 5.0.0, latest)
-    default: '5'
+    description: DevCompass npm version or dist-tag to run (e.g. 6, 6.0.0, latest)
+    default: '6'
   sarif:
     description: Upload results to GitHub code scanning
     default: 'true'
@@ -67,6 +73,8 @@ runs:
         INPUT_CONTAINER: ${{ inputs.container }}
         INPUT_IMAGE: ${{ inputs.image }}
         INPUT_CONTAINER_TARBALL: ${{ inputs.container-tarball }}
+        INPUT_POLYGLOT: ${{ inputs.polyglot }}
+        INPUT_LANGS: ${{ inputs.langs }}
         INPUT_VERSION: ${{ inputs.version }}
         INPUT_PR_COMMENT: ${{ inputs.pr-comment }}
       run: |
@@ -101,6 +109,12 @@ runs:
         fi
         if [ -n "$INPUT_CONTAINER_TARBALL" ]; then
           COMMON_ARGS+=(--container-tarball "$INPUT_CONTAINER_TARBALL")
+        fi
+        if [ "$INPUT_POLYGLOT" = "true" ]; then
+          COMMON_ARGS+=(--polyglot)
+        fi
+        if [ -n "$INPUT_LANGS" ]; then
+          COMMON_ARGS+=(--langs "$INPUT_LANGS")
         fi
         DC_TOOL_DIR="${RUNNER_TEMP:-/tmp}/devcompass-cli"
         npm install --no-save --silent --no-audit --no-fund --prefix "$DC_TOOL_DIR" "devcompass@${INPUT_VERSION}" >/dev/null

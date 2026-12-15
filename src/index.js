@@ -19,12 +19,22 @@ const { createMcpServer } = require('./features/mcp/server');
 const { analyzeUnusedCode } = require('./features/unused');
 const { analyzeReachability, buildSourceImportGraph } = require('./features/reachability');
 const { analyzeContainer } = require('./features/container');
+const {
+  analyzeEcosystems,
+  whyEcosystem,
+  registerEcosystemAdapter,
+  listEcosystemAdapters
+} = require('./features/ecosystems');
 
 module.exports = {
   analyze: runAnalyze,
   analyzeUnusedCode,
   analyzeReachability,
   analyzeContainer,
+  analyzeEcosystems,
+  whyEcosystem,
+  registerEcosystemAdapter,
+  listEcosystemAdapters,
   buildSourceImportGraph,
   checkPackage,
   checkPackages,

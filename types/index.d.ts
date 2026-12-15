@@ -40,6 +40,8 @@ export interface AnalyzeOptions {
   containerImage?: string | null;
   containerTarball?: string | null;
   dockerfile?: string | null;
+  includePolyglot?: boolean;
+  polyglotLangs?: string | string[] | null;
   includeReachability?: boolean;
   offline?: boolean;
   failOn?: FailOnLevel | null;
@@ -87,6 +89,12 @@ export interface AnalyzeMetadata {
     osPackages: number;
     bundledNpmPackages: number;
     vulnerablePackages: number;
+    totalFindings: number;
+    knownExploited: number;
+  };
+  polyglot?: {
+    ecosystemsDetected: number;
+    totalPackages: number;
     totalFindings: number;
     knownExploited: number;
   };
@@ -502,6 +510,33 @@ export function analyzeContainer(
     failOnIncomplete?: boolean;
   }
 ): Promise<Record<string, unknown>>;
+export function analyzeEcosystems(
+  projectPath?: string,
+  options?: {
+    langs?: string | string[] | null;
+    offline?: boolean;
+    useCache?: boolean;
+    noCache?: boolean;
+    failOn?: FailOnLevel | null;
+    failOnLicenses?: string[] | null;
+    onlyDirect?: boolean;
+    failOnIncomplete?: boolean;
+    baseline?: boolean;
+  }
+): Promise<Record<string, unknown>>;
+export function whyEcosystem(
+  projectPath: string,
+  packageName: string,
+  options?: { langs?: string | string[] | null }
+): Array<Record<string, unknown>>;
+export function registerEcosystemAdapter(adapter: {
+  id: string;
+  lang: string;
+  osvEcosystem: string;
+  detect(projectPath: string): string[];
+  parse(projectPath: string, files: string[]): Record<string, unknown>;
+}): unknown;
+export function listEcosystemAdapters(): Array<Record<string, unknown>>;
 export function buildSourceImportGraph(
   projectPath: string,
   options?: { production?: boolean; ignoreTests?: boolean; useCache?: boolean }
