@@ -7,6 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Versions before 4.0.0: see [docs/archive/CHANGELOG-1.x-3.x.md](docs/archive/CHANGELOG-1.x-3.x.md).
 
+## [6.0.0] - 2026-12-15
+
+### Added
+
+- **Extensible Multi-Language Ecosystem Platform (`devcompass polyglot [target]` / aliases `lang`, `ecosystems`, `src/features/ecosystems/`)**:
+  - **Custom Adapter Registry (`src/features/ecosystems/registry.js`)**: standardizes `detect(projectPath)` and `parse(projectPath)` across built-in adapters and third-party/custom adapters via `registerEcosystemAdapter(adapter)` / `listEcosystemAdapters()`.
+  - **Python (`python.adapter.js` — OSV `PyPI`, `pkg:pypi/...`)**: parses `poetry.lock`, `uv.lock`, `Pipfile.lock`, recursive `requirements*.txt` (`-r` includes + line numbers), `pyproject.toml` (`[project]` + `[tool.poetry]`), PEP 503 name normalization, and local `.venv`/`venv` `*.dist-info/METADATA` licenses.
+  - **Go (`go.adapter.js` — OSV `Go`, `pkg:golang/...`)**: parses `go.mod` (`// indirect`, `replace` upstream fork & local `./path` exclusions), `go.sum`, and `go.work` multi-module workspaces.
+  - **Rust (`rust.adapter.js` — OSV `crates.io`, `pkg:cargo/...`)**: builds full transitive crate graphs from `Cargo.lock` v1–v4 and `Cargo.toml` workspaces (`workspace.dependencies` / `dev-dependencies`), falling back safely with `incomplete: true` when `Cargo.lock` is missing.
+  - **Java (`java.adapter.js` — OSV `Maven`, `pkg:maven/...`)**: parses multi-module `pom.xml` (`${...}` property interpolation + `<dependencyManagement>` + `<scope>test</scope>`), `gradle.lockfile`, `build.gradle`/`build.gradle.kts`, and `gradle/libs.versions.toml` catalogs.
+  - **Polyglot Orchestration & `why` Path Tracing (`src/features/ecosystems/index.js`, `src/cli/commands/why.cmd.js`)**: batch-queries OSV per ecosystem via SQLite `cacheManager.getMany`/`setMany`, enriches CVEs with CISA KEV + FIRST EPSS + ecosystem-specific remediation hints, traces multi-language dependency chains via `whyEcosystem()` (`devcompass why <pkg> [--lang ...]`), evaluates policy gates & `.devcompass-baseline.json`, and exports SARIF 2.1.0, CycloneDX 1.5 (`type: 'library'` + language/ecosystem PURLs), SPDX 2.3, JSON, and Markdown.
+- **Unified `analyze`, `FixPlanner`, Reachability Guard, MCP, Action & Public API**:
+  - Added opt-in `polyglot` collector (`src/features/analyze/collectors/polyglot.collector.js`, `analyze --polyglot`, `--langs <list>`, `checks.polyglot`), plus automatic non-JS fallback in `runAnalyze()` when `package.json` is absent and Python/Go/Rust/Java manifests exist (leaving missing/empty dirs throwing `'No package.json found in project directory'`).
+  - Isolated polyglot keys in `IssueCollector` (`addPolyglotIssues`), guarded `metadata.kind === 'ecosystem'` as manual `'review'` in `FixPlanner` (and preserved `direct`/`via` context in `issue-context.js` and `reachability.analyzer.js` so `--reachable-only` never misclassifies polyglot CVEs as unimported JS packages).
+  - Added 9th MCP tool `devcompass_polyglot` (+ `includePolyglot`/`polyglotLangs` on `devcompass_analyze`), added `polyglot`/`langs` inputs & bumped `action.yml` default major version to `6`, added `"polyglot"` to `schema/config-v1.json`, bumped version to `6.0.0`, and exported `analyzeEcosystems`, `whyEcosystem`, `registerEcosystemAdapter`, and `listEcosystemAdapters` in `src/index.js` + `types/index.d.ts`.
+
+### Fixed
+
+- **TypeScript Path Aliases, Next.js App Router & Knip `--production` Accuracy**: added `loadTsPathResolver` (`tsconfig.json`/`tsconfig.app.json`/`tsconfig.base.json`/`jsconfig.json` `paths` + `baseUrl` with JSONC `extends` support and AST cache invalidation), Next.js App/Pages Router entries + `'use server'` Server Action entrypoints across `src/features/unused/ast-code.scanner.js` and `src/features/reachability/source-graph.builder.js`; updated `buildEffectiveKnipConfig(..., { production })` in `knip.runner.js` to append Knip `!` production markers so `--production` never marks imported production dependencies unused, and ignored `postcss-load-config` JSDoc type imports in `data/knip-config.json`.
+- **Streaming Large-Tarball Source Inspection, OSV+NpmAudit Messages & Fix/Graph Polish**: added streaming tar entry extraction (`extractTarballEntriesAsync` / `scanTarballBufferAsync` in `src/features/security/source-scanner.js` and wired into `preinstall.checker.js` with 30s download timeout) so >16 MB packages like `next` no longer fail with `Cannot create a Buffer larger than 16777216 bytes`; preserved descriptive OSV advisory summaries and metadata during `OSV+NpmAudit` merges in `IssueCollector`; deduplicated multi-version transitive `"overrides"` hints in `preview.renderer.js`; raised `npm audit --json` timeout (`60s`); and displayed clean resolved paths for external `graph -o` destinations outside project root.
+
+### Verified
+
+- Added `test/unit/step28-v600-polyglot.test.js` and `test/unit/step29-v600-realworld-fixes.test.js`, extended `scripts/benchmark.js` (`detect+parseEcosystems(400 Py/Rs/Go)`: `5.47 ms` on Node `v24.23.0` `linux-x64`), and updated `step20`, `step22`, and `test/integration/aggressive-suite.js` (`462` unit tests across `25` suites with `90.03%` line coverage, `26` aggressive checks, and `258` JS / `10` JSON lint checks).
+
 ## [5.6.0] - 2026-12-14
 
 ### Added

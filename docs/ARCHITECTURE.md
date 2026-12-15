@@ -21,8 +21,8 @@ bin/devcompass.js  →  src/cli/commands/*.cmd.js  →  src/features/<name>/  �
 - **`src/cli/commands/*.cmd.js`** — thin commander.js wiring only. Each file
   exports `function registerXCommand(program) { ... }`. Feature modules are
   `require`d *inside* the `.action()` handler (not at file top), so command
-  registration stays cheap even though there are 20 commands.
-- **`src/features/<name>/`** — one directory per feature (`analyze`, `container`, `preinstall`,
+  registration stays cheap even though there are 21 commands.
+- **`src/features/<name>/`** — one directory per feature (`analyze`, `container`, `ecosystems`, `preinstall`,
   `reachability`, `unused`, `mcp`, `fix`, `cve`, `history`, `graph`, `ai`, `config`,
   `backup`, `clean`, `security`, `quality`, `alerts`). This is where the actual logic lives. A `.cmd.js` file
   only ever imports its feature's `index.js` (or `<name>.command.js`) — never
@@ -82,8 +82,9 @@ src/features/<name>/
   *.database.js                  better-sqlite3 schema + queries (singleton), where applicable
   *-loader.js / *-saver.js / *.service.js   business logic on top of the DB
   collectors/ | renderers/       analyze-specific: data gathering vs. output formatting (console/json/sarif/markdown/cyclonedx/sbom/spdx)
-  mcp/                           stdio JSON-RPC 2.0 MCP server (`server.js`) and 8 tool/resource handlers (`tools.js`)
+  mcp/                           stdio JSON-RPC 2.0 MCP server (`server.js`) and 9 tool/resource handlers (`tools.js`)
   container/                     Dockerfile/Compose auditor (`dockerfile.scanner.js`), OS distro/APK/DPKG parser (`os-packages.parser.js`), streaming tar/OCI/rootfs inspector (`image.tar.js`), & OS CVE + BOM orchestrator (`index.js`)
+  ecosystems/                    extensible multi-language registry (`registry.js`), zero-dep adapters (`adapters/{python,go,rust,java}.adapter.js`), & polyglot OSV + BOM/why orchestrator (`index.js`)
   preinstall/                    pre-install package protection (`preinstall.checker.js`, `package-spec.js`, `index.js`)
   reachability/                  AST source import graph & vulnerable-function call tracer (`source-graph.builder.js`, `vulnerable-symbols.js`, `reachability.analyzer.js`, `renderers.js`)
   unused/                        complete unused code scanner (`ast-code.scanner.js` oxc AST + `knip.runner.js` + `unused.analyzer.js` + `renderers.js`)
@@ -116,7 +117,7 @@ end to end:
    - `ecosystem.collector.js` and `predictive.collector.js` call GitHub's API
      and are skipped unless opted into (`includeEcosystem` option); `unused-code.collector.js`
      runs full dead-file/export/function/type scanning when `includeUnusedCode` (`--unused-code`)
-     or `checks["unused-code"].enabled` is set; `container.collector.js` runs Dockerfile/Compose/image & OS CVE checks when `includeContainer` (`--container`, `--image`, `--container-tarball`) or `checks.container.enabled` is set.
+     or `checks["unused-code"].enabled` is set; `container.collector.js` runs Dockerfile/Compose/image & OS CVE checks when `includeContainer` (`--container`, `--image`, `--container-tarball`) or `checks.container.enabled` is set; `polyglot.collector.js` runs multi-language Python/Go/Rust/Java/custom checks when `--polyglot`, `--langs`, `checks.polyglot.enabled`, or non-JS repos without `package.json` are scanned.
 3. Feed every collector's output into `core/services/issue-collector.js`
    (`collector.addCVEIssues(...)`, etc.) — this is the normalization point:
    it dedupes findings per package (`mergeByPackage`), picks the
@@ -357,7 +358,7 @@ mode, which printed "not yet available" and has been removed along with
 4. Add `src/cli/commands/<name>.cmd.js`: `program.command(...)`, lazy-require
    the feature inside `.action()`, use the `parseIntOption` wrapper for any
    numeric flags.
-5. Register it in `bin/devcompass.js` alongside the other 19
+5. Register it in `bin/devcompass.js` alongside the other 20
    `require('../src/cli/commands/...')(program)` calls.
 6. Add a `test/unit/<behavior>.test.js` for the non-obvious logic, and update
    the README command reference + CHANGELOG for user-facing behavior (per the

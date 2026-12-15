@@ -49,6 +49,7 @@ require('../src/cli/commands/ai.cmd')(program);
 require('../src/cli/commands/config.cmd')(program);
 require('../src/cli/commands/clean.cmd')(program);
 require('../src/cli/commands/container.cmd')(program);
+require('../src/cli/commands/polyglot.cmd')(program);
 
 const cliArgs = process.argv.slice(2);
 const isDefaultAnalyze = cliArgs.length === 0 || (cliArgs.length === 1 && cliArgs[0] === '--verbose');
