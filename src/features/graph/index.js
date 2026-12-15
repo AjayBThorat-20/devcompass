@@ -120,7 +120,7 @@ async function graphCommand(options = {}) {
     const result = await exporter.export(outputPath);
 
     if (result.success) {
-      exportSpinner.succeed(`Graph exported: ${chalk.cyan(outputManager.getRelativePath(result.path))}`);
+      exportSpinner.succeed(`Graph exported: ${chalk.cyan(formatDisplayPath(outputManager, result.path))}`);
       const resolvedOut = path.resolve(result.path);
       const baseDir = path.resolve(outputManager.baseDir);
       if (resolvedOut === baseDir || resolvedOut.startsWith(baseDir + path.sep)) printGitignoreTipIfNeeded(projectPath);
@@ -151,6 +151,12 @@ async function graphCommand(options = {}) {
   }
 }
 
+function formatDisplayPath(outputManager, targetPath) {
+  const rel = outputManager.getRelativePath(targetPath);
+  if (!rel || rel.startsWith('..')) return path.resolve(targetPath);
+  return rel;
+}
+
 function displaySummary(graphData, result, analysisLoaded, options, outputManager) {
   const stats = {
     totalNodes: graphData.nodes.length,
@@ -166,7 +172,7 @@ function displaySummary(graphData, result, analysisLoaded, options, outputManage
   console.log('\n' + chalk.gray('─'.repeat(70)));
   console.log(chalk.bold('\n📈 GRAPH SUMMARY\n'));
   console.log(`  ${chalk.gray('Format:')}        ${result.format}`);
-  console.log(`  ${chalk.gray('Location:')}      ${outputManager.getRelativePath(result.path)}`);
+  console.log(`  ${chalk.gray('Location:')}      ${formatDisplayPath(outputManager, result.path)}`);
   if (result.format === 'HTML') {
     console.log(`  ${chalk.gray('Mode:')}          ${chalk.green('✓ Unified Interactive')}`);
     console.log(`  ${chalk.gray('Layouts:')}       Tree, Force, Radial, Conflict, Analytics ${chalk.gray('(switchable)')}`);

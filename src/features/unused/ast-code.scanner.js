@@ -13,6 +13,7 @@ const path = require('path');
 const { builtinModules } = require('module');
 const oxc = require('oxc-parser');
 const { createAstProjectCache } = require('../../shared/utils/ast-cache');
+const { stripJsonCommentsAndTrailingCommas } = require('../../core/graph/lockfiles');
 
 const CODE_FILE_RE = /\.(?:js|jsx|mjs|cjs|ts|tsx|mts|cts)$/i;
 const DECLARATION_FILE_RE = /\.d\.(?:ts|mts|cts)$/i;
@@ -365,16 +366,15 @@ function findUnusedFunctionsInFile(filePath, content, { includeUnderscore = fals
   return results;
 }
 
-function resolveRelativeTarget(fromFullPath, specifier, rootDir) {
-  const base = path.resolve(path.dirname(fromFullPath), specifier);
-  const candidates = [base];
+function resolveFileCandidate(baseAbs, rootDir, specifierHint = '') {
+  const candidates = [baseAbs];
   for (const ext of RESOLVE_EXTENSIONS) {
-    candidates.push(`${base}${ext}`);
-    candidates.push(path.join(base, `index${ext}`));
+    candidates.push(`${baseAbs}${ext}`);
+    candidates.push(path.join(baseAbs, `index${ext}`));
   }
   // TypeScript projects frequently import `.js` while authoring `.ts` sources
-  if (/\.m?jsx?$/i.test(specifier)) {
-    const stem = base.replace(/\.(mjs|cjs|jsx|js)$/i, '');
+  if (/\.m?jsx?$/i.test(specifierHint)) {
+    const stem = baseAbs.replace(/\.(mjs|cjs|jsx|js)$/i, '');
     candidates.push(`${stem}.ts`, `${stem}.tsx`, `${stem}.mts`, `${stem}.cts`);
   }
 
@@ -383,11 +383,156 @@ function resolveRelativeTarget(fromFullPath, specifier, rootDir) {
     try {
       if (fs.existsSync(cand) && fs.statSync(cand).isFile()) {
         const rel = toPosix(path.relative(rootResolved, cand));
-        if (!rel.startsWith('..')) return { fullPath: cand, relPath: rel };
+        if (!rel.startsWith('..') && rel !== 'node_modules' && !rel.startsWith('node_modules/')) {
+          return { fullPath: cand, relPath: rel };
+        }
       }
     } catch { /* ignore */ }
   }
   return null;
+}
+
+function resolveRelativeTarget(fromFullPath, specifier, rootDir) {
+  const base = path.resolve(path.dirname(fromFullPath), specifier);
+  return resolveFileCandidate(base, rootDir, specifier);
+}
+
+function readJsoncConfigFile(configPath, depth = 0, seen = new Set()) {
+  if (depth > 3 || seen.has(configPath) || !fs.existsSync(configPath)) return null;
+  seen.add(configPath);
+  try {
+    const raw = fs.readFileSync(configPath, 'utf8');
+    const parsed = JSON.parse(stripJsonCommentsAndTrailingCommas(raw));
+    if (!parsed || typeof parsed !== 'object') return null;
+
+    let baseOpts = {};
+    let baseOriginDir = path.dirname(configPath);
+    if (typeof parsed.extends === 'string' && parsed.extends.startsWith('.')) {
+      const extBase = path.resolve(path.dirname(configPath), parsed.extends);
+      const extFile = fs.existsSync(extBase) && fs.statSync(extBase).isFile()
+        ? extBase
+        : (fs.existsSync(`${extBase}.json`) ? `${extBase}.json` : null);
+      if (extFile) {
+        const parentCfg = readJsoncConfigFile(extFile, depth + 1, seen);
+        if (parentCfg) {
+          baseOpts = parentCfg.compilerOptions || {};
+          baseOriginDir = parentCfg.originDir || path.dirname(extFile);
+        }
+      }
+    }
+
+    const ownOpts = parsed.compilerOptions && typeof parsed.compilerOptions === 'object' ? parsed.compilerOptions : {};
+    const mergedPaths = { ...(baseOpts.paths || {}), ...(ownOpts.paths || {}) };
+    const ownHasBaseOrPaths = ownOpts.baseUrl !== undefined || ownOpts.paths !== undefined;
+    return {
+      originDir: ownHasBaseOrPaths ? path.dirname(configPath) : baseOriginDir,
+      compilerOptions: {
+        ...baseOpts,
+        ...ownOpts,
+        paths: mergedPaths
+      }
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Loads TypeScript/JavaScript `compilerOptions.paths` (e.g. `@/* -> ./src/*`)
+ * and `baseUrl` from tsconfig/jsconfig so AST dead-code & reachability scans
+ * trace alias imports like `@/app/actions/...` identically to Next.js/tsc.
+ */
+function loadTsPathResolver(rootDir) {
+  const rootResolved = path.resolve(rootDir);
+  const configNames = ['tsconfig.json', 'tsconfig.app.json', 'tsconfig.base.json', 'jsconfig.json'];
+  let loaded = null;
+  let configName = null;
+  for (const name of configNames) {
+    const full = path.join(rootResolved, name);
+    if (fs.existsSync(full)) {
+      loaded = readJsoncConfigFile(full);
+      configName = name;
+      if (loaded) break;
+    }
+  }
+
+  if (!loaded) {
+    return {
+      cacheKey: 'ts:none',
+      matchesAliasPattern: () => false,
+      resolve: () => null
+    };
+  }
+
+  const opts = loaded.compilerOptions || {};
+  const originDir = loaded.originDir || rootResolved;
+  const hasExplicitBaseUrl = typeof opts.baseUrl === 'string' && opts.baseUrl.trim().length > 0;
+  const baseDir = hasExplicitBaseUrl ? path.resolve(originDir, opts.baseUrl) : originDir;
+
+  const rules = [];
+  if (opts.paths && typeof opts.paths === 'object') {
+    for (const [pattern, rawTargets] of Object.entries(opts.paths)) {
+      if (!pattern || !Array.isArray(rawTargets) || rawTargets.length === 0) continue;
+      const starIdx = pattern.indexOf('*');
+      const hasWildcard = starIdx !== -1;
+      const prefix = hasWildcard ? pattern.slice(0, starIdx) : pattern;
+      const suffix = hasWildcard ? pattern.slice(starIdx + 1) : '';
+      const targets = rawTargets.filter(t => typeof t === 'string' && t.trim());
+      if (targets.length > 0) {
+        rules.push({ pattern, prefix, suffix, hasWildcard, specificity: prefix.length + suffix.length, targets });
+      }
+    }
+    rules.sort((a, b) => b.specificity - a.specificity || a.pattern.localeCompare(b.pattern));
+  }
+
+  const cacheKey = `ts:${configName || ''}:${hasExplicitBaseUrl ? toPosix(path.relative(rootResolved, baseDir)) : ''}:${rules.map(r => `${r.pattern}=${r.targets.join(',')}`).join(';')}`;
+
+  const matchesRule = (rule, specifier) => {
+    if (!rule.hasWildcard) return specifier === rule.pattern;
+    return specifier.length >= rule.specificity
+      && specifier.startsWith(rule.prefix)
+      && (rule.suffix === '' || specifier.endsWith(rule.suffix));
+  };
+
+  const matchesAliasPattern = (specifier) => {
+    if (!specifier || typeof specifier !== 'string') return false;
+    return rules.some(rule => matchesRule(rule, specifier));
+  };
+
+  const resolve = (specifier, declaredDeps = null) => {
+    if (!specifier || typeof specifier !== 'string') return null;
+    if (specifier.startsWith('.') || specifier.startsWith('/') || /^(node:|data:|https?:|file:)/i.test(specifier)) {
+      return null;
+    }
+
+    for (const rule of rules) {
+      if (!matchesRule(rule, specifier)) continue;
+      const wildcardMatch = rule.hasWildcard
+        ? specifier.slice(rule.prefix.length, specifier.length - rule.suffix.length)
+        : '';
+      for (const target of rule.targets) {
+        const substituted = rule.hasWildcard ? target.replace('*', wildcardMatch) : target;
+        const candAbs = path.resolve(baseDir, substituted);
+        const resolved = resolveFileCandidate(candAbs, rootResolved, specifier);
+        if (resolved) return resolved;
+      }
+      return null;
+    }
+
+    if (hasExplicitBaseUrl) {
+      const pkgName = packageNameFromSpecifier(specifier);
+      const isDeclared = declaredDeps && pkgName && declaredDeps.has(pkgName);
+      const isInstalled = pkgName && fs.existsSync(path.join(rootResolved, 'node_modules', pkgName));
+      if (!isDeclared && !isInstalled) {
+        const resolved = resolveFileCandidate(path.resolve(baseDir, specifier), rootResolved, specifier);
+        if (resolved) return resolved;
+      }
+    }
+
+    return null;
+  };
+
+  return { cacheKey, matchesAliasPattern, resolve };
 }
 
 function packageNameFromSpecifier(specifier) {
@@ -581,7 +726,12 @@ function discoverAstEntries(projectPath, packageJson, sourceFiles, { production 
   const standardEntries = [
     /^src\/(?:index|main|app|server|cli)\.[^/]+$/i,
     /^(?:index|main|app|server|cli)\.[^/]+$/i,
-    /^bin\/[^/]+\.[^/]+$/i
+    /^bin\/[^/]+\.[^/]+$/i,
+    // Next.js App Router, Pages Router, instrumentation & middleware entries
+    /^(?:src\/)?app\/(?:.+\/)?(?:page|layout|template|route|loading|error|global-error|not-found|forbidden|unauthorized|default|sitemap|manifest|robots|opengraph-image|twitter-image|icon|apple-icon)\.[^/]+$/i,
+    /^(?:src\/)?pages\/.+\.[^/]+$/i,
+    /^(?:src\/)?(?:instrumentation|instrumentation-client|middleware|proxy)\.[^/]+$/i,
+    /^(?:next|postcss|tailwind|jest|vitest|eslint|babel)\.config\.[^/]+$/i
   ];
   for (const f of sourceFiles) {
     if (standardEntries.some(re => re.test(f.relPath)) || (!production && TEST_FILE_RE.test(f.relPath))) {
@@ -592,6 +742,20 @@ function discoverAstEntries(projectPath, packageJson, sourceFiles, { production 
     entries.add(sourceFiles[0].relPath);
   }
   return entries;
+}
+
+function hasServerDirective(parsed) {
+  if (!parsed?.program) return false;
+  if (Array.isArray(parsed.program.directives) && parsed.program.directives.some(d => d?.value?.value === 'use server')) {
+    return true;
+  }
+  for (const stmt of parsed.program.body || []) {
+    if (stmt.type === 'ExpressionStatement' && (stmt.directive === 'use server' || stmt.expression?.value === 'use server')) {
+      return true;
+    }
+    if (stmt.type !== 'ExpressionStatement') break;
+  }
+  return false;
 }
 
 function extractUnusedFileRecord(filePath, relPath, content, { includeFunctions = true } = {}) {
@@ -633,7 +797,8 @@ function extractUnusedFileRecord(filePath, relPath, content, { includeFunctions 
     deadFns,
     exports: allExports,
     types: esm.types,
-    importSpecs
+    importSpecs,
+    hasUseServer: hasServerDirective(parsed)
   };
 }
 
@@ -696,6 +861,8 @@ function scanAstUnusedCode(projectPath, {
   const seenUnlisted = new Set();
   const seenUnresolved = new Set();
   const fnFlagKey = includeFunctions ? 'fn:1' : 'fn:0';
+  const tsResolver = loadTsPathResolver(root);
+  const useServerEntries = [];
 
   for (const file of sourceFiles) {
     const { value: extracted } = cacheSession.getOrCompute(
@@ -706,6 +873,9 @@ function scanAstUnusedCode(projectPath, {
       { extraKey: fnFlagKey }
     );
     if (!extracted) continue;
+    if (extracted.hasUseServer && !(production && TEST_FILE_RE.test(file.relPath))) {
+      useServerEntries.push(file.relPath);
+    }
 
     if (includeFunctions && !(ignoreTests && TEST_FILE_RE.test(file.relPath))) {
       functions.push(...(extracted.deadFns || []));
@@ -728,6 +898,22 @@ function scanAstUnusedCode(projectPath, {
         for (const sym of (imp.names || [])) targetSet.add(sym);
         importedSymbolsByTarget.set(resolved.relPath, targetSet);
       } else {
+        const aliasResolved = tsResolver.resolve(imp.specifier, declaredDeps);
+        if (aliasResolved) {
+          localDeps.push(aliasResolved.relPath);
+          const targetSet = importedSymbolsByTarget.get(aliasResolved.relPath) || new Set();
+          for (const sym of (imp.names || [])) targetSet.add(sym);
+          importedSymbolsByTarget.set(aliasResolved.relPath, targetSet);
+          continue;
+        }
+        if (tsResolver.matchesAliasPattern(imp.specifier)) {
+          const key = `${file.relPath}:${imp.specifier}`;
+          if (!seenUnresolved.has(key)) {
+            seenUnresolved.add(key);
+            unresolved.push({ specifier: imp.specifier, file: file.relPath, line: imp.line, col: imp.col });
+          }
+          continue;
+        }
         const pkgName = packageNameFromSpecifier(imp.specifier);
         if (pkgName && !declaredDeps.has(pkgName) && pkgName !== pkg.name) {
           const key = `${file.relPath}:${pkgName}`;
@@ -749,6 +935,7 @@ function scanAstUnusedCode(projectPath, {
   if (ownCache) cacheSession.flush();
 
   const entries = discoverAstEntries(root, pkg, sourceFiles, { production });
+  for (const sEntry of useServerEntries) entries.add(sEntry);
   const visited = new Set();
   const queue = Array.from(entries);
   while (queue.length > 0) {
@@ -815,7 +1002,10 @@ module.exports = {
   collectStatementBindingNames,
   parseCodeAst,
   collectSourceFiles,
+  resolveFileCandidate,
   resolveRelativeTarget,
+  loadTsPathResolver,
+  hasServerDirective,
   packageNameFromSpecifier,
   discoverAstEntries,
   findUnusedFunctionsInFile,

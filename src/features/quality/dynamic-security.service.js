@@ -90,7 +90,7 @@ async function runNpmAudit(projectPath) {
 
   try {
     // Same helper as fix's npm calls: no shell, npm.cmd resolved on Windows.
-    const output = runNpm(['audit', '--json'], { cwd: projectPath, timeout: 30000 });
+    const output = runNpm(['audit', '--json'], { cwd: projectPath, timeout: 60000 });
     return parseAuditData(JSON.parse(output));
   } catch (error) {
     // npm audit exits non-zero whenever it finds vulnerabilities — its

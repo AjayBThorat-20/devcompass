@@ -17,7 +17,7 @@ const { annotateExploitRisk, compareByExploitRisk } = require('../cve/exploit-ri
 const dynamicSecurity = require('../quality/dynamic-security.service');
 const { analyzeScriptString, scanManifestSources, scanRegistrySignals } = require('../security/script-scanner');
 const { verifyPackageProvenance } = require('../security/provenance.verifier');
-const { parseInstallScriptTargets, scanTarballBuffer } = require('../security/source-scanner');
+const { parseInstallScriptTargets, scanTarballBufferAsync } = require('../security/source-scanner');
 const {
   detectSlopsquattingNamePattern,
   detectDependencyConfusionRisk,
@@ -151,7 +151,7 @@ function resolveEffectivePolicy(options = {}) {
 async function defaultFetchTarball(tarballUrl) {
   const response = await httpClient.get(tarballUrl, {
     responseType: 'buffer',
-    timeout: 12000,
+    timeout: 30000,
     headers: { 'User-Agent': 'devcompass-cli' }
   });
   return response.data;
@@ -403,7 +403,7 @@ async function checkPackageBeforeInstall(rawSpec, options = {}) {
   const tarballPromise = shouldScanTarball
     ? Promise.resolve()
       .then(() => fetchTarball(supplyChain.tarballUrl))
-      .then(buf => ({ ok: true, scan: scanTarballBuffer(buf, { integrity: supplyChain.integrity }) }))
+      .then(async buf => ({ ok: true, scan: await scanTarballBufferAsync(buf, { integrity: supplyChain.integrity }) }))
       .catch(err => ({ ok: false, error: err.message || 'Could not download/scan package tarball' }))
     : Promise.resolve(null);
 

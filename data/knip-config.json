@@ -41,6 +41,7 @@
     "vitest",
     "mocha",
     "postcss",
+    "postcss-load-config",
     "autoprefixer",
     "tailwindcss",
     "cssnano",

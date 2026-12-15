@@ -14,8 +14,10 @@ const INSTALL_HOOKS = ['preinstall', 'install', 'postinstall', 'prepare'];
 const DEFAULT_MAX_FILE_BYTES = 256 * 1024;
 const DEFAULT_MAX_FILES_PER_PKG = 10;
 const DEFAULT_MAX_PACKAGES = 300;
-const DEFAULT_MAX_TAR_BYTES = 16 * 1024 * 1024;
+const DEFAULT_MAX_TAR_BYTES = 128 * 1024 * 1024;
+const DEFAULT_MAX_STREAM_TAR_BYTES = 512 * 1024 * 1024;
 const SCANNABLE_EXTS = new Set(['.js', '.cjs', '.mjs']);
+const SKIPPED_ASSET_RE = /\.(?:d\.ts|d\.mts|d\.cts|map|node|wasm|so|dylib|dll|exe|bin|png|jpe?g|gif|webp|avif|ico|svg|woff2?|ttf|otf|eot|mp4|webm|pdf|zip|gz|tar|css|scss|less|md|mdx)$/i;
 
 const CREDENTIAL_PATTERN = /(?:\.ssh\/(?:id_rsa|id_ed25519|authorized_keys|known_hosts)|\.aws\/credentials|\.npmrc\b|\.kube\/config|\.docker\/config\.json|\b(?:NPM_TOKEN|AWS_SECRET_ACCESS_KEY|GITHUB_TOKEN|GH_TOKEN|SLACK_BOT_TOKEN|DISCORD_TOKEN|PRIVATE_KEY)\b)/;
 const OUTBOUND_NET_PATTERN = /(?:\bfetch\s*\(|(?:https?|require\(['"]https?['"]\))\.(?:get|request)\s*\(|net\.(?:connect|createConnection)\s*\(|dgram\.createSocket\s*\(|new\s+WebSocket\s*\(|dns\.(?:resolve|lookup)[A-Za-z]*\s*\(|\b(?:curl|wget|Invoke-WebRequest)\b)/;
@@ -283,76 +285,203 @@ function parseOctal(buf, start, length) {
   return Number.isFinite(val) ? val : 0;
 }
 
-function extractTarballEntries(tgzBuffer, { maxDecompressedBytes = DEFAULT_MAX_TAR_BYTES, maxFiles = 200, maxFileBytes = DEFAULT_MAX_FILE_BYTES } = {}) {
-  const tarBuf = zlib.gunzipSync(tgzBuffer, { maxOutputLength: maxDecompressedBytes });
+function createTarEntriesParser({ maxDecompressedBytes = DEFAULT_MAX_STREAM_TAR_BYTES, maxFiles = 200, maxFileBytes = DEFAULT_MAX_FILE_BYTES } = {}) {
   const entries = new Map();
-  let offset = 0;
+  const chunks = [];
+  let buffered = 0;
+  let totalBytes = 0;
+  let done = false;
+  let state = 'header'; // 'header' | 'data'
+  let currentEntry = null;
+  let skipRemaining = 0;
   let paxPath = null;
   let gnuLongName = null;
 
-  while (offset + 512 <= tarBuf.length && entries.size < maxFiles) {
-    const header = tarBuf.slice(offset, offset + 512);
-    // Two zero blocks denote EOF
-    if (header.every(b => b === 0)) break;
-
-    const rawName = header.slice(0, 100).toString('utf8').replace(/\0.*$/, '');
-    const prefix = header.slice(345, 500).toString('utf8').replace(/\0.*$/, '');
-    const typeFlag = String.fromCharCode(header[156]);
-    const size = parseOctal(header, 124, 12);
-    offset += 512;
-
-    if (offset + size > tarBuf.length) break;
-    const dataSlice = tarBuf.slice(offset, offset + size);
-    const blocks = Math.ceil(size / 512) * 512;
-    offset += blocks;
-
-    if (typeFlag === 'L') {
-      gnuLongName = dataSlice.toString('utf8').replace(/\0.*$/, '');
-      continue;
+  const dropFront = (count) => {
+    let left = count;
+    while (left > 0 && chunks.length > 0) {
+      const head = chunks[0];
+      if (head.length <= left) {
+        chunks.shift();
+        buffered -= head.length;
+        left -= head.length;
+      } else {
+        chunks[0] = head.subarray(left);
+        buffered -= left;
+        left = 0;
+      }
     }
-    if (typeFlag === 'x') {
-      const paxText = dataSlice.toString('utf8');
-      const m = paxText.match(/\d+\spath=([^\n]+)/);
-      if (m) paxPath = m[1];
-      continue;
+  };
+
+  const readExact = (count) => {
+    if (buffered < count) return null;
+    if (chunks[0].length >= count) {
+      const slice = chunks[0].subarray(0, count);
+      dropFront(count);
+      return slice;
     }
-
-    const entryPath = (paxPath || gnuLongName || (prefix ? `${prefix}/${rawName}` : rawName)).replace(/^\.\//, '');
-    paxPath = null;
-    gnuLongName = null;
-
-    if ((typeFlag === '0' || typeFlag === '\0') && entryPath && size <= maxFileBytes) {
-      const normalized = entryPath.replace(/^[^/]+\//, '');
-      entries.set(normalized, dataSlice.toString('utf8'));
+    const out = Buffer.allocUnsafe(count);
+    let pos = 0;
+    while (pos < count && chunks.length > 0) {
+      const head = chunks[0];
+      const take = Math.min(head.length, count - pos);
+      head.copy(out, pos, 0, take);
+      pos += take;
+      dropFront(take);
     }
-  }
+    return out;
+  };
 
-  return entries;
+  const shouldRetainEntry = (normalized, size, typeFlag) => {
+    if (typeFlag === 'L' || typeFlag === 'x') return size <= maxFileBytes;
+    if (typeFlag !== '0' && typeFlag !== '\0') return false;
+    if (!normalized || size > maxFileBytes) return false;
+    if (normalized === 'package.json') return true;
+    if (entries.size >= maxFiles) return false;
+    if (SKIPPED_ASSET_RE.test(normalized) || normalized.endsWith('.min.js')) return false;
+    return true;
+  };
+
+  const processAvailable = () => {
+    while (!done) {
+      if (skipRemaining > 0) {
+        if (buffered === 0) break;
+        const drop = Math.min(skipRemaining, buffered);
+        dropFront(drop);
+        skipRemaining -= drop;
+        continue;
+      }
+
+      if (state === 'header') {
+        const header = readExact(512);
+        if (!header) break;
+        if (header.every(b => b === 0)) {
+          done = true;
+          break;
+        }
+
+        const rawName = header.subarray(0, 100).toString('utf8').replace(/\0.*$/, '');
+        const prefix = header.subarray(345, 500).toString('utf8').replace(/\0.*$/, '');
+        const typeFlag = String.fromCharCode(header[156]);
+        const size = parseOctal(header, 124, 12);
+        const blocks = Math.ceil(size / 512) * 512;
+
+        const entryPath = (paxPath || gnuLongName || (prefix ? `${prefix}/${rawName}` : rawName)).replace(/^\.\//, '');
+        if (typeFlag !== 'L' && typeFlag !== 'x') {
+          paxPath = null;
+          gnuLongName = null;
+        }
+
+        const normalized = entryPath.replace(/^[^/]+\//, '');
+        if (blocks === 0) {
+          if ((typeFlag === '0' || typeFlag === '\0') && normalized && (normalized === 'package.json' || entries.size < maxFiles) && !SKIPPED_ASSET_RE.test(normalized)) {
+            entries.set(normalized, '');
+          }
+          continue;
+        }
+
+        if (!shouldRetainEntry(normalized, size, typeFlag)) {
+          skipRemaining = blocks;
+          continue;
+        }
+
+        currentEntry = { typeFlag, size, blocks, normalized };
+        state = 'data';
+      }
+
+      if (state === 'data') {
+        const blockBuf = readExact(currentEntry.blocks);
+        if (!blockBuf) break;
+        const dataSlice = blockBuf.subarray(0, currentEntry.size);
+        if (currentEntry.typeFlag === 'L') {
+          gnuLongName = dataSlice.toString('utf8').replace(/\0.*$/, '');
+        } else if (currentEntry.typeFlag === 'x') {
+          const paxText = dataSlice.toString('utf8');
+          const m = paxText.match(/\d+\spath=([^\n]+)/);
+          if (m) paxPath = m[1];
+        } else {
+          entries.set(currentEntry.normalized, dataSlice.toString('utf8'));
+        }
+        currentEntry = null;
+        state = 'header';
+      }
+    }
+  };
+
+  return {
+    feed(chunk) {
+      if (done || !chunk || chunk.length === 0) return;
+      totalBytes += chunk.length;
+      if (totalBytes > maxDecompressedBytes) {
+        throw new Error(`Tarball exceeds maximum decompressed limit (${maxDecompressedBytes} bytes)`);
+      }
+      if (skipRemaining >= chunk.length) {
+        skipRemaining -= chunk.length;
+        return;
+      }
+      if (skipRemaining > 0) {
+        const remainder = chunk.subarray(skipRemaining);
+        skipRemaining = 0;
+        if (remainder.length > 0) {
+          chunks.push(remainder);
+          buffered += remainder.length;
+        }
+      } else {
+        chunks.push(chunk);
+        buffered += chunk.length;
+      }
+      processAvailable();
+    },
+    finish() {
+      processAvailable();
+      return entries;
+    }
+  };
 }
 
-function scanTarballBuffer(tgzBuffer, { integrity = null, maxFileBytes = DEFAULT_MAX_FILE_BYTES, maxFiles = 25 } = {}) {
-  if (!Buffer.isBuffer(tgzBuffer) || tgzBuffer.length === 0) {
-    throw new Error('Tarball payload is empty or invalid');
-  }
+function extractTarballEntries(tgzBuffer, { maxDecompressedBytes = DEFAULT_MAX_TAR_BYTES, maxFiles = 200, maxFileBytes = DEFAULT_MAX_FILE_BYTES } = {}) {
+  const tarBuf = zlib.gunzipSync(tgzBuffer, { maxOutputLength: maxDecompressedBytes });
+  const parser = createTarEntriesParser({ maxDecompressedBytes, maxFiles, maxFileBytes });
+  parser.feed(tarBuf);
+  return parser.finish();
+}
 
-  const integrityResult = verifyTarballIntegrity(tgzBuffer, integrity);
-  if (integrityResult.checked && !integrityResult.valid) {
-    return {
-      integrityVerified: false,
-      integrityMismatch: true,
-      packageJson: null,
-      scannedFiles: 0,
-      findings: [{
-        ruleId: 'tarball-integrity-mismatch',
-        severity: 'CRITICAL',
-        file: 'tarball',
-        line: 1,
-        reason: `Tarball ${integrityResult.algorithm} digest does not match registry dist.integrity`
-      }]
+function extractTarballEntriesAsync(tgzBuffer, { maxDecompressedBytes = DEFAULT_MAX_STREAM_TAR_BYTES, maxFiles = 500, maxFileBytes = DEFAULT_MAX_FILE_BYTES } = {}) {
+  return new Promise((resolve, reject) => {
+    const parser = createTarEntriesParser({ maxDecompressedBytes, maxFiles, maxFileBytes });
+    const gunzip = zlib.createGunzip();
+    let settled = false;
+
+    const fail = (err) => {
+      if (settled) return;
+      settled = true;
+      gunzip.destroy();
+      reject(err);
     };
-  }
 
-  const entries = extractTarballEntries(tgzBuffer, { maxFileBytes });
+    gunzip.on('data', (chunk) => {
+      try {
+        parser.feed(chunk);
+      } catch (err) {
+        fail(err);
+      }
+    });
+    gunzip.on('error', fail);
+    gunzip.on('end', () => {
+      if (settled) return;
+      settled = true;
+      try {
+        resolve(parser.finish());
+      } catch (err) {
+        reject(err);
+      }
+    });
+
+    gunzip.end(tgzBuffer);
+  });
+}
+
+function analyzeExtractedTarball(entries, integrityResult, maxFiles = 25) {
   let pkgJson = null;
   if (entries.has('package.json')) {
     try { pkgJson = JSON.parse(entries.get('package.json')); } catch { /* ignore invalid */ }
@@ -390,11 +519,55 @@ function scanTarballBuffer(tgzBuffer, { integrity = null, maxFileBytes = DEFAULT
   };
 }
 
+function verifyTarballScanPayload(tgzBuffer, integrity) {
+  if (!Buffer.isBuffer(tgzBuffer) || tgzBuffer.length === 0) {
+    throw new Error('Tarball payload is empty or invalid');
+  }
+  const integrityResult = verifyTarballIntegrity(tgzBuffer, integrity);
+  if (integrityResult.checked && !integrityResult.valid) {
+    return {
+      integrityResult,
+      mismatchResult: {
+        integrityVerified: false,
+        integrityMismatch: true,
+        packageJson: null,
+        scannedFiles: 0,
+        findings: [{
+          ruleId: 'tarball-integrity-mismatch',
+          severity: 'CRITICAL',
+          file: 'tarball',
+          line: 1,
+          reason: `Tarball ${integrityResult.algorithm} digest does not match registry dist.integrity`
+        }]
+      }
+    };
+  }
+  return { integrityResult, mismatchResult: null };
+}
+
+function scanTarballBuffer(tgzBuffer, { integrity = null, maxFileBytes = DEFAULT_MAX_FILE_BYTES, maxFiles = 25, maxDecompressedBytes = DEFAULT_MAX_TAR_BYTES } = {}) {
+  const { integrityResult, mismatchResult } = verifyTarballScanPayload(tgzBuffer, integrity);
+  if (mismatchResult) return mismatchResult;
+
+  const entries = extractTarballEntries(tgzBuffer, { maxFileBytes, maxDecompressedBytes });
+  return analyzeExtractedTarball(entries, integrityResult, maxFiles);
+}
+
+async function scanTarballBufferAsync(tgzBuffer, { integrity = null, maxFileBytes = DEFAULT_MAX_FILE_BYTES, maxFiles = 25, maxDecompressedBytes = DEFAULT_MAX_STREAM_TAR_BYTES } = {}) {
+  const { integrityResult, mismatchResult } = verifyTarballScanPayload(tgzBuffer, integrity);
+  if (mismatchResult) return mismatchResult;
+
+  const entries = await extractTarballEntriesAsync(tgzBuffer, { maxFileBytes, maxDecompressedBytes });
+  return analyzeExtractedTarball(entries, integrityResult, maxFiles);
+}
+
 module.exports = {
   parseInstallScriptTargets,
   analyzeSourceCode,
   scanPackageSources,
   extractTarballEntries,
+  extractTarballEntriesAsync,
   scanTarballBuffer,
+  scanTarballBufferAsync,
   verifyTarballIntegrity
 };

@@ -76,7 +76,7 @@ function findUserKnipConfig(projectPath, packageJson = null) {
   return null;
 }
 
-function buildEffectiveKnipConfig(projectPath, packageJson = null, baseConfig = loadKnipConfigData()) {
+function buildEffectiveKnipConfig(projectPath, packageJson = null, baseConfig = loadKnipConfigData(), { production = false } = {}) {
   const { skipPackages, ...knipSchemaConfig } = baseConfig || {};
   const entries = new Set(Array.isArray(knipSchemaConfig.entry) ? knipSchemaConfig.entry : []);
   const projectGlobs = new Set(Array.isArray(knipSchemaConfig.project) ? knipSchemaConfig.project : []);
@@ -120,10 +120,14 @@ function buildEffectiveKnipConfig(projectPath, packageJson = null, baseConfig = 
     visitExports(packageJson.exports);
   }
 
+  const entryList = Array.from(entries);
+  const projectList = Array.from(projectGlobs);
+
   return {
     ...knipSchemaConfig,
-    entry: Array.from(entries),
-    project: Array.from(projectGlobs),
+    // Knip `--production` restricts analysis to entries/project globs ending with `!`
+    entry: production ? entryList.map(p => (p.endsWith('!') ? p : `${p}!`)) : entryList,
+    project: production ? projectList.map(p => (p.endsWith('!') ? p : `${p}!`)) : projectList,
     ignore: Array.from(ignores)
   };
 }
@@ -333,7 +337,7 @@ async function runKnipAnalysis(projectPath, options = {}) {
   try {
     if (!userConfig) {
       const configPath = path.join(knipTempDir, 'knip.json');
-      const effectiveCfg = buildEffectiveKnipConfig(projectPath, packageJson, defaults);
+      const effectiveCfg = buildEffectiveKnipConfig(projectPath, packageJson, defaults, { production });
       fs.writeFileSync(configPath, JSON.stringify(effectiveCfg, null, 2));
       args.push('--config', configPath);
     }

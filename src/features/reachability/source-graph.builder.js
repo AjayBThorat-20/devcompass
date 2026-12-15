@@ -17,6 +17,8 @@ const {
   parseCodeAst,
   collectSourceFiles,
   resolveRelativeTarget,
+  loadTsPathResolver,
+  hasServerDirective,
   packageNameFromSpecifier,
   discoverAstEntries
 } = require('../unused/ast-code.scanner');
@@ -63,7 +65,7 @@ function collectDestructuredNames(idNode) {
  * Extracts package/local imports, symbol bindings, and member/call references
  * from a single parsed AST without executing any project code.
  */
-function analyzeSourceFileAst(fullPath, content, rootDir, workspaceByName) {
+function analyzeSourceFileAst(fullPath, content, rootDir, workspaceByName, tsResolver = null, declaredDeps = null) {
   const parsed = parseCodeAst(fullPath, content);
   if (!parsed || !parsed.program) return null;
 
@@ -71,6 +73,7 @@ function analyzeSourceFileAst(fullPath, content, rootDir, workspaceByName) {
   const localImports = [];
   const packageUsages = new Map(); // `${packageName}::${subpath || ''}` -> record
   let hasDynamicImport = false;
+  const hasUseServer = hasServerDirective(parsed);
 
   // Map local identifier -> binding metadata
   // { key, imported, namespace, subpath }
@@ -148,6 +151,11 @@ function analyzeSourceFileAst(fullPath, content, rootDir, workspaceByName) {
     if (specifier.startsWith('.')) {
       const resolved = resolveRelativeTarget(fullPath, specifier, rootDir);
       if (resolved) localImports.push({ relPath: resolved.relPath, specifier, line, col });
+      return;
+    }
+    const aliasResolved = tsResolver?.resolve ? tsResolver.resolve(specifier, declaredDeps) : null;
+    if (aliasResolved) {
+      localImports.push({ relPath: aliasResolved.relPath, specifier, line, col });
       return;
     }
     registerExternalSpecifier(specifier, line, col, kind, bindings);
@@ -395,7 +403,8 @@ function analyzeSourceFileAst(fullPath, content, rootDir, workspaceByName) {
   return {
     localImports,
     packageUsages: Array.from(packageUsages.values()),
-    hasDynamicImport
+    hasDynamicImport,
+    hasUseServer
   };
 }
 
@@ -407,7 +416,8 @@ function dehydrateAstAnalysis(rec) {
       namedImports: Array.from(u.namedImports || []),
       accessedSymbols: Array.from(u.accessedSymbols || [])
     })),
-    hasDynamicImport: Boolean(rec.hasDynamicImport)
+    hasDynamicImport: Boolean(rec.hasDynamicImport),
+    hasUseServer: Boolean(rec.hasUseServer)
   };
 }
 
@@ -419,7 +429,8 @@ function hydrateAstAnalysis(raw) {
       namedImports: new Set(u.namedImports || []),
       accessedSymbols: new Set(u.accessedSymbols || [])
     })),
-    hasDynamicImport: Boolean(raw.hasDynamicImport)
+    hasDynamicImport: Boolean(raw.hasDynamicImport),
+    hasUseServer: Boolean(raw.hasUseServer)
   };
 }
 
@@ -457,22 +468,30 @@ function buildSourceImportGraph(projectPath, {
     workspaceByName.set(ws.name, { ...ws, dir: wsDir, entryRelPath: resolved ? resolved.relPath : null });
   }
 
-  const workspaceExtraKey = Array.from(workspaceByName.entries())
+  const tsResolver = loadTsPathResolver(root);
+  const declaredDeps = new Set([
+    ...Object.keys(pkg.dependencies || {}),
+    ...Object.keys(pkg.devDependencies || {}),
+    ...Object.keys(pkg.peerDependencies || {}),
+    ...Object.keys(pkg.optionalDependencies || {})
+  ]);
+  const workspaceExtraKey = `${Array.from(workspaceByName.entries())
     .map(([k, v]) => `${k}=${v.entryRelPath || ''}`)
     .sort()
-    .join(';');
+    .join(';')}|${tsResolver.cacheKey}`;
   const ownCache = !astCache;
   const cacheSession = astCache || createAstProjectCache(root, { useCache });
 
   const files = new Map();
   const dynamicImportFiles = [];
+  const useServerEntries = [];
 
   for (const file of sourceFiles) {
     const { value: analyzed } = cacheSession.getOrCompute(
       'reachability',
       file.relPath,
       file.fullPath,
-      (content) => analyzeSourceFileAst(file.fullPath, content, root, workspaceByName),
+      (content) => analyzeSourceFileAst(file.fullPath, content, root, workspaceByName, tsResolver, declaredDeps),
       {
         dehydrate: dehydrateAstAnalysis,
         hydrate: hydrateAstAnalysis,
@@ -481,6 +500,9 @@ function buildSourceImportGraph(projectPath, {
     );
     if (!analyzed) continue;
     if (analyzed.hasDynamicImport) dynamicImportFiles.push(file.relPath);
+    if (analyzed.hasUseServer && !(production && TEST_FILE_RE.test(file.relPath))) {
+      useServerEntries.push(file.relPath);
+    }
     files.set(file.relPath, {
       relPath: file.relPath,
       fullPath: file.fullPath,
@@ -495,6 +517,7 @@ function buildSourceImportGraph(projectPath, {
   if (ownCache) cacheSession.flush();
 
   const entries = discoverAstEntries(root, pkg, sourceFiles, { production });
+  for (const sEntry of useServerEntries) entries.add(sEntry);
   for (const ws of workspaceByName.values()) {
     if (ws.entryRelPath) entries.add(ws.entryRelPath);
   }

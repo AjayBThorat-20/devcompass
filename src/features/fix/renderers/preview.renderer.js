@@ -4,7 +4,7 @@ const chalk = require('chalk');
 const { ConsoleFormatter } = require('../../../core/formatters/console-formatter');
 const { detectPackageManager } = require('../../../core/graph');
 const { buildDiffEntries } = require('../utils/package-diff');
-const { selectActions } = require('../planners/fix.planner');
+const { selectActions, collapseUpdates } = require('../planners/fix.planner');
 const { version } = require('../../../../package.json');
 
 function renderFixPreview(plan, mode = 'safe', projectPath = process.cwd(), { removeUnused = false, includeOverrides = false } = {}) {
@@ -197,10 +197,11 @@ function printTransitiveAdvice(transitive, manager) {
   console.log(chalk.gray('   top-level dependency and leaves the vulnerable nested copy in place.'));
   if (auditFix) console.log(chalk.gray(`   First try ${chalk.cyan(auditFix)}, which updates them within what their parents allow.`));
   if (pinned.length > 0) {
+    const collapsed = collapseUpdates(pinned.map(action => ({ ...action, action: 'override' })));
     console.log(chalk.gray(`   ${auditFix ? 'For any still vulnerable after that, pin' : 'Pin'} the patched version, then run your tests`));
     console.log(chalk.gray('   (the parent package was never tested with it):'));
     console.log('');
-    const entries = pinned.map(action => `"${action.package}": "${action.targetVersion}"`).join(', ');
+    const entries = collapsed.map(action => `"${action.package}": "${action.targetVersion}"`).join(', ');
     console.log(chalk.gray('   // package.json'));
     if (manager === 'pnpm') console.log(chalk.gray(`   "pnpm": { "overrides": { ${entries} } }`));
     else if (manager === 'yarn') console.log(chalk.gray(`   "resolutions": { ${entries} }`));
