@@ -21,6 +21,7 @@ const { buildSpdxBom } = require('../src/features/analyze/renderers/spdx.rendere
 const { buildSourceImportGraph } = require('../src/features/reachability/source-graph.builder');
 const { scanContainerConfigs } = require('../src/features/container/dockerfile.scanner');
 const { inspectImageTarball } = require('../src/features/container/image.tar');
+const { detectEcosystems } = require('../src/features/ecosystems/registry');
 const { runAnalyze } = require('../src/features/analyze');
 const cacheManager = require('../src/features/cve/cache.manager');
 const cveDb = require('../src/features/cve/database');
@@ -98,6 +99,18 @@ function buildSyntheticFixture(dir, nodeCount = 2000) {
   );
   fs.writeFileSync(path.join(dir, 'Dockerfile'), 'FROM node:22-alpine\nWORKDIR /app\nCOPY . .\nRUN npm install\nUSER 1000\nCMD ["node", "src/index.js"]\n');
   fs.writeFileSync(path.join(dir, 'docker-compose.yml'), 'services:\n  app:\n    build: .\n    ports:\n      - "8080:8080"\n');
+  fs.writeFileSync(
+    path.join(dir, 'requirements.txt'),
+    Array.from({ length: 150 }, (_, i) => `py-pkg-${i}==1.${i % 10}.0`).join('\n')
+  );
+  fs.writeFileSync(
+    path.join(dir, 'Cargo.lock'),
+    Array.from({ length: 150 }, (_, i) => `[[package]]\nname = "crate-${i}"\nversion = "0.${i % 10}.1"\nsource = "registry"\n`).join('\n')
+  );
+  fs.writeFileSync(
+    path.join(dir, 'go.mod'),
+    `module bench/app\ngo 1.23\nrequire (\n${Array.from({ length: 100 }, (_, i) => `  example.com/mod${i} v1.${i % 10}.0`).join('\n')}\n)\n`
+  );
 }
 
 async function runBenchmark({ nodeCount = 2000 } = {}) {
@@ -224,6 +237,11 @@ async function runBenchmark({ nodeCount = 2000 } = {}) {
     fs.writeFileSync(tarPath, benchSave);
     const tarStep = await measureAsyncMs('inspectImageTarball(200 OS pkgs)', () => inspectImageTarball(tarPath));
 
+    const polyStep = measureMs('detect+parseEcosystems(400 Py/Rs/Go)', () => {
+      const detected = detectEcosystems(tmpDir);
+      return detected.map(({ adapter, files }) => adapter.parse(tmpDir, files));
+    });
+
     return {
       nodeVersion: process.version,
       platform: `${process.platform}-${process.arch}`,
@@ -243,7 +261,8 @@ async function runBenchmark({ nodeCount = 2000 } = {}) {
         { name: incColdStep.label, ms: incColdStep.ms },
         { name: incWarmStep.label, ms: incWarmStep.ms },
         { name: containerCfgStep.label, ms: containerCfgStep.ms },
-        { name: tarStep.label, ms: tarStep.ms }
+        { name: tarStep.label, ms: tarStep.ms },
+        { name: polyStep.label, ms: polyStep.ms }
       ]
     };
   } finally {

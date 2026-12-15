@@ -458,6 +458,33 @@ async function main() {
     }
   });
 
+  test('Polyglot: devcompass polyglot outputs CycloneDX 1.5 with multi-language library PURLs', () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'devcompass-poly-agg-'));
+    try {
+      fs.writeFileSync(path.join(tmp, 'requirements.txt'), 'requests==2.31.0\n');
+      fs.writeFileSync(path.join(tmp, 'go.mod'), 'module agg/mod\ngo 1.23\nrequire github.com/pkg/errors v0.9.1\n');
+      const res = runCLI(['polyglot', tmp, '--offline', '--format', 'cyclonedx']);
+      assert.strictEqual(res.code, 0, res.stderr);
+      const cdx = JSON.parse(res.stdout);
+      assert.strictEqual(cdx.bomFormat, 'CycloneDX');
+      assert.ok(cdx.components.some(c => c.purl === 'pkg:pypi/requests@2.31.0' && c.type === 'library'));
+      assert.ok(cdx.components.some(c => c.purl === 'pkg:golang/github.com/pkg/errors@v0.9.1' && c.type === 'library'));
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  test('Polyglot: unknown language filter rejects upfront with exit 3', () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'devcompass-poly-badlang-'));
+    try {
+      const res = runCLI(['polyglot', tmp, '--lang', 'cobol']);
+      assert.strictEqual(res.code, 3);
+      assert.match(res.stderr, /Unknown ecosystem\/language/i);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
   // --- Summary ---
   console.log('\n===============================================================');
   console.log(`AGGRESSIVE TEST SUMMARY: ${passed} PASSED | ${failed} FAILED`);

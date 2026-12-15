@@ -373,11 +373,12 @@ describe('Step 22: v5.1.0 Pre-install protection & stdio MCP server', () => {
     assert.equal(byId.get(1).result.protocolVersion, '2025-03-26');
     assert.equal(byId.get(1).result.serverInfo.name, 'devcompass');
     assert.deepEqual(byId.get(2).result, {});
-    assert.equal(byId.get(3).result.tools.length, 8);
+    assert.equal(byId.get(3).result.tools.length, 9);
     assert.ok(byId.get(3).result.tools.some(t => t.name === 'devcompass_check_package'));
     assert.ok(byId.get(3).result.tools.some(t => t.name === 'devcompass_unused_code'));
     assert.ok(byId.get(3).result.tools.some(t => t.name === 'devcompass_reachability'));
     assert.ok(byId.get(3).result.tools.some(t => t.name === 'devcompass_container'));
+    assert.ok(byId.get(3).result.tools.some(t => t.name === 'devcompass_polyglot'));
     assert.equal(byId.get(4).result.resources.length, 2);
     assert.ok(JSON.parse(byId.get(5).result.contents[0].text).properties.policy);
     assert.ok(byId.get(6).result.content[0].text.includes('called:devcompass_check_package'));
