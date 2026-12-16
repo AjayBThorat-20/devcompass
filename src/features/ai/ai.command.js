@@ -54,6 +54,7 @@ async function getProvider(providerName = null) {
     if (!provider) {
       console.log(chalk.red('\n❌ No AI provider configured'));
       console.log(chalk.cyan('\nSetup:\n  devcompass llm add --provider openai --token YOUR_API_KEY\n'));
+      process.exitCode = 3;
       return null;
     }
     return provider;
@@ -64,6 +65,7 @@ async function getProvider(providerName = null) {
     } else {
       console.log(chalk.red('\n❌ AI Provider Error:'), chalk.gray(error.message + '\n'));
     }
+    process.exitCode = 3;
     return null;
   }
 }
@@ -136,6 +138,7 @@ async function askQuestion(question, projectPath = process.cwd(), options = {}) 
         console.log(chalk.yellow('\n💡 Is Ollama running? Start with: ollama serve\n'));
       }
       currentProvider = null;
+      process.exitCode = 3;
       return;
     }
 
@@ -145,6 +148,7 @@ async function askQuestion(question, projectPath = process.cwd(), options = {}) 
       console.log(chalk.yellow('⚠️  Received empty response from AI provider'));
       console.log(chalk.gray('  devcompass llm test local\n'));
       currentProvider = null;
+      process.exitCode = 3;
       return;
     }
 
@@ -176,9 +180,14 @@ async function askQuestion(question, projectPath = process.cwd(), options = {}) 
     currentProvider = null;
   } catch (error) {
     currentProvider = null;
-    if (error.message === 'Request cancelled by user') { console.log(chalk.yellow('\nOperation cancelled.')); return; }
+    if (error.message === 'Request cancelled by user') {
+      console.log(chalk.yellow('\nOperation cancelled.'));
+      process.exitCode = 130;
+      return;
+    }
     console.error(chalk.red('\n❌ Error:'), error.message);
     logger.debug(chalk.gray(error.stack));
+    process.exitCode = 3;
   } finally {
     cleanupSigint();
   }
@@ -263,6 +272,7 @@ async function startChat(projectPath = process.cwd(), options = {}) {
   } catch (error) {
     currentProvider = null;
     console.error(chalk.red('\n❌ Error:'), error.message);
+    process.exitCode = 3;
   } finally {
     if (rl) {
       try { rl.close(); } catch { /* ignore */ }

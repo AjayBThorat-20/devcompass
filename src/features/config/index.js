@@ -22,7 +22,10 @@ async function config(options) {
 
   if (options.removeGithubToken) {
     if (tokenManager.removeToken()) console.log(chalk.green('✓'), 'GitHub token removed successfully');
-    else console.log(chalk.red('✗'), 'Failed to remove GitHub token');
+    else {
+      console.log(chalk.red('✗'), 'Failed to remove GitHub token');
+      process.exitCode = 3;
+    }
     return;
   }
 
@@ -31,6 +34,7 @@ async function config(options) {
     if (!token.startsWith('ghp_') && !token.startsWith('github_pat_')) {
       console.log(chalk.red('✗'), 'Invalid GitHub token format. Must start with "ghp_" or "github_pat_"');
       GitHubTokenManager.showTokenInstructions();
+      process.exitCode = 3;
       return;
     }
     if (tokenManager.saveToken(token)) {
@@ -40,6 +44,7 @@ async function config(options) {
       console.log('🎉 You can now use DevCompass without rate limits!');
     } else {
       console.log(chalk.red('✗'), 'Failed to save GitHub token');
+      process.exitCode = 3;
     }
     return;
   }

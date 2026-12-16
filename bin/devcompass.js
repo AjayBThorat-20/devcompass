@@ -19,6 +19,7 @@ if (process.argv.includes('--verbose')) {
 const program = new Command();
 
 program
+  .exitOverride()
   .name('devcompass')
   .description('Checks npm dependencies for vulnerabilities, license risks, unused and outdated packages, with a CI gate')
   .version(packageJson.version, '-v, --version', 'Display version information')
@@ -65,13 +66,20 @@ if (isDefaultAnalyze) {
     } catch (error) {
       console.error(chalk.red('\n❌ Error:'), error.message);
       logger.debug(error.stack);
-      process.exitCode = 1;
+      process.exitCode = 3;
     }
   })();
 } else {
   program.parseAsync(process.argv).catch((error) => {
-    console.error(chalk.red('\n❌ Error:'), error.message);
-    logger.debug(error.stack);
-    process.exitCode = 1;
+    // Help display & --version throw CommanderError with exitCode === 0 under exitOverride().
+    if (error && error.code && String(error.code).startsWith('commander.') && error.exitCode === 0) {
+      return;
+    }
+    // Commander already printed parse errors before throwing under exitOverride().
+    if (!error?.code || !String(error.code).startsWith('commander.')) {
+      console.error(chalk.red('\n❌ Error:'), error.message);
+      logger.debug(error.stack);
+    }
+    process.exitCode = 3;
   });
 }

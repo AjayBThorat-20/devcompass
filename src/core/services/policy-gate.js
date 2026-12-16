@@ -155,13 +155,26 @@ function evaluatePolicy(issues, policy = {}) {
     directPackageIds = null,
     packages = null,
     incomplete = false,
-    failOnIncomplete = false
+    securityIncomplete = null,
+    failOnIncomplete,
+    allowIncomplete = false
   } = policy;
 
   const level = validateFailOn(failOn);
   const licenses = failOnLicenses || [];
-  if (!level && licenses.length === 0 && !failOnUnknownLicense && !failOnInvalidLicense) {
-    if (incomplete && failOnIncomplete) return { matched: [], exitCode: EXIT_CODES.INCOMPLETE };
+  const hasGate = Boolean(level || licenses.length > 0 || failOnUnknownLicense || failOnInvalidLicense);
+  const explicitFailOnIncomplete = failOnIncomplete === true;
+  const gateIncomplete = explicitFailOnIncomplete
+    ? Boolean(incomplete)
+    : Boolean(securityIncomplete ?? incomplete);
+  const shouldFailOnIncomplete = allowIncomplete
+    ? false
+    : (failOnIncomplete === false ? false : (explicitFailOnIncomplete || hasGate));
+
+  if (!hasGate) {
+    if (Boolean(incomplete) && explicitFailOnIncomplete && !allowIncomplete) {
+      return { matched: [], exitCode: EXIT_CODES.INCOMPLETE };
+    }
     return { matched: [], exitCode: EXIT_CODES.PASS };
   }
 
@@ -228,7 +241,11 @@ function evaluatePolicy(issues, policy = {}) {
     }
   }
 
-  if (incomplete && failOnIncomplete) {
+  if (matched.length > 0 && !explicitFailOnIncomplete) {
+    return { matched, exitCode: EXIT_CODES.POLICY_VIOLATION };
+  }
+
+  if (gateIncomplete && shouldFailOnIncomplete) {
     return { matched, exitCode: EXIT_CODES.INCOMPLETE };
   }
 

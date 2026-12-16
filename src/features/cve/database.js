@@ -4,6 +4,7 @@ const Database = require('better-sqlite3');
 const path = require('path');
 const fs = require('fs');
 const { getDevCompassHome } = require('../../shared/utils/devcompass-home');
+const processManager = require('../../shared/utils/process-manager');
 
 const CACHE_VERSION = 5;
 let _db = null;
@@ -65,8 +66,7 @@ function close() {
 }
 
 process.on('exit', close);
-process.once('SIGINT', () => { close(); });
-process.once('SIGTERM', () => { close(); });
+processManager.registerCleanup(close);
 
 const db = new Proxy({}, {
   get(_, prop) {

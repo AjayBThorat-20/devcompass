@@ -51,6 +51,7 @@ export interface AnalyzeOptions {
   reachableOnly?: boolean | null;
   onlyDirect?: boolean;
   failOnIncomplete?: boolean;
+  allowIncomplete?: boolean;
   baseline?: boolean;
   summaryFile?: string | null;
 }
@@ -171,6 +172,8 @@ export interface ProjectConfig {
   policy?: {
     failOnUnknownLicense: boolean;
     failOnInvalidLicense: boolean;
+    failOnIncomplete?: boolean;
+    allowIncomplete?: boolean;
     reachableOnly?: boolean;
   };
   cache?: {
@@ -298,6 +301,7 @@ export interface PreinstallOptions {
   failOnUnknownLicense?: boolean | null;
   failOnInvalidLicense?: boolean | null;
   failOnIncomplete?: boolean;
+  allowRemote?: boolean;
   inspectSource?: boolean;
 }
 
@@ -311,6 +315,7 @@ export interface PreinstallPackageResult {
   incompleteReason?: string;
   license: string | null;
   provenance: boolean;
+  provenanceDeclared?: boolean;
   provenanceVerified?: boolean | null;
   provenanceDetails?: Record<string, unknown>;
   tarballScanned?: boolean;
@@ -508,6 +513,7 @@ export function analyzeContainer(
     noCache?: boolean;
     failOn?: FailOnLevel | null;
     failOnIncomplete?: boolean;
+    allowIncomplete?: boolean;
   }
 ): Promise<Record<string, unknown>>;
 export function analyzeEcosystems(
@@ -521,6 +527,7 @@ export function analyzeEcosystems(
     failOnLicenses?: string[] | null;
     onlyDirect?: boolean;
     failOnIncomplete?: boolean;
+    allowIncomplete?: boolean;
     baseline?: boolean;
   }
 ): Promise<Record<string, unknown>>;
@@ -581,7 +588,9 @@ export function evaluatePolicy(
     directPackageIds?: Set<string> | null;
     packages?: Array<Record<string, unknown>> | null;
     incomplete?: boolean;
-    failOnIncomplete?: boolean;
+    securityIncomplete?: boolean;
+    failOnIncomplete?: boolean | null;
+    allowIncomplete?: boolean;
   }
 ): PolicyEvaluation;
 export function saveBaseline(issues: Issue[], projectPath: string): BaselineFile;

@@ -20,7 +20,7 @@ const { validateFailOn } = require('../services/policy-gate');
 
 const CONFIG_FILENAME = 'devcompass.config.json';
 const TOP_LEVEL_KEYS = ['$schema', 'failOn', 'policy', 'ignore', 'checks', 'cache'];
-const POLICY_KEYS = ['failOnUnknownLicense', 'failOnInvalidLicense', 'reachableOnly'];
+const POLICY_KEYS = ['failOnUnknownLicense', 'failOnInvalidLicense', 'reachableOnly', 'failOnIncomplete', 'allowIncomplete'];
 const CACHE_KEYS = ['incremental', 'ttlSeconds'];
 const IGNORE_KEYS = ['id', 'package', 'rule', 'reason', 'expires'];
 
@@ -81,7 +81,9 @@ function normalizeConfig(raw, configPath = null) {
   const policy = {
     failOnUnknownLicense: Boolean(rawPolicy.failOnUnknownLicense),
     failOnInvalidLicense: Boolean(rawPolicy.failOnInvalidLicense),
-    ...(rawPolicy.reachableOnly !== undefined ? { reachableOnly: Boolean(rawPolicy.reachableOnly) } : {})
+    ...(rawPolicy.reachableOnly !== undefined ? { reachableOnly: Boolean(rawPolicy.reachableOnly) } : {}),
+    ...(rawPolicy.failOnIncomplete !== undefined ? { failOnIncomplete: Boolean(rawPolicy.failOnIncomplete) } : {}),
+    ...(rawPolicy.allowIncomplete !== undefined ? { allowIncomplete: Boolean(rawPolicy.allowIncomplete) } : {})
   };
 
   const ignore = raw.ignore ?? [];

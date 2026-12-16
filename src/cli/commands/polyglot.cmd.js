@@ -27,6 +27,7 @@ module.exports = function registerPolyglotCommand(program) {
     .option('--fail-on <level>', 'Fail (exit 1) at or above severity: critical, high, medium, low, kev')
     .option('--fail-on-license <licenses>', 'Comma-separated restricted SPDX licenses')
     .option('--fail-on-incomplete', 'Exit 2 if lockfiles are missing or OSV lookups were skipped/failed')
+    .option('--allow-incomplete', 'Opt out of exit 2 when gated polyglot lookups are skipped or incomplete')
     .action(async (targetArg, options) => {
       try {
         const format = String(options.format || (options.json ? 'json' : 'console')).toLowerCase();
@@ -51,7 +52,8 @@ module.exports = function registerPolyglotCommand(program) {
           baseline: Boolean(options.baseline),
           failOn,
           failOnLicenses,
-          failOnIncomplete: Boolean(options.failOnIncomplete)
+          failOnIncomplete: options.failOnIncomplete ? true : null,
+          allowIncomplete: !!options.allowIncomplete
         });
 
         renderEcosystemReport(report, format);

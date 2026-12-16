@@ -250,7 +250,8 @@ async function analyzeEcosystems(projectPath = process.cwd(), options = {}) {
     failOnUnknownLicense = null,
     failOnInvalidLicense = null,
     onlyDirect = false,
-    failOnIncomplete = false,
+    failOnIncomplete = null,
+    allowIncomplete = false,
     baseline = false,
     applyConfigIgnores = true,
     osvClient = defaultOsvClient
@@ -416,7 +417,10 @@ async function analyzeEcosystems(projectPath = process.cwd(), options = {}) {
 
   const directPackageIds = new Set(allPackages.filter(p => p.direct).map(p => p.id));
   const effectiveFailOn = failOn || projectConfig.policy?.failOn || null;
-  const effectiveFailOnIncomplete = Boolean(failOnIncomplete || projectConfig.policy?.failOnIncomplete);
+  const effectiveFailOnIncomplete = failOnIncomplete !== null && failOnIncomplete !== undefined
+    ? Boolean(failOnIncomplete)
+    : (projectConfig.policy?.failOnIncomplete !== undefined ? Boolean(projectConfig.policy.failOnIncomplete) : null);
+  const effectiveAllowIncomplete = Boolean(allowIncomplete || projectConfig.policy?.allowIncomplete);
   const policyResult = evaluatePolicy(gateCandidates, {
     failOn: effectiveFailOn,
     failOnLicenses: failOnLicenses || projectConfig.policy?.failOnLicenses || null,
@@ -426,6 +430,7 @@ async function analyzeEcosystems(projectPath = process.cwd(), options = {}) {
     directPackageIds,
     packages: allPackages.map(p => ({ name: p.name, version: p.version, license: p.license, direct: p.direct })),
     failOnIncomplete: effectiveFailOnIncomplete,
+    allowIncomplete: effectiveAllowIncomplete,
     incomplete
   });
 

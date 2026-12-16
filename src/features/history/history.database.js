@@ -5,6 +5,7 @@ const path = require('path');
 const fs = require('fs');
 const { getDevCompassHome } = require('../../shared/utils/devcompass-home');
 const logger = require('../../shared/utils/logger').default;
+const processManager = require('../../shared/utils/process-manager');
 
 class HistoryDatabase {
   constructor() {
@@ -97,7 +98,6 @@ class HistoryDatabase {
 
 const instance = new HistoryDatabase();
 process.on('exit', () => instance.close());
-process.once('SIGINT', () => { instance.close(); });
-process.once('SIGTERM', () => { instance.close(); });
+processManager.registerCleanup(() => instance.close());
 
 module.exports = instance;

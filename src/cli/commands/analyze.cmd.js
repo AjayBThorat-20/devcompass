@@ -26,7 +26,8 @@ module.exports = function registerAnalyzeCommand(program) {
     .option('--reachable-only', 'Policy gates ignore statically proven unreachable vulnerabilities')
     .option('--no-reachability', 'Skip AST source-import and vulnerable-function reachability analysis')
     .option('--baseline', 'Policy gates ignore findings recorded in .devcompass-baseline.json (see `devcompass baseline save`)')
-    .option('--fail-on-incomplete', 'Exit 2 if a check could not complete or was skipped (network error, --offline)')
+    .option('--fail-on-incomplete', 'Exit 2 if any check could not complete or was skipped (default when gated)')
+    .option('--allow-incomplete', 'Opt out of exit 2 when security checks are skipped or incomplete under a policy gate or --ci')
     .option('--ci', 'CI mode - exit with error code if score below threshold')
     .option('--threshold <score>', 'Health score threshold for CI mode (default: 7.0)', '7.0')
     .option('--ecosystem', 'Also run the ecosystem/predictive checks (they call GitHub\'s API: 60 requests an hour without GITHUB_TOKEN)')
@@ -94,7 +95,8 @@ module.exports = function registerAnalyzeCommand(program) {
           reachableOnly: options.reachableOnly === true ? true : null,
           includeReachability: options.reachability !== false,
           onlyDirect: !!options.onlyDirect,
-          failOnIncomplete: !!options.failOnIncomplete,
+          failOnIncomplete: options.failOnIncomplete ? true : null,
+          allowIncomplete: !!options.allowIncomplete,
           baseline: !!options.baseline,
           includeEcosystem: !!options.ecosystem,
           includeUnusedCode: !!options.unusedCode,

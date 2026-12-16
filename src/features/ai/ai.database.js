@@ -4,6 +4,7 @@ const Database = require('better-sqlite3');
 const path = require('path');
 const fs = require('fs');
 const { getDevCompassHome } = require('../../shared/utils/devcompass-home');
+const processManager = require('../../shared/utils/process-manager');
 
 const ALLOWED_UPDATE_FIELDS = new Set(['api_key', 'model', 'base_url', 'is_active', 'max_tokens', 'temperature']);
 
@@ -181,7 +182,6 @@ class AIDatabase {
 
 const instance = new AIDatabase();
 process.on('exit', () => instance.close());
-process.once('SIGINT', () => { instance.close(); });
-process.once('SIGTERM', () => { instance.close(); });
+processManager.registerCleanup(() => instance.close());
 
 module.exports = instance;

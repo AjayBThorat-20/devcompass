@@ -38,6 +38,14 @@
         "reachableOnly": {
           "type": "boolean",
           "description": "Ignore statically proven unreachable vulnerabilities (not-imported or function-not-reached) in policy gates."
+        },
+        "failOnIncomplete": {
+          "type": "boolean",
+          "description": "Exit 2 whenever any collector or scan step is incomplete."
+        },
+        "allowIncomplete": {
+          "type": "boolean",
+          "description": "Opt out of default fail-closed exit code 2 when security checks are incomplete or skipped."
         }
       },
       "additionalProperties": false
