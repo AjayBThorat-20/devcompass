@@ -323,71 +323,99 @@ function parseUvLock(content, relFile, projectMeta = {}) {
   return { packages, edges, incomplete: false };
 }
 
-function parseRequirementsFile(filePath, rootDir, visited = new Set()) {
+function parseRequirementsFile(filePath, rootDir, visited = new Set(), inStack = new Set()) {
   const abs = path.resolve(filePath);
-  if (visited.has(abs) || !fs.existsSync(abs)) return { packages: [], edges: [], incomplete: false };
-  visited.add(abs);
-
   const relFile = path.relative(rootDir, abs).replace(/\\/g, '/') || path.basename(abs);
-  const lines = fs.readFileSync(abs, 'utf8').split(/\r?\n/);
-  const packages = [];
-  const edges = [];
-  let hasUnpinned = false;
-  const isDevFile = /dev|test/i.test(path.basename(abs));
-
-  let joined = '';
-  let startLine = 0;
-  for (let i = 0; i < lines.length; i++) {
-    const raw = lines[i];
-    const lineNum = i + 1;
-    if (!joined) startLine = lineNum;
-    const withoutComment = raw.replace(/\s+#.*$/, '').trimEnd();
-    if (withoutComment.endsWith('\\')) {
-      joined += `${withoutComment.slice(0, -1).trim()} `;
-      continue;
-    }
-    const line = `${joined}${withoutComment}`.trim();
-    joined = '';
-    if (!line || line.startsWith('#')) continue;
-
-    const reqInclude = line.match(/^(?:-r|--requirement)\s+(\S+)/);
-    if (reqInclude) {
-      const nested = parseRequirementsFile(path.resolve(path.dirname(abs), reqInclude[1]), rootDir, visited);
-      packages.push(...nested.packages);
-      edges.push(...nested.edges);
-      if (nested.incomplete) hasUnpinned = true;
-      continue;
-    }
-
-    const parsed = parsePep508Spec(line);
-    if (!parsed) continue;
-    if (!parsed.exact || !parsed.version) hasUnpinned = true;
-    const ver = parsed.version || 'unknown';
-    const id = `${parsed.name}@${ver}`;
-    packages.push({
-      id,
-      name: parsed.name,
-      rawName: parsed.rawName,
-      version: ver,
-      ecosystem: 'PyPI',
-      lang: 'python',
-      purl: toPyPurl(parsed.name, parsed.version),
-      direct: true,
-      dev: isDevFile,
-      optional: false,
-      resolvedExact: parsed.exact,
-      sourceFile: relFile,
-      line: startLine,
-      license: null
-    });
-    edges.push(['root', id]);
+  if (inStack.has(abs)) {
+    const reason = `Circular Python include detected: ${relFile}`;
+    return { packages: [], edges: [], incomplete: true, incompleteReason: reason, incompleteReasons: [reason] };
+  }
+  if (visited.has(abs)) return { packages: [], edges: [], incomplete: false, incompleteReason: null, incompleteReasons: [] };
+  if (!fs.existsSync(abs)) {
+    const reason = `Missing Python requirements/constraints file: ${relFile}`;
+    return { packages: [], edges: [], incomplete: true, incompleteReason: reason, incompleteReasons: [reason] };
   }
 
+  inStack.add(abs);
+  const packages = [];
+  const edges = [];
+  const incompleteReasons = [];
+  let hasUnpinned = false;
+  let incomplete = false;
+  const isDevFile = /dev|test/i.test(path.basename(abs));
+
+  try {
+    const lines = fs.readFileSync(abs, 'utf8').split(/\r?\n/);
+    let joined = '';
+    let startLine = 0;
+    for (let i = 0; i < lines.length; i++) {
+      const raw = lines[i];
+      const lineNum = i + 1;
+      if (!joined) startLine = lineNum;
+      const withoutComment = raw.replace(/\s+#.*$/, '').trimEnd();
+      if (withoutComment.endsWith('\\')) {
+        joined += `${withoutComment.slice(0, -1).trim()} `;
+        continue;
+      }
+      const line = `${joined}${withoutComment}`.trim();
+      joined = '';
+      if (!line || line.startsWith('#')) continue;
+
+      const reqInclude = line.match(/^(?:-r|--requirement|-c|--constraint)(?:\s+|=)["']?([^"'\s]+)["']?/);
+      if (reqInclude) {
+        const nested = parseRequirementsFile(path.resolve(path.dirname(abs), reqInclude[1]), rootDir, visited, inStack);
+        packages.push(...nested.packages);
+        edges.push(...nested.edges);
+        if (nested.incomplete) {
+          incomplete = true;
+          if (Array.isArray(nested.incompleteReasons) && nested.incompleteReasons.length > 0) {
+            incompleteReasons.push(...nested.incompleteReasons);
+          } else if (nested.incompleteReason) {
+            incompleteReasons.push(nested.incompleteReason);
+          }
+        }
+        continue;
+      }
+
+      const parsed = parsePep508Spec(line);
+      if (!parsed) continue;
+      if (!parsed.exact || !parsed.version) hasUnpinned = true;
+      const ver = parsed.version || 'unknown';
+      const id = `${parsed.name}@${ver}`;
+      packages.push({
+        id,
+        name: parsed.name,
+        rawName: parsed.rawName,
+        version: ver,
+        ecosystem: 'PyPI',
+        lang: 'python',
+        purl: toPyPurl(parsed.name, parsed.version),
+        direct: true,
+        dev: isDevFile,
+        optional: false,
+        resolvedExact: parsed.exact,
+        sourceFile: relFile,
+        line: startLine,
+        license: null
+      });
+      edges.push(['root', id]);
+    }
+  } finally {
+    inStack.delete(abs);
+    visited.add(abs);
+  }
+
+  if (hasUnpinned) {
+    incomplete = true;
+    incompleteReasons.push('requirements.txt contains unpinned or ranged Python specifiers without a lockfile');
+  }
+  const uniqueReasons = Array.from(new Set(incompleteReasons));
   return {
     packages,
     edges,
-    incomplete: hasUnpinned,
-    incompleteReason: hasUnpinned ? 'requirements.txt contains unpinned or ranged Python specifiers without a lockfile' : null
+    incomplete,
+    incompleteReason: uniqueReasons.join('; ') || null,
+    incompleteReasons: uniqueReasons
   };
 }
 
@@ -504,10 +532,11 @@ function parsePython(projectPath) {
         mergedEdges.push(...r.edges);
         if (r.incomplete) {
           incomplete = true;
-          if (r.incompleteReason) reasons.push(r.incompleteReason);
+          if (Array.isArray(r.incompleteReasons) && r.incompleteReasons.length > 0) reasons.push(...r.incompleteReasons);
+          else if (r.incompleteReason) reasons.push(r.incompleteReason);
         }
       }
-      parsed = { packages: mergedPkgs, edges: mergedEdges, incomplete, incompleteReason: reasons[0] || null };
+      parsed = { packages: mergedPkgs, edges: mergedEdges, incomplete, incompleteReason: Array.from(new Set(reasons)).join('; ') || null };
     } else if (projectMeta.directDeps.size > 0) {
       const pkgs = [];
       const edges = [];

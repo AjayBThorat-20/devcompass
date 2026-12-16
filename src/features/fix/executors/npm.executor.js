@@ -53,7 +53,7 @@ class NPMExecutor {
     this.projectPath = projectPath;
     this.packageManager = packageManager || detectPackageManager(projectPath) || 'npm';
     this.pmConfig = PM_COMMANDS[this.packageManager] || PM_COMMANDS.npm;
-    this._run = commandRunner || ((args) => runPackageManager(this.pmConfig.bin, args, { cwd: this.projectPath, timeout: 60000 }));
+    this._run = commandRunner || ((args) => runPackageManager(this.pmConfig.bin, args, { cwd: this.projectPath, timeout: 180000 }));
   }
 
   executeUpdate(packageName, version) {
@@ -104,12 +104,14 @@ class NPMExecutor {
   }
 
   executeOverride(packageName, version) {
+    let origPkgRaw = null;
+    const pkgPath = path.join(this.projectPath, 'package.json');
     try {
       const safePackageName = sanitizePackageName(packageName);
       const cleanVer = String(version || '').replace(/^>=/, '');
       const safeVersion = sanitizeVersion(cleanVer);
-      const pkgPath = path.join(this.projectPath, 'package.json');
-      const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
+      origPkgRaw = fs.readFileSync(pkgPath, 'utf8');
+      const pkg = JSON.parse(origPkgRaw);
       const spec = `>=${safeVersion}`;
       applyManifestOverride(pkg, this.pmConfig.overrideField, safePackageName, spec);
       fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + '\n', 'utf8');
@@ -122,6 +124,9 @@ class NPMExecutor {
         packageManager: this.pmConfig.bin
       };
     } catch (error) {
+      if (origPkgRaw !== null) {
+        try { fs.writeFileSync(pkgPath, origPkgRaw, 'utf8'); } catch { /* ignore restore errors */ }
+      }
       return { success: false, package: packageName, error: error.message };
     }
   }

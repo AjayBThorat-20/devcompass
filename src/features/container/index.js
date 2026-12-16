@@ -249,7 +249,8 @@ async function analyzeContainer(targetPath = process.cwd(), options = {}) {
     failOnLicenses = null,
     failOnUnknownLicense = null,
     failOnInvalidLicense = null,
-    failOnIncomplete = false,
+    failOnIncomplete = null,
+    allowIncomplete = false,
     applyConfigIgnores = true,
     osvClient = defaultOsvClient,
     runner = undefined
@@ -329,6 +330,17 @@ async function analyzeContainer(targetPath = process.cwd(), options = {}) {
   const allBundledNpmPackages = [];
 
   for (const inv of inventories) {
+    const hasDistroIdentity = Boolean(inv.distro?.id && inv.distro.id !== 'unknown');
+    if (hasDistroIdentity && inv.hasSupportedPkgDb === false) {
+      incomplete = true;
+      const distroName = inv.distro?.prettyName || inv.distro?.id || 'unknown';
+      const isRpmLike = /^(?:rhel|rocky|almalinux|fedora|centos|amzn|ol|opensuse|sles)$/i.test(inv.distro?.id || '');
+      incompleteReasons.push(
+        isRpmLike
+          ? `Detected ${distroName} (${inv.imageTag || inv.source}), which uses RPM packages — no supported OS package database (APK/DPKG) could be scanned`
+          : `Detected ${distroName} (${inv.imageTag || inv.source}), but no supported OS package database (APK/DPKG) was found`
+      );
+    }
     for (const f of inv.configFindings || []) {
       rawFindings.push(buildNormalizedIssue(f));
     }
@@ -444,13 +456,17 @@ async function analyzeContainer(targetPath = process.cwd(), options = {}) {
     : { kept: rawFindings, ignored: [], expired: [] };
 
   const effectiveFailOn = failOn || projectConfig.policy?.failOn || null;
-  const effectiveFailOnIncomplete = Boolean(failOnIncomplete || projectConfig.policy?.failOnIncomplete);
+  const effectiveFailOnIncomplete = failOnIncomplete !== null && failOnIncomplete !== undefined
+    ? Boolean(failOnIncomplete)
+    : (projectConfig.policy?.failOnIncomplete !== undefined ? Boolean(projectConfig.policy.failOnIncomplete) : null);
+  const effectiveAllowIncomplete = Boolean(allowIncomplete || projectConfig.policy?.allowIncomplete);
   const policyResult = evaluatePolicy(findings, {
     failOn: effectiveFailOn,
     failOnLicenses: failOnLicenses || projectConfig.policy?.failOnLicenses || null,
     failOnUnknownLicense: failOnUnknownLicense ?? projectConfig.policy?.failOnUnknownLicense ?? false,
     failOnInvalidLicense: failOnInvalidLicense ?? projectConfig.policy?.failOnInvalidLicense ?? false,
     failOnIncomplete: effectiveFailOnIncomplete,
+    allowIncomplete: effectiveAllowIncomplete,
     incomplete
   });
 

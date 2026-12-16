@@ -22,13 +22,37 @@ const { detectPackageManager, loadDependencyGraph } = require('../../core/graph'
 const processManager = require('../../shared/utils/process-manager');
 const logger = require('../../shared/utils/logger').default;
 
+const LOCKFILE_NAMES = ['package-lock.json', 'pnpm-lock.yaml', 'yarn.lock', 'bun.lock', 'bun.lockb'];
+
+function isSecurityScanIncomplete(analysisResult, targetedActions = []) {
+  const meta = analysisResult?.metadata;
+  if (!meta) return false;
+  const cveStatus = meta.collectorStatus?.cve?.status;
+  const needsSecurity = targetedActions.some(a =>
+    a?.source === 'NpmAudit' || a?.metadata?.source === 'NpmAudit' || a?.metadata?.source === 'security'
+  );
+  const secStatus = meta.collectorStatus?.security?.status;
+  const secIncomplete = needsSecurity && (
+    Boolean(meta.scanIncomplete?.security)
+    || (secStatus !== undefined && secStatus !== 'complete')
+  );
+  return Boolean(
+    meta.cveScanIncomplete
+    || meta.scanIncomplete?.cve
+    || (cveStatus !== undefined && cveStatus !== 'complete')
+    || secIncomplete
+  );
+}
+
 function verifyTargetedVulnerabilities(targetedActions, afterAnalysis) {
   if (!Array.isArray(targetedActions) || targetedActions.length === 0) {
     return { checked: false, incomplete: false, targetedCount: 0, resolvedCount: 0, remaining: [] };
   }
-  const cveIncomplete = Boolean(afterAnalysis?.metadata?.cveScanIncomplete || afterAnalysis?.metadata?.scanIncomplete?.cve);
-  const postSecurity = (Array.isArray(afterAnalysis?.issues) ? afterAnalysis.issues : [])
-    .filter(issue => issue && issue.type === 'security');
+  const cveIncomplete = isSecurityScanIncomplete(afterAnalysis, targetedActions);
+  const candidateIssues = Array.isArray(afterAnalysis?._allIssuesBeforeIgnores)
+    ? afterAnalysis._allIssuesBeforeIgnores
+    : (Array.isArray(afterAnalysis?.issues) ? afterAnalysis.issues : []);
+  const postSecurity = candidateIssues.filter(issue => issue && issue.type === 'security');
 
   const remaining = [];
   for (const action of targetedActions) {
@@ -68,14 +92,40 @@ function verifyTargetedVulnerabilities(targetedActions, afterAnalysis) {
   };
 }
 
-async function performVerifyRollback({ projectPath, fixSession, npmSucceeded, packageManager, rollbackInstallRunner }) {
+async function performVerifyRollback({
+  projectPath,
+  fixSession,
+  npmSucceeded,
+  packageManager,
+  rollbackInstallRunner,
+  preExistingLockfiles = null
+}) {
   const { restoreSession } = require('./services/fix-session.service');
   const restoreResult = restoreSession(projectPath, fixSession.sessionId);
+  if (preExistingLockfiles instanceof Set) {
+    for (const lockName of LOCKFILE_NAMES) {
+      if (!preExistingLockfiles.has(lockName)) {
+        const createdLock = path.join(projectPath, lockName);
+        if (fs.existsSync(createdLock)) {
+          try { fs.rmSync(createdLock, { force: true }); } catch { /* ignore */ }
+        }
+      }
+    }
+  }
   let dependencyRollbackComplete = !npmSucceeded;
   if (npmSucceeded) {
     try {
-      if (rollbackInstallRunner) await rollbackInstallRunner(projectPath);
-      else runPackageManager(packageManager, ['install'], { cwd: projectPath, timeout: 120000 });
+      if (rollbackInstallRunner) {
+        await rollbackInstallRunner(projectPath);
+      } else if (packageManager === 'npm' && fs.existsSync(path.join(projectPath, 'package-lock.json'))) {
+        try {
+          runPackageManager(packageManager, ['ci'], { cwd: projectPath, timeout: 180000 });
+        } catch {
+          runPackageManager(packageManager, ['install'], { cwd: projectPath, timeout: 180000 });
+        }
+      } else {
+        runPackageManager(packageManager, ['install'], { cwd: projectPath, timeout: 180000 });
+      }
       dependencyRollbackComplete = true;
     } catch (installErr) {
       dependencyRollbackComplete = false;
@@ -120,6 +170,16 @@ async function runFix(options = {}) {
     const issues = analysisResult.issues;
 
     if (!issues || issues.length === 0) {
+      if (isSecurityScanIncomplete(analysisResult)) {
+        console.error(chalk.yellow('\n⚠️  CVE/security scan did not complete — cannot confirm there are no security issues to fix.\n'));
+        process.exitCode = 2;
+        return {
+          status: 'scan_incomplete',
+          verified: false,
+          exitCode: 2,
+          summary: { total: 0, succeeded: 0, failed: 0, skipped: 0 }
+        };
+      }
       console.log('\n✅ No issues to fix!\n');
       return;
     }
@@ -165,18 +225,19 @@ async function runFix(options = {}) {
       throw new Error(`Backup failed (${backupResult.error}); aborting fix to avoid unrecoverable package.json changes`);
     }
 
-    // Snapshotted *before* npm install/uninstall runs, so --verify or a
-    // --migrate-syntax undo can restore package.json/package-lock.json to their
-    // true pre-fix state, not the state after the version bump already landed.
-    let fixSession = null;
+    // Always snapshot pre-fix package.json + lockfiles before running any
+    // non-dry-run fix actions, so --verify rollback and `devcompass fix undo`
+    // can restore manifests & lockfiles reliably even on partial/incomplete exits.
+    const preExistingLockfiles = new Set();
+    const fixSession = new FixSessionManager(projectPath);
     let fixSessionFinalized = false;
-    if (migrateSyntaxEnabled || verify) {
-      fixSession = new FixSessionManager(projectPath);
-      fixSession.start({ mode, migrateSyntax: migrateSyntaxEnabled, verify });
-      fixSession.snapshotFile(path.join(projectPath, 'package.json'));
-      for (const lockName of ['package-lock.json', 'pnpm-lock.yaml', 'yarn.lock', 'bun.lock', 'bun.lockb']) {
-        const lockPath = path.join(projectPath, lockName);
-        if (fs.existsSync(lockPath)) fixSession.snapshotFile(lockPath);
+    fixSession.start({ mode, migrateSyntax: migrateSyntaxEnabled, verify });
+    fixSession.snapshotFile(path.join(projectPath, 'package.json'));
+    for (const lockName of LOCKFILE_NAMES) {
+      const lockPath = path.join(projectPath, lockName);
+      if (fs.existsSync(lockPath)) {
+        preExistingLockfiles.add(lockName);
+        fixSession.snapshotFile(lockPath);
       }
     }
 
@@ -284,7 +345,7 @@ async function runFix(options = {}) {
 
         if (!verifyOutcome.passed) {
           console.error(chalk.red(`\n❌ Verification failed (exit ${verifyOutcome.code ?? 1}) — rolling back changes...`));
-          const rb = await performVerifyRollback({ projectPath, fixSession, npmSucceeded, packageManager, rollbackInstallRunner });
+          const rb = await performVerifyRollback({ projectPath, fixSession, npmSucceeded, packageManager, rollbackInstallRunner, preExistingLockfiles });
           const status = rb.rolledBack ? 'rolled_back' : 'rollback_incomplete';
           process.exitCode = 1;
           return {
@@ -309,7 +370,13 @@ async function runFix(options = {}) {
       const remediationCheck = verifyTargetedVulnerabilities(executedSecurityActions, afterAnalysis);
       const shouldEnforceSecurityRescan = Boolean(
         executedSecurityActions.length > 0
-        && (verifyVulnerabilities === true || (verifyVulnerabilities !== false && (!analyzeOverride || afterAnalysis?.metadata?.scanIncomplete)))
+        && (
+          verifyVulnerabilities === true
+          || (
+            verifyVulnerabilities !== false
+            && (!analyzeOverride || afterAnalysis?.metadata?.scanIncomplete || afterAnalysis?.metadata?.collectorStatus)
+          )
+        )
       );
 
       let securityVerified = null;
@@ -319,8 +386,10 @@ async function runFix(options = {}) {
 
       if (verify) {
         if (shouldEnforceSecurityRescan && remediationCheck.incomplete) {
-          console.error(chalk.yellow('\n⚠️  Application tests passed, but post-fix CVE rescan was incomplete — targeted vulnerabilities could not be confirmed fixed.\n'));
-          if (!migrateSyntaxEnabled) cleanupTemporarySession(fixSession);
+          fixSession.finalize();
+          fixSessionFinalized = true;
+          console.error(chalk.yellow('\n⚠️  Application tests passed, but post-fix CVE rescan was incomplete — targeted vulnerabilities could not be confirmed fixed.'));
+          console.error(chalk.gray('   Run `devcompass fix undo` to revert manifest changes if needed.\n'));
           process.exitCode = 2;
           renderFixResult(executor, beforeScore, afterAnalysis.healthScore);
           return {
@@ -334,13 +403,14 @@ async function runFix(options = {}) {
             manifestRolledBack: null,
             dependencyRollbackComplete: null,
             remediationCheck,
+            sessionId: fixSession.sessionId,
             summary
           };
         }
         if (shouldEnforceSecurityRescan && remediationCheck.remaining.length > 0) {
           const names = remediationCheck.remaining.map(r => `${r.package}@${r.version}`).join(', ');
           console.error(chalk.red(`\n❌ Targeted security vulnerability(s) still remain after remediation (${names}) — rolling back changes...`));
-          const rb = await performVerifyRollback({ projectPath, fixSession, npmSucceeded, packageManager, rollbackInstallRunner });
+          const rb = await performVerifyRollback({ projectPath, fixSession, npmSucceeded, packageManager, rollbackInstallRunner, preExistingLockfiles });
           process.exitCode = 1;
           return {
             status: rb.rolledBack ? 'verification_failed' : 'rollback_incomplete',
@@ -360,9 +430,55 @@ async function runFix(options = {}) {
         }
 
         console.log(chalk.green('✔ Verification passed!\n'));
-        if (!migrateSyntaxEnabled) cleanupTemporarySession(fixSession);
-      } else if (fixSession && !migratedCount) {
-        cleanupTemporarySession(fixSession);
+        if (!migrateSyntaxEnabled && !hasFailures) cleanupTemporarySession(fixSession);
+        else { fixSession.finalize(); fixSessionFinalized = true; }
+      } else {
+        if (shouldEnforceSecurityRescan && remediationCheck.incomplete) {
+          fixSession.finalize();
+          fixSessionFinalized = true;
+          console.error(chalk.yellow('\n⚠️  Post-fix CVE rescan was incomplete — targeted vulnerabilities could not be confirmed fixed.'));
+          console.error(chalk.gray('   Run `devcompass fix undo` to revert manifest changes if needed.\n'));
+          process.exitCode = 2;
+          renderFixResult(executor, beforeScore, afterAnalysis.healthScore);
+          return {
+            status: 'security_verification_incomplete',
+            verified: false,
+            applicationVerified: null,
+            securityVerified: false,
+            exitCode: 2,
+            partialFailure: hasFailures,
+            rolledBack: false,
+            manifestRolledBack: null,
+            dependencyRollbackComplete: null,
+            remediationCheck,
+            sessionId: fixSession.sessionId,
+            summary
+          };
+        }
+        if (shouldEnforceSecurityRescan && remediationCheck.remaining.length > 0) {
+          fixSession.finalize();
+          fixSessionFinalized = true;
+          const names = remediationCheck.remaining.map(r => `${r.package}@${r.version}`).join(', ');
+          console.error(chalk.red(`\n❌ Targeted security vulnerability(s) still remain after remediation (${names}). Run \`devcompass fix undo\` to revert.\n`));
+          process.exitCode = 2;
+          renderFixResult(executor, beforeScore, afterAnalysis.healthScore);
+          return {
+            status: 'verification_failed',
+            verified: false,
+            applicationVerified: null,
+            securityVerified: false,
+            exitCode: 2,
+            partialFailure: hasFailures,
+            rolledBack: false,
+            manifestRolledBack: null,
+            dependencyRollbackComplete: null,
+            remediationCheck,
+            sessionId: fixSession.sessionId,
+            summary
+          };
+        }
+        if (fixSession && !migratedCount && !hasFailures) cleanupTemporarySession(fixSession);
+        else if (fixSession && !fixSessionFinalized) { fixSession.finalize(); fixSessionFinalized = true; }
       }
 
       if (hasFailures) process.exitCode = 1;

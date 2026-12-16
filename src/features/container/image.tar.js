@@ -293,6 +293,7 @@ function isInterestingImageFile(normPath) {
     || normPath === 'usr/lib/os-release'
     || normPath === 'etc/alpine-release'
     || normPath === 'etc/debian_version'
+    || normPath === 'etc/redhat-release'
     || normPath === 'lib/apk/db/installed'
     || normPath === 'usr/lib/apk/db/installed'
     || normPath === 'var/lib/dpkg/status'
@@ -417,21 +418,34 @@ function buildInventoryFromVfs(vfs, configJson, sourceLabel, imageTag = null) {
     || '';
   const alpineRelease = vfs.get('etc/alpine-release')?.toString('utf8') || null;
   const debianVersion = vfs.get('etc/debian_version')?.toString('utf8') || null;
-  const distro = parseOsRelease(osReleaseText, { alpineRelease, debianVersion });
+  const redhatRelease = vfs.get('etc/redhat-release')?.toString('utf8') || null;
+  let distro = parseOsRelease(osReleaseText, { alpineRelease, debianVersion });
+  if (distro.id === 'unknown' && redhatRelease) {
+    distro = {
+      ...distro,
+      id: 'rhel',
+      prettyName: redhatRelease.trim() || 'Red Hat Enterprise Linux',
+      osvEcosystem: 'Red Hat'
+    };
+  }
 
   const pkgLists = [];
   const apkText = vfs.get('lib/apk/db/installed')?.toString('utf8')
     || vfs.get('usr/lib/apk/db/installed')?.toString('utf8');
+  const hasApkDb = Boolean(apkText);
   if (apkText) pkgLists.push(parseApkInstalled(apkText, distro));
 
   const dpkgMain = vfs.get('var/lib/dpkg/status')?.toString('utf8');
+  let hasDpkgDb = Boolean(dpkgMain);
   if (dpkgMain) pkgLists.push(parseDpkgStatus(dpkgMain, distro));
 
   for (const [p, buf] of vfs.entries()) {
     if (p.startsWith('var/lib/dpkg/status.d/')) {
+      hasDpkgDb = true;
       pkgLists.push(parseDpkgStatus(buf.toString('utf8'), distro));
     }
   }
+  const hasSupportedPkgDb = hasApkDb || hasDpkgDb;
 
   const osPackages = mergeOsPackages(pkgLists);
   const npmPackages = extractNpmPackagesFromVfs(vfs);
@@ -441,6 +455,9 @@ function buildInventoryFromVfs(vfs, configJson, sourceLabel, imageTag = null) {
     source: sourceLabel,
     imageTag: imageTag || sourceLabel,
     distro,
+    hasApkDb,
+    hasDpkgDb,
+    hasSupportedPkgDb,
     osPackages,
     npmPackages,
     config: configJson
@@ -593,6 +610,7 @@ async function inspectImageDirectory(dirPath, { imageTag = null } = {}) {
     'usr/lib/os-release',
     'etc/alpine-release',
     'etc/debian_version',
+    'etc/redhat-release',
     'lib/apk/db/installed',
     'usr/lib/apk/db/installed',
     'var/lib/dpkg/status'
