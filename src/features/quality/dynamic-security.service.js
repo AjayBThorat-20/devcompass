@@ -109,6 +109,10 @@ async function runNpmAudit(projectPath) {
 }
 
 function parseAuditData(auditData) {
+  if (!auditData || typeof auditData !== 'object' || auditData.error) {
+    const errMsg = auditData?.error?.summary || auditData?.error?.code || auditData?.message || 'npm audit returned an error';
+    return { vulnerabilities: [], summary: { total: 0, critical: 0, high: 0, moderate: 0, low: 0 }, incomplete: true, incompleteReason: errMsg };
+  }
   const vulnerabilities = [];
   let critical = 0, high = 0, moderate = 0, low = 0;
 

@@ -59,7 +59,7 @@ async function analyzeSupplyChain(projectPath, dependencies = {}, options = {}) 
       sizeJumps: 0,
       provenanceDowngrades: 0,
       hallucinatedPackages: 0,
-      provenanceVerified: 0
+      provenanceDeclared: 0
     }
   };
 
@@ -67,14 +67,16 @@ async function analyzeSupplyChain(projectPath, dependencies = {}, options = {}) 
 
   try {
     const warnings = [...localWarnings];
-    let provenanceVerified = 0;
+    let provenanceDeclared = 0;
 
     let pkgRegistryMap = registryData;
+    let registryFetchError = null;
     if (!pkgRegistryMap) {
       try {
         pkgRegistryMap = await registryClient.fetchBatch(packages, useCache);
       } catch (err) {
         logger.debug('[supply-chain] Registry supply-chain check skipped:', err.message);
+        registryFetchError = err.message || 'Registry lookup failed';
         pkgRegistryMap = new Map();
       }
     }
@@ -82,7 +84,7 @@ async function analyzeSupplyChain(projectPath, dependencies = {}, options = {}) 
     if (pkgRegistryMap instanceof Map && pkgRegistryMap.size > 0) {
       for (const [pkgName, pkgMeta] of pkgRegistryMap.entries()) {
         const sc = pkgMeta?.supplyChain;
-        if (sc?.hasProvenance) provenanceVerified++;
+        if (sc?.hasProvenance) provenanceDeclared++;
         const confusion = detectDependencyConfusionRisk(pkgName, {
           existsOnRegistry: true,
           declaredRepoUrl: sc?.repositoryUrl || null,
@@ -156,6 +158,21 @@ async function analyzeSupplyChain(projectPath, dependencies = {}, options = {}) 
       }
     }
 
+    const notFoundCount = packages.filter(
+      pkg => typeof registryClient.wasNotFound === 'function' && registryClient.wasNotFound(pkg)
+    ).length;
+    const missingRegistryPackages = !registryData
+      ? packages.filter(pkg => (
+        !(pkgRegistryMap instanceof Map && pkgRegistryMap.has(pkg))
+        && !(typeof registryClient.wasNotFound === 'function' && registryClient.wasNotFound(pkg))
+      ))
+      : [];
+    const registryIncomplete = !registryData && (
+      Boolean(registryFetchError)
+      || (pkgRegistryMap instanceof Map && (pkgRegistryMap.size + notFoundCount) < packages.length)
+      || missingRegistryPackages.length > 0
+    );
+
     return {
       warnings,
       total: warnings.length,
@@ -169,14 +186,17 @@ async function analyzeSupplyChain(projectPath, dependencies = {}, options = {}) 
         sizeJumps: warnings.filter(w => w.type === 'tarball-size-jump').length,
         provenanceDowngrades: warnings.filter(w => w.type === 'provenance-downgrade').length,
         hallucinatedPackages: warnings.filter(w => w.type === 'hallucinated-package' || w.type === 'dependency-confusion').length,
-        provenanceVerified,
+        provenanceDeclared,
         critical: auditResult.summary?.critical || 0,
         high: auditResult.summary?.high || 0
       },
       audit: auditResult,
-      incomplete: !!auditResult.incomplete || unverified.length > 0,
+      incomplete: !!auditResult.incomplete || unverified.length > 0 || registryIncomplete,
       incompleteReason: [
-        auditResult.incomplete ? 'npm audit could not be run for this project' : null,
+        registryIncomplete
+          ? (registryFetchError || `registry lookup incomplete (${packages.length - missingRegistryPackages.length}/${packages.length} packages checked)`)
+          : null,
+        auditResult.incomplete ? (auditResult.incompleteReason || 'npm audit could not be run for this project') : null,
         unverified.length > 0 ? `could not fetch download counts to check ${unverified.join(', ')} for typosquatting` : null
       ].filter(Boolean).join('; ') || undefined
     };

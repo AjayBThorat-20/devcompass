@@ -56,7 +56,7 @@ function summarizeVerdict(findings, incomplete, { failOn = 'high', strict = fals
   return { verdict, exitCode };
 }
 
-function buildRemoteSpecReport(parsed, rawSpec) {
+function buildRemoteSpecReport(parsed, rawSpec, { install = false, allowRemote = false } = {}) {
   const findings = [];
   if (parsed.isUnsafeSource) {
     findings.push({
@@ -66,6 +66,14 @@ function buildRemoteSpecReport(parsed, rawSpec) {
       message: `Unpinned/insecure ${parsed.sourceType}:// source "${rawSpec}" lacks registry integrity and TLS verification`,
       fix: 'Install a versioned package from https://registry.npmjs.org instead'
     });
+  } else if (install && !allowRemote) {
+    findings.push({
+      ruleId: 'unverified-remote-source',
+      severity: 'HIGH',
+      blocking: true,
+      message: `Direct remote package URL "${rawSpec}" cannot be installed with --install unless --allow-remote is passed`,
+      fix: 'Install a versioned package from https://registry.npmjs.org or pass --allow-remote explicitly'
+    });
   } else {
     findings.push({
       ruleId: 'unverified-remote-source',
@@ -74,11 +82,12 @@ function buildRemoteSpecReport(parsed, rawSpec) {
       message: `Direct remote package URL "${rawSpec}" bypasses npm registry provenance and version telemetry`
     });
   }
+  const hasBlocking = findings.some(f => f.blocking);
   return {
     spec: rawSpec,
     package: parsed.name,
     version: null,
-    verdict: parsed.isUnsafeSource ? 'block' : 'warn',
+    verdict: hasBlocking ? 'block' : 'warn',
     incomplete: false,
     findings,
     installScripts: [],
@@ -164,6 +173,8 @@ async function checkPackageBeforeInstall(rawSpec, options = {}) {
     strict = false,
     failOnIncomplete = false,
     inspectSource = false,
+    install = false,
+    allowRemote = false,
     nowMs = Date.now(),
     fetchPackument = pkg => registryClient.fetchRawPackument(pkg),
     queryOsv = (name, ver) => osvClient.queryPackage(name, ver),
@@ -178,7 +189,7 @@ async function checkPackageBeforeInstall(rawSpec, options = {}) {
   const policy = resolveEffectivePolicy(options);
 
   if (parsed.isRemoteUrl) {
-    const remote = buildRemoteSpecReport(parsed, rawSpec);
+    const remote = buildRemoteSpecReport(parsed, rawSpec, { install, allowRemote });
     const { verdict, exitCode } = summarizeVerdict(remote.findings, false, { failOn: policy.failOn, strict, failOnIncomplete });
     return { ...remote, verdict, exitCode };
   }
@@ -479,7 +490,7 @@ async function checkPackageBeforeInstall(rawSpec, options = {}) {
     }
   }
 
-  // Provenance cryptographic failure findings
+  // Provenance cryptographic failure & incomplete checks
   if (provenanceDetails && ['invalid', 'digest-mismatch', 'repo-mismatch'].includes(provenanceDetails.status)) {
     findings.push({
       ruleId: 'provenance-mismatch',
@@ -487,6 +498,9 @@ async function checkPackageBeforeInstall(rawSpec, options = {}) {
       blocking: true,
       message: `Provenance verification failed (${provenanceDetails.status}): ${provenanceDetails.errors.join('; ')}`
     });
+  } else if (provenanceDetails && provenanceDetails.present && (provenanceDetails.incomplete || provenanceDetails.status === 'incomplete' || provenanceDetails.status === 'unverified')) {
+    incomplete = true;
+    incompleteReasons.push(provenanceDetails.errors?.[0] || `Provenance verification incomplete (${provenanceDetails.status})`);
   }
 
   // Tarball in-memory source & SRI integrity findings

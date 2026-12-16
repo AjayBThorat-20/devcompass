@@ -181,12 +181,13 @@ function verifyDsseEnvelope(dsseEnvelope, verificationMaterial, { fallbackPublic
 
   let signatureValid = false;
   try {
-    if (verifyKey.asymmetricKeyType === 'ed25519' || verifyKey.asymmetricKeyType === 'ed448') {
-      signatureValid = crypto.verify(null, pae, verifyKey, sigBuf);
+    const keyObj = typeof verifyKey === 'string' ? crypto.createPublicKey(verifyKey) : verifyKey;
+    if (keyObj.asymmetricKeyType === 'ed25519' || keyObj.asymmetricKeyType === 'ed448') {
+      signatureValid = crypto.verify(null, pae, keyObj, sigBuf);
     } else {
-      signatureValid = crypto.verify('sha256', pae, verifyKey, sigBuf);
-      if (!signatureValid && verifyKey.asymmetricKeyType === 'ec' && sigBuf.length === 64) {
-        signatureValid = crypto.verify('sha256', pae, { key: verifyKey, dsaEncoding: 'ieee-p1363' }, sigBuf);
+      signatureValid = crypto.verify('sha256', pae, keyObj, sigBuf);
+      if (!signatureValid && keyObj.asymmetricKeyType === 'ec' && sigBuf.length === 64) {
+        signatureValid = crypto.verify('sha256', pae, { key: keyObj, dsaEncoding: 'ieee-p1363' }, sigBuf);
       }
     }
   } catch (err) {
@@ -273,13 +274,19 @@ function verifyAttestationBundle(bundleResponse, {
 
   const parsedSri = parseSriDigest(integrity);
   let matchedSubject = false;
+  let missingSubjectVersion = false;
   let digestMismatch = false;
   let matchedDigest = false;
+  let missingDigest = false;
 
   for (const subj of statement.subject) {
     const parsedSubj = normalizeSubjectPackage(subj?.name);
     if (!parsedSubj || (packageName && parsedSubj.name !== packageName)) continue;
-    if (version && parsedSubj.version && parsedSubj.version !== version) continue;
+    if (!parsedSubj.version) {
+      missingSubjectVersion = true;
+      continue;
+    }
+    if (version && parsedSubj.version !== version) continue;
     matchedSubject = true;
 
     if (parsedSri) {
@@ -287,7 +294,11 @@ function verifyAttestationBundle(bundleResponse, {
       if (actualHex) {
         if (actualHex === parsedSri.hex) matchedDigest = true;
         else digestMismatch = true;
+      } else {
+        missingDigest = true;
       }
+    } else {
+      missingDigest = true;
     }
   }
 
@@ -295,25 +306,37 @@ function verifyAttestationBundle(bundleResponse, {
   const declaredSlug = normalizeRepoSlug(declaredRepoUrl);
   const repoMismatch = Boolean(declaredSlug && claims.normalizedSourceRepo && declaredSlug !== claims.normalizedSourceRepo);
 
+  const onlyMissingSubjectVersion = !matchedSubject && missingSubjectVersion;
   if (!matchedSubject) {
-    errors.push(`Attestation subject does not match ${packageName}@${version}`);
+    errors.push(
+      onlyMissingSubjectVersion
+        ? `Attestation subject is missing package version for ${packageName}`
+        : `Attestation subject does not match ${packageName}@${version}`
+    );
   }
   if (digestMismatch && !matchedDigest) {
     errors.push('Attestation tarball digest does not match registry dist.integrity');
+  } else if (matchedSubject && !matchedDigest && missingDigest) {
+    errors.push('Attestation tarball digest or registry integrity is missing — digest verification incomplete');
   }
   if (repoMismatch) {
     errors.push(`Attested source repository (${claims.normalizedSourceRepo}) does not match declared repository (${declaredSlug})`);
   }
 
   let status = 'verified';
+  let incomplete = false;
   if (!sigRes.signatureValid) status = 'invalid';
+  else if (onlyMissingSubjectVersion) { status = 'incomplete'; incomplete = true; }
   else if (!matchedSubject || (digestMismatch && !matchedDigest)) status = 'digest-mismatch';
+  else if (!matchedDigest) { status = 'incomplete'; incomplete = true; }
   else if (repoMismatch) status = 'repo-mismatch';
 
   return {
     present: true,
     verified: status === 'verified',
+    incomplete,
     status,
+    trustChainChecked: false,
     predicateType: claims.predicateType || entry?.predicateType || null,
     builderId: claims.builderId,
     sourceRepository: claims.sourceRepository,
@@ -360,7 +383,8 @@ async function verifyPackageProvenance({
     return {
       present: true,
       verified: false,
-      status: 'unverified',
+      incomplete: true,
+      status: 'incomplete',
       errors: ['Offline mode — skipped provenance attestation verification']
     };
   }
@@ -376,7 +400,8 @@ async function verifyPackageProvenance({
     return {
       present: true,
       verified: false,
-      status: 'unverified',
+      incomplete: true,
+      status: 'incomplete',
       errors: [error.message || 'Could not fetch provenance attestation bundle']
     };
   }

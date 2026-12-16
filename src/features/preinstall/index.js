@@ -22,7 +22,7 @@ function renderCheckReport(report) {
     const flags = [
       item.license ? `license: ${item.license}` : null,
       item.provenanceVerified === true
-        ? 'provenance: crypto-verified'
+        ? 'provenance: signature valid, trust chain not checked'
         : (item.provenance ? 'provenance: declared' : null),
       item.tarballScanned ? 'source: scanned' : null
     ].filter(Boolean).join(' · ');
@@ -50,7 +50,16 @@ function buildInstallArgs(packageManager, specs, saveDev = false) {
   const pm = ['npm', 'pnpm', 'yarn', 'bun'].includes(packageManager) ? packageManager : 'npm';
   const verb = pm === 'npm' ? 'install' : 'add';
   const devFlag = saveDev ? (pm === 'npm' ? ['--save-dev'] : ['-D']) : [];
-  return { pm, args: [verb, ...devFlag, ...specs] };
+  return { pm, args: [verb, '--ignore-scripts', ...devFlag, ...specs] };
+}
+
+function resolvePinnedInstallSpecs(packages, results) {
+  return (results || []).map((item, idx) => {
+    if (item?.package && item?.version && item.version !== 'unknown' && !/^(https?:|git\+|git:|github:|gitlab:|bitbucket:|file:)/i.test(item.spec || '')) {
+      return `${item.package}@${item.version}`;
+    }
+    return packages[idx] || item?.spec;
+  }).filter(Boolean);
 }
 
 async function runCheck(packages, options = {}) {
@@ -59,13 +68,14 @@ async function runCheck(packages, options = {}) {
     json = false,
     silent = false,
     install = false,
+    allowRemote = false,
     saveDev = false,
     dryRun = false,
     installRunner = null,
     ...checkOpts
   } = options;
 
-  const report = await checkPackagesBeforeInstall(packages, { projectPath, ...checkOpts });
+  const report = await checkPackagesBeforeInstall(packages, { projectPath, install, allowRemote, ...checkOpts });
 
   if (json) {
     console.log(JSON.stringify(report, null, 2));
@@ -77,15 +87,17 @@ async function runCheck(packages, options = {}) {
   let installCommand = null;
 
   if (install) {
-    if (report.exitCode !== 0) {
+    if (report.exitCode !== 0 || report.incomplete) {
       if (!json && !silent) {
-        console.error(chalk.red(`❌ Refusing install because pre-install check failed (verdict: ${report.verdict}, exit ${report.exitCode}).\n`));
+        const why = report.incomplete ? 'pre-install scan was incomplete' : `pre-install check failed (verdict: ${report.verdict}, exit ${report.exitCode})`;
+        console.error(chalk.red(`❌ Refusing install because ${why}.\n`));
       }
       return { ...report, installed: false, installCommand: null };
     }
 
     const pm = detectPackageManager(projectPath) || 'npm';
-    const { pm: bin, args } = buildInstallArgs(pm, packages, saveDev);
+    const pinnedSpecs = resolvePinnedInstallSpecs(packages, report.results);
+    const { pm: bin, args } = buildInstallArgs(pm, pinnedSpecs, saveDev);
     installCommand = `${bin} ${args.join(' ')}`;
 
     if (dryRun) {
@@ -105,6 +117,7 @@ async function runCheck(packages, options = {}) {
 module.exports = {
   checkPackage: checkPackageBeforeInstall,
   checkPackages: checkPackagesBeforeInstall,
+  renderCheckReport,
   runCheck,
   buildInstallArgs
 };

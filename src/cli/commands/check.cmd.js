@@ -21,7 +21,8 @@ module.exports = function registerCheckCommand(program) {
     .option('--offline', 'Skip network lookups and report incomplete state cleanly')
     .option('--no-cache', 'Bypass reading and writing ~/.devcompass/cache')
     .option('--inspect-source', 'Download and statically inspect package tarball source code in memory without installing')
-    .option('--install', 'Run the project package manager install ONLY if every package passes the check')
+    .option('--install', 'Run the project package manager install ONLY if every package passes the check (pinned @version --ignore-scripts)')
+    .option('--allow-remote', 'Allow https://, git+ssh://, github:, or file: specs under --install')
     .option('-D, --save-dev', 'With --install, add checked packages as devDependencies')
     .option('--dry-run', 'With --install, print the package manager command without installing')
     .action(async (packages, options) => {
@@ -44,6 +45,7 @@ module.exports = function registerCheckCommand(program) {
           useCache: options.cache !== false,
           inspectSource: !!options.inspectSource,
           install: !!options.install,
+          allowRemote: !!options.allowRemote,
           saveDev: !!options.saveDev,
           dryRun: !!options.dryRun
         });
