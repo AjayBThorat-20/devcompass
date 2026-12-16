@@ -161,7 +161,7 @@ test('registry supply-chain signals detect maintainer transfers, tarball size ju
     });
     assert.equal(res.summary.maintainerTransfers, 1);
     assert.equal(res.summary.sizeJumps, 1);
-    assert.equal(res.summary.provenanceVerified, 1);
+    assert.equal(res.summary.provenanceDeclared, 1);
 
     const collector = createIssueCollector();
     collector.addSecurityIssues(res.warnings);

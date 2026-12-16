@@ -19,8 +19,16 @@ const BIN = path.join(__dirname, '../../bin/devcompass.js');
 function makeFixtureProject() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'devcompass-cli-json-test-'));
   // No dependencies: every collector short-circuits without touching the
-  // network, keeping this test fast and offline-safe.
+  // network, keeping this test fast and offline-safe (with a clean lockfile so
+  // --ci fail-closed completeness check passes cleanly).
   fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'fixture', version: '1.0.0' }, null, 2));
+  fs.writeFileSync(path.join(dir, 'package-lock.json'), JSON.stringify({
+    name: 'fixture',
+    version: '1.0.0',
+    lockfileVersion: 3,
+    requires: true,
+    packages: { '': { name: 'fixture', version: '1.0.0' } }
+  }, null, 2));
   return dir;
 }
 

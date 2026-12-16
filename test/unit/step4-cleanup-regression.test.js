@@ -50,10 +50,9 @@ test('data/gpl-alternatives.json omits dummy placeholders and dashboard versions
 
 test('action.yml guards empty SARIF uploads and documents kev gate', () => {
   const pkg = require('../../package.json');
-  const major = pkg.version.split('.')[0];
   const actionYml = fs.readFileSync(path.join(REPO_ROOT, 'action.yml'), 'utf8');
-  assert.ok(actionYml.includes('npx --yes --quiet'));
+  assert.ok(actionYml.includes('npm install') || actionYml.includes('npx --yes --quiet'));
   assert.ok(actionYml.includes('[ -s devcompass.sarif ]'));
   assert.ok(actionYml.includes('critical, high, medium, low, kev'));
-  assert.match(actionYml, new RegExp(`default:\\s*'${major}'`));
+  assert.match(actionYml, new RegExp(`default:\\s*'${pkg.version.replace(/\./g, '\\.')}'`));
 });

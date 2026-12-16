@@ -269,7 +269,7 @@ describe('Step 22: v5.1.0 Pre-install protection & stdio MCP server', () => {
       });
       assert.equal(allowed.verdict, 'allow');
       assert.equal(allowed.installed, true);
-      assert.deepEqual(ran[0], { bin: 'pnpm', args: ['add', '-D', 'safe-pkg@^1.0.0'] });
+      assert.deepEqual(ran[0], { bin: 'pnpm', args: ['add', '--ignore-scripts', '-D', 'safe-pkg@1.2.0'] });
 
       // Exercise human console rendering, blocked --install refusal message, and --dry-run
       const logs = [];
@@ -291,14 +291,14 @@ describe('Step 22: v5.1.0 Pre-install protection & stdio MCP server', () => {
         });
         assert.equal(dryRes.dryRun, true);
         assert.equal(dryRes.installed, false);
-        assert.equal(dryRes.installCommand, 'pnpm add safe-pkg@^1.0.0');
+        assert.equal(dryRes.installCommand, 'pnpm add --ignore-scripts safe-pkg@1.2.0');
       } finally {
         console.log = origLog;
         console.error = origErr;
       }
       assert.ok(errors.some(line => line.includes('Refusing install')));
       assert.ok(logs.some(line => line.includes('Pre-install summary:')));
-      assert.ok(logs.some(line => line.includes('Dry run — would execute: pnpm add safe-pkg@^1.0.0')));
+      assert.ok(logs.some(line => line.includes('Dry run — would execute: pnpm add --ignore-scripts safe-pkg@1.2.0')));
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }

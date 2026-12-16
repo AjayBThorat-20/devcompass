@@ -265,6 +265,7 @@ describe('Step 15: history, ai/llm commands, preview renderer, security & proces
         const capText = stripAnsi([...capResp.logs, ...capResp.errors].join('\n'));
         assert.match(capText, /Daily cost limit reached/i);
       } finally {
+        process.exitCode = undefined;
         tokenManager.getProvider = origGetProvider;
         aiDatabase.getTodaySpend = origGetTodaySpend;
         costTracker.trackUsage = origTrackUsage;

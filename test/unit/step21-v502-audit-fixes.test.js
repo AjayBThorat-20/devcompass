@@ -324,7 +324,10 @@ describe('Step 21: Third audit fixes (verification, advisories, strict licenses,
       assert.equal(invalidParsed.metadata.policy.failOnInvalidLicense, true);
       assert.deepEqual(invalidParsed.metadata.policy.matched.map(m => m.package), ['bad-spdx']);
 
-      const unknownPassCli = spawnSync(process.execPath, [BIN, 'analyze', '-p', proj, '--offline', '--no-history', '--no-cache', '--json', '--fail-on-unknown-license'], { encoding: 'utf8', env });
+      const unknownFailClosedCli = spawnSync(process.execPath, [BIN, 'analyze', '-p', proj, '--offline', '--no-history', '--no-cache', '--json', '--fail-on-unknown-license'], { encoding: 'utf8', env });
+      assert.equal(unknownFailClosedCli.status, 2);
+
+      const unknownPassCli = spawnSync(process.execPath, [BIN, 'analyze', '-p', proj, '--offline', '--no-history', '--no-cache', '--json', '--fail-on-unknown-license', '--allow-incomplete'], { encoding: 'utf8', env });
       assert.equal(unknownPassCli.status, 0);
 
       // Now test config-driven enforcement with both unknown and invalid licenses

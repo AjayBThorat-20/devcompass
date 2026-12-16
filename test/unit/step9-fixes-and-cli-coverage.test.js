@@ -127,7 +127,7 @@ test('CLI cve, config, and fix --help commands execute full workflows against is
     // config lifecycle
     assert.equal(run(['config', '--show']).status, 0);
     const badCfg = run(['config', '--github-token', 'invalid-token']);
-    assert.equal(badCfg.status, 0);
+    assert.equal(badCfg.status, 3);
     assert.match(badCfg.stdout, /Invalid GitHub token format/);
     assert.equal(run(['config', '--github-token', 'ghp_1234567890abcdef1234567890']).status, 0);
     const showCfg = run(['config', '--show']);

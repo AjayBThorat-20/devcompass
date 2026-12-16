@@ -3,6 +3,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const dynamicSecurity = require('../../src/features/quality/dynamic-security.service');
+const registryClient = require('../../src/shared/services/registry-client');
 const { analyzeSupplyChain, isNonBreakingFix, describeVulnerability } = require('../../src/features/security/supply-chain.analyzer');
 
 // npm audit's fixAvailable is `true`, `false`, or an object with
@@ -30,11 +31,21 @@ test('isNonBreakingFix(null) and isNonBreakingFix(undefined) are not non-breakin
   assert.equal(isNonBreakingFix(undefined), false);
 });
 
-function stubSecurity({ typosquat, audit }) {
-  const original = { checkTyposquattingRisk: dynamicSecurity.checkTyposquattingRisk, runNpmAudit: dynamicSecurity.runNpmAudit };
+function stubSecurity({ typosquat, audit, fetchBatch }) {
+  const original = {
+    checkTyposquattingRisk: dynamicSecurity.checkTyposquattingRisk,
+    runNpmAudit: dynamicSecurity.runNpmAudit
+  };
+  const origFetchBatch = registryClient.fetchBatch;
   dynamicSecurity.checkTyposquattingRisk = typosquat;
   dynamicSecurity.runNpmAudit = audit || (async () => ({ vulnerabilities: [], summary: { total: 0 } }));
-  return () => Object.assign(dynamicSecurity, original);
+  registryClient.fetchBatch = fetchBatch || (async (names) => new Map(
+    (names || []).map(n => [n, { name: n, time: {}, versions: {} }])
+  ));
+  return () => {
+    Object.assign(dynamicSecurity, original);
+    registryClient.fetchBatch = origFetchBatch;
+  };
 }
 
 test('analyzeSupplyChain reports a confirmed typosquat with both download counts', async () => {

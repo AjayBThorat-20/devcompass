@@ -11,6 +11,24 @@ function stripAnsi(str) {
   return String(str).replace(/\x1B\[[0-9;]*m/g, '');
 }
 
+function supportsSymlinks() {
+  const probeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'devcompass-symlink-probe-'));
+  try {
+    const target = path.join(probeDir, 'target.txt');
+    const link = path.join(probeDir, 'link.txt');
+    fs.writeFileSync(target, 'probe');
+    fs.symlinkSync(target, link, 'file');
+    return true;
+  } catch (err) {
+    if (process.platform === 'win32' && err?.code === 'EPERM') return false;
+    throw err;
+  } finally {
+    fs.rmSync(probeDir, { recursive: true, force: true });
+  }
+}
+
+const CAN_CREATE_SYMLINKS = supportsSymlinks();
+
 describe('Step 18: multi-PM backups, symlink guards, atomic DB & strict .d.ts', () => {
   it('BackupManager & BackupRestorer support pnpm-lock.yaml and block symlink traversal', async () => {
     const BackupManager = require(path.join(ROOT, 'src/shared/utils/backup-manager'));
@@ -49,15 +67,17 @@ describe('Step 18: multi-PM backups, symlink guards, atomic DB & strict .d.ts', 
       assert.equal(restored.filesRestored.includes('pnpm-lock.yaml'), true);
       assert.match(fs.readFileSync(path.join(projectDir, 'pnpm-lock.yaml'), 'utf8'), /original: true/);
 
-      // Place a symlink entry inside .devcompass-backups pointing outside -> must be ignored/rejected
-      const evilLink = path.join(projectDir, '.devcompass-backups', 'evil-link');
-      fs.symlinkSync(outsideSecretDir, evilLink, 'dir');
-      assert.equal(manager.resolveBackupPath('evil-link'), null);
-      assert.equal(restorer.resolveBackupPath('evil-link'), null);
-      const listed = await manager.listBackups();
-      assert.equal(listed.some((b) => b.name === 'evil-link'), false);
-      await assert.rejects(() => manager.deleteBackup('evil-link'), /Invalid backup name/);
-      assert.equal(fs.existsSync(path.join(outsideSecretDir, 'keep.txt')), true);
+      if (CAN_CREATE_SYMLINKS) {
+        // Place a symlink entry inside .devcompass-backups pointing outside -> must be ignored/rejected
+        const evilLink = path.join(projectDir, '.devcompass-backups', 'evil-link');
+        fs.symlinkSync(outsideSecretDir, evilLink, 'dir');
+        assert.equal(manager.resolveBackupPath('evil-link'), null);
+        assert.equal(restorer.resolveBackupPath('evil-link'), null);
+        const listed = await manager.listBackups();
+        assert.equal(listed.some((b) => b.name === 'evil-link'), false);
+        await assert.rejects(() => manager.deleteBackup('evil-link'), /Invalid backup name/);
+        assert.equal(fs.existsSync(path.join(outsideSecretDir, 'keep.txt')), true);
+      }
 
       // Place fix-sessions directory inside .devcompass-backups -> cleanOldBackups must never delete undo history
       const fixSessionsDir = path.join(projectDir, '.devcompass-backups', 'fix-sessions');
@@ -69,19 +89,21 @@ describe('Step 18: multi-PM backups, symlink guards, atomic DB & strict .d.ts', 
       await manager.cleanOldBackups(1);
       assert.equal(fs.existsSync(path.join(fixSessionsDir, 'latest.json')), true);
 
-      // Replace project pnpm-lock.yaml with symlink outside -> BackupRestorer must refuse overwriting through symlink
-      fs.unlinkSync(path.join(projectDir, 'pnpm-lock.yaml'));
-      fs.symlinkSync(outsideTargetFile, path.join(projectDir, 'pnpm-lock.yaml'));
-      const symRestore = await restorer.restore(secondBackupName);
-      assert.equal(symRestore.success, true);
-      assert.equal(symRestore.filesRestored.includes('pnpm-lock.yaml'), false);
-      assert.equal(fs.readFileSync(outsideTargetFile, 'utf8'), 'DO_NOT_OVERWRITE');
+      if (CAN_CREATE_SYMLINKS) {
+        // Replace project pnpm-lock.yaml with symlink outside -> BackupRestorer must refuse overwriting through symlink
+        fs.unlinkSync(path.join(projectDir, 'pnpm-lock.yaml'));
+        fs.symlinkSync(outsideTargetFile, path.join(projectDir, 'pnpm-lock.yaml'));
+        const symRestore = await restorer.restore(secondBackupName);
+        assert.equal(symRestore.success, true);
+        assert.equal(symRestore.filesRestored.includes('pnpm-lock.yaml'), false);
+        assert.equal(fs.readFileSync(outsideTargetFile, 'utf8'), 'DO_NOT_OVERWRITE');
+      }
     } finally {
       fs.rmSync(tmpRoot, { recursive: true, force: true });
     }
   });
 
-  it('FixSessionManager refuses symlinked snapshot sources and symlinked restore targets', () => {
+  it('FixSessionManager refuses symlinked snapshot sources and symlinked restore targets', { skip: !CAN_CREATE_SYMLINKS && 'Symlinks require Developer Mode/admin privileges on Windows' }, () => {
     const { FixSessionManager, restoreSession } = require(
       path.join(ROOT, 'src/features/fix/services/fix-session.service')
     );
@@ -116,7 +138,7 @@ describe('Step 18: multi-PM backups, symlink guards, atomic DB & strict .d.ts', 
     }
   });
 
-  it('cleanCommand unlinks symlinks directly without wiping external target directory contents', async () => {
+  it('cleanCommand unlinks symlinks directly without wiping external target directory contents', { skip: !CAN_CREATE_SYMLINKS && 'Symlinks require Developer Mode/admin privileges on Windows' }, async () => {
     const cleanCommand = require(path.join(ROOT, 'src/features/clean'));
     const OutputManager = require(path.join(ROOT, 'src/shared/utils/output-manager'));
 

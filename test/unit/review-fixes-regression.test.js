@@ -242,6 +242,7 @@ test('askQuestion avoids dangling user messages on error and startChat awaits lo
     assert.ok(seenMessages);
     assert.equal(conversationManager.getMessages(convId).length, 2);
   } finally {
+    process.exitCode = undefined;
     tokenManager.getProvider = origGetProvider;
     console.log = origLog;
     console.error = origErr;

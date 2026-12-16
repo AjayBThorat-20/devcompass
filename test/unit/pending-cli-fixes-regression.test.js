@@ -38,11 +38,11 @@ test('ai, cve, and llm CLI validation failures set non-zero exit codes', () => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'dc-cli-exit-'));
   try {
     const aiAsk = runCli(['ai', 'ask'], { home });
-    assert.equal(aiAsk.status, 1);
+    assert.equal(aiAsk.status, 3);
     assert.match(aiAsk.stdout + aiAsk.stderr, /Question required/i);
 
     const aiAlt = runCli(['ai', 'alternatives'], { home });
-    assert.equal(aiAlt.status, 1);
+    assert.equal(aiAlt.status, 3);
     assert.match(aiAlt.stdout + aiAlt.stderr, /Package name required/i);
 
     const cveUnknown = runCli(['cve', 'unknown-subcommand'], { home });

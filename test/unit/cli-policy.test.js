@@ -57,7 +57,8 @@ test('--fail-on-license exits 1 and names the package, from the lockfile, offlin
 test('--fail-on-license covers transitive packages unless --only-direct', async () => {
   await withProject(null, async (dir) => {
     assert.equal((await run(dir, ['--offline', '--fail-on-license', 'MPL-2.0'])).code, 1);
-    assert.equal((await run(dir, ['--offline', '--fail-on-license', 'MPL-2.0', '--only-direct'])).code, 0);
+    assert.equal((await run(dir, ['--offline', '--fail-on-license', 'MPL-2.0', '--only-direct'])).code, 2);
+    assert.equal((await run(dir, ['--offline', '--fail-on-license', 'MPL-2.0', '--only-direct', '--allow-incomplete'])).code, 0);
   });
 });
 
@@ -85,7 +86,8 @@ test('devcompass.config.json failOn applies with no flag, and an ignore with a r
     failOn: { licenses: ['GPL-3.0'] },
     ignore: [{ package: 'gpl-lib', reason: 'Internal tool, never distributed' }]
   }, async (dir) => {
-    assert.equal((await run(dir, ['--offline'])).code, 0);
+    assert.equal((await run(dir, ['--offline'])).code, 2);
+    assert.equal((await run(dir, ['--offline', '--allow-incomplete'])).code, 0);
   });
 });
 
@@ -142,7 +144,8 @@ test('--baseline: known findings pass the gate, a new one fails it and is the on
     assert.match(saved.stdout, /Saved 1 finding\(s\)/);
 
     assert.equal((await run(dir, ['--offline', '--fail-on', 'low'])).code, 1, 'without --baseline the known finding still fails');
-    assert.equal((await run(dir, ['--offline', '--fail-on', 'low', '--baseline'])).code, 0);
+    assert.equal((await run(dir, ['--offline', '--fail-on', 'low', '--baseline'])).code, 2, 'offline gated scan fails closed without --allow-incomplete');
+    assert.equal((await run(dir, ['--offline', '--fail-on', 'low', '--baseline', '--allow-incomplete'])).code, 0);
 
     addDependency(dir, 'unused-b', 'MIT');
     const { code, stderr } = await run(dir, ['--offline', '--fail-on', 'low', '--baseline']);
