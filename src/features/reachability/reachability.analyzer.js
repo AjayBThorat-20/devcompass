@@ -635,18 +635,20 @@ function analyzeTargetReachability({
     }
   }
 
-  // If dynamic imports exist anywhere in live code and we didn't find static imports,
+  // If dynamic imports exist anywhere in live code, or source/lockfile graph coverage
+  // is incomplete (parse errors, unresolved local imports, missing entry points, parser unavailable),
   // stay conservative instead of claiming guaranteed non-reachability.
   const liveDynamic = sourceGraph.dynamicImportFiles.filter(f => sourceGraph.files.get(f)?.reachableFromEntry);
-  if (liveDynamic.length > 0 || (graph && graph.incomplete)) {
+  if (liveDynamic.length > 0 || (graph && graph.incomplete) || sourceGraph.incomplete || sourceGraph.parserUnavailable) {
     return {
       status: REACHABILITY_STATUS.UNKNOWN,
       reachable: null,
       confidence: 'low',
       scope: 'unknown',
-      reason: liveDynamic.length > 0
+      coverageComplete: false,
+      reason: sourceGraph.incompleteReason || (liveDynamic.length > 0
         ? `Dynamic require()/import() in ${liveDynamic[0]} prevents static exclusion of "${packageName}"`
-        : 'Incomplete lockfile graph prevents ruling out transitive import paths',
+        : 'Incomplete lockfile graph prevents ruling out transitive import paths'),
       vulnerableSymbols: spec.symbols,
       calledSymbols: [],
       importedIn: [],
@@ -671,6 +673,7 @@ function analyzeTargetReachability({
     reachable: false,
     confidence: 'high',
     scope: scopeNote,
+    coverageComplete: Boolean(sourceGraph.coverageComplete !== false && (!graph || !graph.incomplete)),
     reason,
     vulnerableSymbols: spec.symbols,
     calledSymbols: [],
@@ -738,12 +741,20 @@ function enrichIssuesWithReachability(issues, {
     }
   }
 
+  const sgIncomplete = Boolean(sg.incomplete || sg.parserUnavailable || (graph && graph.incomplete));
+  const sgIncompleteReason = sg.incompleteReason || (graph?.incomplete ? graph.incompleteReason : null);
   return {
     enabled: true,
+    incomplete: sgIncomplete,
+    incompleteReason: sgIncompleteReason,
+    coverageComplete: !sgIncomplete && sg.coverageComplete !== false,
     filesScanned: sg.stats.filesScanned,
     entryFiles: sg.stats.entryFiles,
     sourceEdges: sg.stats.sourceEdges,
     dynamicImportFiles: sg.stats.dynamicImportFiles,
+    parseErrorFiles: sg.stats.parseErrorFiles || 0,
+    unresolvedLocalImports: sg.stats.unresolvedLocalImports || 0,
+    missingEntryPoints: sg.stats.missingEntryPoints || 0,
     vulnerabilitiesAnalyzed,
     reachableCount,
     functionReachableCount,
@@ -789,8 +800,8 @@ async function analyzeReachability(projectPath = process.cwd(), options = {}) {
     ? symbols
     : (typeof symbols === 'string' && symbols.trim() ? symbols.split(',').map(s => s.trim()).filter(Boolean) : null);
 
-  let incomplete = Boolean(graph?.incomplete);
-  let incompleteReason = graph?.incomplete ? graph.incompleteReason : null;
+  let incomplete = Boolean(graph?.incomplete || sourceGraph?.incomplete || sourceGraph?.parserUnavailable);
+  let incompleteReason = sourceGraph?.incompleteReason || (graph?.incomplete ? graph.incompleteReason : null);
   const findings = [];
 
   if (targetPackage) {

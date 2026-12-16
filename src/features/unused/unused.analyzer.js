@@ -399,12 +399,14 @@ async function analyzeUnusedCode(projectPath = process.cwd(), options = {}) {
         useCache,
         astCache
       });
+      if (astResults?.incomplete || astResults?.parserUnavailable) {
+        incomplete = true;
+        incompleteReason = incompleteReason || astResults.incompleteReason || 'AST unused code scan incomplete';
+      }
     } catch (error) {
       logger.debug('AST unused code scan failed:', error.message);
-      if (!knipResults) {
-        incomplete = true;
-        incompleteReason = error.message || 'AST unused code scan failed';
-      }
+      incomplete = true;
+      incompleteReason = incompleteReason || error.message || 'AST unused code scan failed';
     }
   }
 
@@ -412,7 +414,7 @@ async function analyzeUnusedCode(projectPath = process.cwd(), options = {}) {
     engine = includeAst ? 'knip+oxc' : 'knip';
   } else {
     engine = 'oxc-fallback';
-    if (!incomplete && !useKnip) incomplete = false;
+    if (!incomplete && !useKnip && !astResults?.parserUnavailable) incomplete = false;
   }
 
   let merged = {

@@ -18,6 +18,8 @@ const { detectEcosystems } = require('../ecosystems/registry');
 const { loadProjectConfig, applyIgnores, matchesIgnoreEntry, isIgnoreExpired } = require('../../core/config/project-config');
 const {
   DEFAULT_INCREMENTAL_TTL_SECONDS,
+  STATIC_CACHE_TTL_MS,
+  NON_REUSABLE_COLLECTORS,
   computeLockfileAndManifestSignature,
   computeSourceSignature,
   buildPackageMap,
@@ -31,7 +33,6 @@ const {
 const { evaluatePolicy, validateFailOn, EXIT_CODES } = require('../../core/services/policy-gate');
 const { loadBaseline, applyBaseline, BASELINE_FILENAME } = require('../../core/services/baseline');
 const { enrichIssuesWithGraphContext } = require('../../core/services/issue-context');
-const { enrichIssuesWithReachability } = require('../reachability/reachability.analyzer');
 const { enrichInstallScripts } = require('../security/script-scanner');
 const logger = require('../../shared/utils/logger').default;
 
@@ -73,7 +74,8 @@ async function runAnalyze(options = {}) {
     failOnInvalidLicense = null,
     reachableOnly = null,
     onlyDirect = false,
-    failOnIncomplete = false,
+    failOnIncomplete = null,
+    allowIncomplete = false,
     // Only findings missing from a previously-saved baseline can fail the
     // policy gate.
     baseline = false,
@@ -142,10 +144,16 @@ async function runAnalyze(options = {}) {
       ? Math.max(0, cacheTtlSeconds)
       : (Number.isFinite(projectConfig.cache?.ttlSeconds) ? projectConfig.cache.ttlSeconds : DEFAULT_INCREMENTAL_TTL_SECONDS);
     const ttlMs = effectiveTtlSeconds * 1000;
+    const effectiveAllowIncomplete = Boolean(
+      allowIncomplete || (failOnIncomplete === false) || projectConfig.policy?.allowIncomplete
+    );
+    const effectiveFailOnIncomplete = failOnIncomplete !== null && failOnIncomplete !== undefined
+      ? Boolean(failOnIncomplete)
+      : (projectConfig.policy?.failOnIncomplete !== undefined ? Boolean(projectConfig.policy.failOnIncomplete) : null);
     const policyConfigured = Boolean(
       effectiveFailOn
       || effectiveFailOnLicenses.length > 0
-      || failOnIncomplete
+      || effectiveFailOnIncomplete === true
       || effectiveFailOnUnknownLicense
       || effectiveFailOnInvalidLicense
     );
@@ -310,6 +318,8 @@ async function runAnalyze(options = {}) {
           && !runExecution.depsChanged
           && !runExecution.sourceChanged
           && prevInc?.reachability?.enabled
+          && !prevInc.reachability.summary?.incomplete
+          && prevInc.reachability.summary?.coverageComplete !== false
           && prevInc.reachability.securitySignature === securitySig
         ) {
           reachabilityReused = true;
@@ -323,6 +333,7 @@ async function runAnalyze(options = {}) {
           }
           reachabilitySummary = { ...prevInc.reachability.summary, cached: true };
         } else {
+          const { enrichIssuesWithReachability } = require('../reachability/reachability.analyzer');
           const res = enrichIssuesWithReachability(allIssues, {
             projectPath,
             graph,
@@ -337,10 +348,16 @@ async function runAnalyze(options = {}) {
           }
           reachabilitySummary = {
             enabled: true,
+            incomplete: Boolean(res.incomplete),
+            incompleteReason: res.incompleteReason || null,
+            coverageComplete: res.coverageComplete !== false,
             filesScanned: res.filesScanned,
             entryFiles: res.entryFiles,
             sourceEdges: res.sourceEdges,
             dynamicImportFiles: res.dynamicImportFiles,
+            parseErrorFiles: res.parseErrorFiles || 0,
+            unresolvedLocalImports: res.unresolvedLocalImports || 0,
+            missingEntryPoints: res.missingEntryPoints || 0,
             vulnerabilitiesAnalyzed: res.vulnerabilitiesAnalyzed,
             reachableCount: res.reachableCount,
             functionReachableCount: res.functionReachableCount,
@@ -350,7 +367,13 @@ async function runAnalyze(options = {}) {
         }
       } catch (error) {
         logger.debug('Reachability analysis failed:', error.message);
-        reachabilitySummary = { enabled: false, error: error.message };
+        reachabilitySummary = {
+          enabled: false,
+          incomplete: true,
+          coverageComplete: false,
+          incompleteReason: error.message,
+          error: error.message
+        };
       }
     }
     astCache.flush();
@@ -398,6 +421,13 @@ async function runAnalyze(options = {}) {
         console.error(`\n⚠️  ${collectorDef.label} scan incomplete: ${reason}. ${collectorDef.incompleteMessage}\n`);
       }
     });
+
+    if (reachabilitySummary.incomplete || reachabilitySummary.coverageComplete === false) {
+      incompleteById.reachability = true;
+      if (!quiet && reachabilitySummary.incompleteReason) {
+        console.error(`\n⚠️  Reachability scan incomplete: ${reachabilitySummary.incompleteReason}.\n`);
+      }
+    }
 
     const metadata = {
       projectName: packageJson.name || 'unknown',
@@ -448,6 +478,13 @@ async function runAnalyze(options = {}) {
       ? { savedAt: baselineData?.savedAt || null, knownCount: knownIssues.length, newCount: newIssues.length, newIds: newIssues.map(issue => issue.id) }
       : null;
 
+    const SECURITY_COLLECTOR_IDS = new Set(['cve', 'security', 'security-local', 'container', 'polyglot']);
+    const anyCollectorIncomplete = Object.values(incompleteById).some(Boolean) || skippedOffline.length > 0 || Boolean(graph?.incomplete);
+    const securityCollectorIncomplete = activeCollectors.some(c => SECURITY_COLLECTOR_IDS.has(c.id) && incompleteById[c.id])
+      || skippedOffline.some(id => SECURITY_COLLECTOR_IDS.has(id))
+      || Boolean(graph?.incomplete)
+      || Boolean(effectiveReachableOnly && incompleteById.reachability);
+
     // Evaluated before rendering so --json output carries the result.
     let policyResult = null;
     if (policyConfigured) {
@@ -473,8 +510,10 @@ async function runAnalyze(options = {}) {
         directPackageIds,
         packages,
         // A check that didn't run (offline) is as unknown as one that failed.
-        incomplete: Object.values(incompleteById).some(Boolean) || skippedOffline.length > 0,
-        failOnIncomplete
+        incomplete: anyCollectorIncomplete,
+        securityIncomplete: securityCollectorIncomplete,
+        failOnIncomplete: effectiveFailOnIncomplete,
+        allowIncomplete: effectiveAllowIncomplete
       });
       metadata.policy = {
         failOn: effectiveFailOn,
@@ -483,6 +522,7 @@ async function runAnalyze(options = {}) {
         failOnInvalidLicense: effectiveFailOnInvalidLicense,
         reachableOnly: effectiveReachableOnly,
         onlyDirect,
+        allowIncomplete: effectiveAllowIncomplete,
         matched: policyResult.matched.map(describeMatch),
         exitCode: policyResult.exitCode
       };
@@ -558,12 +598,21 @@ async function runAnalyze(options = {}) {
     // `analyze --ci --json > out.json` stays valid JSON.
     let exitCode = 0;
     if (ci) {
+      const ciIncompleteCheck = effectiveFailOnIncomplete === true ? anyCollectorIncomplete : securityCollectorIncomplete;
+      const ciFailIncomplete = !effectiveAllowIncomplete && effectiveFailOnIncomplete !== false && ciIncompleteCheck;
       const passed = healthScore >= ciThreshold;
-      exitCode = passed ? 0 : 1;
-      if (!silent) {
-        console.error(passed
-          ? `\n✅ CI Check Passed: Health score ${healthScore.toFixed(1)} meets threshold ${ciThreshold}\n`
-          : `\n❌ CI Check Failed: Health score ${healthScore.toFixed(1)} is below threshold ${ciThreshold}\n`);
+      if (ciFailIncomplete && (passed || effectiveFailOnIncomplete === true)) {
+        exitCode = EXIT_CODES.INCOMPLETE;
+        if (!silent) {
+          console.error(`\n❌ CI Check Incomplete: Security scan did not complete${skippedOffline.length > 0 ? ` (skipped: ${skippedOffline.join(', ')})` : ''} (pass --allow-incomplete to ignore)\n`);
+        }
+      } else {
+        exitCode = passed ? 0 : 1;
+        if (!silent) {
+          console.error(passed
+            ? `\n✅ CI Check Passed: Health score ${healthScore.toFixed(1)} meets threshold ${ciThreshold}\n`
+            : `\n❌ CI Check Failed: Health score ${healthScore.toFixed(1)} is below threshold ${ciThreshold}\n`);
+        }
       }
     }
 
@@ -572,7 +621,12 @@ async function runAnalyze(options = {}) {
       if (!silent) printPolicyResult(policyResult, metadata.policy, skippedOffline);
     }
 
-    return { issues: allIssues, metadata, healthScore, exitCode };
+    const result = { issues: allIssues, metadata, healthScore, exitCode };
+    Object.defineProperty(result, '_allIssuesBeforeIgnores', {
+      value: collector.getAll(),
+      enumerable: false
+    });
+    return result;
 
   } catch (error) {
     logger.debug(error.stack);
@@ -627,7 +681,7 @@ function printPolicyResult(result, policy, skippedChecks) {
   ].filter(Boolean).join(', ') || '--fail-on-incomplete';
 
   if (result.exitCode === EXIT_CODES.INCOMPLETE) {
-    console.error(`\n❌ Policy check incomplete (${rules}): the scan didn't finish${skippedChecks.length > 0 ? ` (offline: ${skippedChecks.join(', ')} skipped)` : ''}, and --fail-on-incomplete is set\n`);
+    console.error(`\n❌ Policy check incomplete (${rules}): the scan didn't finish${skippedChecks.length > 0 ? ` (offline: ${skippedChecks.join(', ')} skipped)` : ''} (pass --allow-incomplete to allow incomplete scans)\n`);
     return;
   }
   if (result.exitCode === EXIT_CODES.PASS) {
@@ -781,10 +835,15 @@ async function executeCollectors({
         durationMs: 0,
         errors: [],
         incomplete: false,
-        incompleteReason: null
+        incompleteReason: null,
+        _reusedFromCache: true
       };
     }
 
+    const cachedFetchedAt = cachedEntry?.fetchedAt ?? cachedEntry?.savedAtMs;
+    const cachedNotExpired = Number.isFinite(cachedFetchedAt)
+      && (nowMs - cachedFetchedAt <= ttlMs)
+      && (!Number.isFinite(cachedEntry?.expiresAt) || nowMs <= cachedEntry.expiresAt);
     if (
       collectorDef.id === 'cve'
       && depsChanged
@@ -795,7 +854,7 @@ async function executeCollectors({
       && cachedEntry?.status === COLLECTOR_STATUS.COMPLETE
       && cachedEntry?.offline === false
       && cachedEntry?.configKey === configKey
-      && nowMs - cachedEntry.savedAtMs <= ttlMs
+      && cachedNotExpired
     ) {
       const diffResult = await tryIncrementalCveDiff({
         projectPath,
@@ -810,7 +869,12 @@ async function executeCollectors({
         cveDiffMode = diffResult.reusedMode;
         if (!diffResult.incomplete) reusedCollectors.push('cve(diff)');
         else rerunCollectors.push('cve(partial)');
-        return diffResult;
+        // Preserve original cache window whenever previous CVE findings are kept
+        return {
+          ...diffResult,
+          _fetchedAt: cachedFetchedAt,
+          _expiresAt: Number.isFinite(cachedEntry?.expiresAt) ? cachedEntry.expiresAt : cachedFetchedAt + ttlMs
+        };
       }
     }
 
@@ -892,11 +956,22 @@ function persistIncrementalRun({
     }
   }
   activeCollectors.forEach((collectorDef, i) => {
+    if (NON_REUSABLE_COLLECTORS.has(collectorDef.id)) return;
     const res = settledResults[i];
     if (res?.status === COLLECTOR_STATUS.COMPLETE) {
+      const prevEntry = prevInc?.collectors?.[collectorDef.id];
+      const existingFetched = res._reusedFromCache
+        ? (prevEntry?.fetchedAt ?? prevEntry?.savedAtMs)
+        : res._fetchedAt;
+      const fetchedAt = Number.isFinite(existingFetched) ? existingFetched : saveNowMs;
+      const effectiveCollectorTtl = collectorDef.needsNetwork ? ttlMs : Math.max(ttlMs, STATIC_CACHE_TTL_MS);
+      const existingExpires = res._reusedFromCache ? prevEntry?.expiresAt : res._expiresAt;
+      const expiresAt = Number.isFinite(existingExpires) ? existingExpires : (fetchedAt + effectiveCollectorTtl);
       nextCollectors[collectorDef.id] = {
         status: COLLECTOR_STATUS.COMPLETE,
-        savedAtMs: saveNowMs,
+        fetchedAt,
+        expiresAt,
+        savedAtMs: fetchedAt,
         depsHash: lockSig.depsHash,
         sourceHash: runExecution.sourceSig.sourceHash,
         configKey: runExecution.configKey,

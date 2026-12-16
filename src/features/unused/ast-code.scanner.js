@@ -11,9 +11,25 @@
 const fs = require('fs');
 const path = require('path');
 const { builtinModules } = require('module');
-const oxc = require('oxc-parser');
 const { createAstProjectCache } = require('../../shared/utils/ast-cache');
 const { stripJsonCommentsAndTrailingCommas } = require('../../core/graph/lockfiles');
+
+let cachedOxcState = null;
+
+function getOxcParser() {
+  if (cachedOxcState) return cachedOxcState;
+  try {
+    const parser = require('oxc-parser');
+    cachedOxcState = { available: true, parser, error: null };
+  } catch (error) {
+    cachedOxcState = { available: false, parser: null, error };
+  }
+  return cachedOxcState;
+}
+
+function _resetOxcParserCache() {
+  cachedOxcState = null;
+}
 
 const CODE_FILE_RE = /\.(?:js|jsx|mjs|cjs|ts|tsx|mts|cts)$/i;
 const DECLARATION_FILE_RE = /\.d\.(?:ts|mts|cts)$/i;
@@ -55,11 +71,19 @@ function offsetToLineCol(lineStarts, offset) {
 }
 
 function parseCodeAst(filePath, content) {
+  const { available, parser, error } = getOxcParser();
+  if (!available || !parser) {
+    return {
+      program: null,
+      errors: [{ message: error?.message || 'oxc-parser unavailable' }],
+      parserUnavailable: true
+    };
+  }
   try {
-    let parsed = oxc.parseSync(filePath, content);
+    let parsed = parser.parseSync(filePath, content);
     // `.js` files using JSX syntax (common in React/Next CJS/ESM codebases)
     if (parsed.errors && parsed.errors.length > 0 && /\.js$/i.test(filePath) && content.includes('<')) {
-      const jsxTry = oxc.parseSync(filePath.replace(/\.js$/i, '.jsx'), content);
+      const jsxTry = parser.parseSync(filePath.replace(/\.js$/i, '.jsx'), content);
       if (!jsxTry.errors || jsxTry.errors.length < parsed.errors.length) parsed = jsxTry;
     }
     return parsed;
@@ -278,7 +302,8 @@ function collectIdentifierReferences(program) {
       }
     }
 
-    const keys = oxc.visitorKeys[node.type];
+    const visitorKeys = getOxcParser().parser?.visitorKeys || {};
+    const keys = visitorKeys[node.type];
     if (!keys) return;
     for (const key of keys) {
       visit(node[key], nextShadowed);
@@ -629,7 +654,8 @@ function extractCjsMetadata(parsed, content) {
       }
     }
 
-    const keys = oxc.visitorKeys[node.type];
+    const visitorKeys = getOxcParser().parser?.visitorKeys || {};
+    const keys = visitorKeys[node.type];
     if (keys) keys.forEach(k => visit(node[k]));
   };
 
@@ -760,7 +786,7 @@ function hasServerDirective(parsed) {
 
 function extractUnusedFileRecord(filePath, relPath, content, { includeFunctions = true } = {}) {
   const parsed = parseCodeAst(filePath, content);
-  if (!parsed) return null;
+  if (!parsed || !parsed.program) return null;
 
   const deadFns = includeFunctions
     ? findUnusedFunctionsInFile(filePath, content, { relPath, parsedAst: parsed })
@@ -831,6 +857,24 @@ function scanAstUnusedCode(projectPath, {
   const ownCache = !astCache;
   const cacheSession = astCache || createAstProjectCache(root, { useCache });
   const functions = [];
+
+  const oxcState = getOxcParser();
+  if (!oxcState.available) {
+    return {
+      files: [],
+      exports: [],
+      types: [],
+      functions: [],
+      unlisted: [],
+      unresolved: [],
+      enumMembers: [],
+      duplicates: [],
+      incomplete: true,
+      parserUnavailable: true,
+      incompleteReason: `Native AST parser (oxc-parser) unavailable: ${oxcState.error?.message || 'module load failed'}`,
+      astCache: cacheSession.getStats()
+    };
+  }
 
   if (functionsOnly) {
     for (const file of sourceFiles) {
@@ -1000,6 +1044,8 @@ module.exports = {
   offsetToLineCol,
   collectPatternBindingNames,
   collectStatementBindingNames,
+  getOxcParser,
+  _resetOxcParserCache,
   parseCodeAst,
   collectSourceFiles,
   resolveFileCandidate,

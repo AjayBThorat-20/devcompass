@@ -6,7 +6,6 @@
 
 const fs = require('fs');
 const path = require('path');
-const oxc = require('oxc-parser');
 const { createAstProjectCache } = require('../../shared/utils/ast-cache');
 const {
   TEST_FILE_RE,
@@ -14,6 +13,7 @@ const {
   offsetToLineCol,
   collectPatternBindingNames,
   collectStatementBindingNames,
+  getOxcParser,
   parseCodeAst,
   collectSourceFiles,
   resolveRelativeTarget,
@@ -67,10 +67,20 @@ function collectDestructuredNames(idNode) {
  */
 function analyzeSourceFileAst(fullPath, content, rootDir, workspaceByName, tsResolver = null, declaredDeps = null) {
   const parsed = parseCodeAst(fullPath, content);
-  if (!parsed || !parsed.program) return null;
+  if (parsed?.parserUnavailable) {
+    return { parserUnavailable: true, error: parsed.errors?.[0]?.message || 'oxc-parser unavailable' };
+  }
+  const hasParseErrors = !parsed || !parsed.program || (Array.isArray(parsed.errors) && parsed.errors.length > 0);
+  if (hasParseErrors) {
+    return {
+      failedParse: true,
+      errors: parsed?.errors?.map(e => e.message).filter(Boolean) || ['AST parse failed']
+    };
+  }
 
   const lineStarts = buildLineStarts(content);
   const localImports = [];
+  const unresolvedLocalImports = [];
   const packageUsages = new Map(); // `${packageName}::${subpath || ''}` -> record
   let hasDynamicImport = false;
   const hasUseServer = hasServerDirective(parsed);
@@ -151,11 +161,16 @@ function analyzeSourceFileAst(fullPath, content, rootDir, workspaceByName, tsRes
     if (specifier.startsWith('.')) {
       const resolved = resolveRelativeTarget(fullPath, specifier, rootDir);
       if (resolved) localImports.push({ relPath: resolved.relPath, specifier, line, col });
+      else unresolvedLocalImports.push({ specifier, line, col });
       return;
     }
     const aliasResolved = tsResolver?.resolve ? tsResolver.resolve(specifier, declaredDeps) : null;
     if (aliasResolved) {
       localImports.push({ relPath: aliasResolved.relPath, specifier, line, col });
+      return;
+    }
+    if (tsResolver?.matchesAliasPattern && tsResolver.matchesAliasPattern(specifier)) {
+      unresolvedLocalImports.push({ specifier, line, col });
       return;
     }
     registerExternalSpecifier(specifier, line, col, kind, bindings);
@@ -391,7 +406,8 @@ function analyzeSourceFileAst(fullPath, content, rootDir, workspaceByName, tsRes
       }
     }
 
-    const keys = oxc.visitorKeys[node.type];
+    const visitorKeys = getOxcParser().parser?.visitorKeys || {};
+    const keys = visitorKeys[node.type];
     if (!keys) return;
     for (const key of keys) {
       visit(node[key], node, nextShadowed);
@@ -402,6 +418,7 @@ function analyzeSourceFileAst(fullPath, content, rootDir, workspaceByName, tsRes
 
   return {
     localImports,
+    unresolvedLocalImports,
     packageUsages: Array.from(packageUsages.values()),
     hasDynamicImport,
     hasUseServer
@@ -409,8 +426,11 @@ function analyzeSourceFileAst(fullPath, content, rootDir, workspaceByName, tsRes
 }
 
 function dehydrateAstAnalysis(rec) {
+  if (rec?.failedParse) return { failedParse: true, errors: rec.errors || [] };
+  if (rec?.parserUnavailable) return { parserUnavailable: true, error: rec.error || null };
   return {
     localImports: rec.localImports,
+    unresolvedLocalImports: rec.unresolvedLocalImports || [],
     packageUsages: (rec.packageUsages || []).map(u => ({
       ...u,
       namedImports: Array.from(u.namedImports || []),
@@ -422,8 +442,11 @@ function dehydrateAstAnalysis(rec) {
 }
 
 function hydrateAstAnalysis(raw) {
+  if (raw?.failedParse) return { failedParse: true, errors: raw.errors || [] };
+  if (raw?.parserUnavailable) return { parserUnavailable: true, error: raw.error || null };
   return {
     localImports: raw.localImports || [],
+    unresolvedLocalImports: raw.unresolvedLocalImports || [],
     packageUsages: (raw.packageUsages || []).map(u => ({
       ...u,
       namedImports: new Set(u.namedImports || []),
@@ -432,6 +455,34 @@ function hydrateAstAnalysis(raw) {
     hasDynamicImport: Boolean(raw.hasDynamicImport),
     hasUseServer: Boolean(raw.hasUseServer)
   };
+}
+
+function findMissingEntryPoints(root, pkg) {
+  const missing = [];
+  const checkCand = (rawSpec) => {
+    if (typeof rawSpec !== 'string' || !rawSpec.trim() || rawSpec.includes('*')) return;
+    if (/\.d\.(?:ts|mts|cts)$/i.test(rawSpec)) return;
+    const normalized = rawSpec.replace(/^\.\//, '');
+    const full = path.isAbsolute(rawSpec) ? rawSpec : path.resolve(root, normalized);
+    const pkgPath = path.join(root, 'package.json');
+    const rel = path.relative(root, full).split(path.sep).join('/');
+    if (resolveRelativeTarget(pkgPath, `./${rel}`, root)) return;
+    const buildMapped = normalized.replace(/^(?:dist|build|out|lib)\//i, 'src/');
+    if (buildMapped !== normalized && resolveRelativeTarget(pkgPath, `./${buildMapped}`, root)) return;
+    missing.push(rawSpec);
+  };
+  for (const field of ['main', 'module', 'browser']) {
+    if (pkg?.[field]) checkCand(pkg[field]);
+  }
+  if (typeof pkg?.bin === 'string') checkCand(pkg.bin);
+  else if (pkg?.bin && typeof pkg.bin === 'object') Object.values(pkg.bin).forEach(checkCand);
+  const visitExports = (node) => {
+    if (typeof node === 'string') checkCand(node);
+    else if (Array.isArray(node)) node.forEach(visitExports);
+    else if (node && typeof node === 'object') Object.values(node).forEach(visitExports);
+  };
+  visitExports(pkg?.exports);
+  return missing;
 }
 
 /**
@@ -482,9 +533,44 @@ function buildSourceImportGraph(projectPath, {
   const ownCache = !astCache;
   const cacheSession = astCache || createAstProjectCache(root, { useCache });
 
+  const oxcState = getOxcParser();
+  if (!oxcState.available) {
+    const astCacheStats = cacheSession.getStats();
+    const reason = `Native AST parser (oxc-parser) unavailable: ${oxcState.error?.message || 'module load failed'}`;
+    return {
+      projectPath: root,
+      files: new Map(),
+      entries: [],
+      dynamicImportFiles: [],
+      usagesByPackage: new Map(),
+      parseErrorFiles: [],
+      unresolvedLocalImports: [],
+      missingEntryPoints: [],
+      parserUnavailable: true,
+      incomplete: true,
+      incompleteReason: reason,
+      incompleteReasons: [reason],
+      coverageComplete: false,
+      astCache: astCacheStats,
+      stats: {
+        filesScanned: 0,
+        entryFiles: 0,
+        sourceEdges: 0,
+        dynamicImportFiles: 0,
+        parseErrorFiles: 0,
+        unresolvedLocalImports: 0,
+        missingEntryPoints: 0,
+        coverageComplete: false,
+        astCache: astCacheStats
+      }
+    };
+  }
+
   const files = new Map();
   const dynamicImportFiles = [];
   const useServerEntries = [];
+  const parseErrorFiles = [];
+  const unresolvedLocalImports = [];
 
   for (const file of sourceFiles) {
     const { value: analyzed } = cacheSession.getOrCompute(
@@ -498,7 +584,19 @@ function buildSourceImportGraph(projectPath, {
         extraKey: workspaceExtraKey
       }
     );
-    if (!analyzed) continue;
+    if (!analyzed) {
+      parseErrorFiles.push(file.relPath);
+      continue;
+    }
+    if (analyzed.failedParse) {
+      parseErrorFiles.push(file.relPath);
+      continue;
+    }
+    if (Array.isArray(analyzed.unresolvedLocalImports) && analyzed.unresolvedLocalImports.length > 0) {
+      for (const unres of analyzed.unresolvedLocalImports) {
+        unresolvedLocalImports.push({ file: file.relPath, ...unres });
+      }
+    }
     if (analyzed.hasDynamicImport) dynamicImportFiles.push(file.relPath);
     if (analyzed.hasUseServer && !(production && TEST_FILE_RE.test(file.relPath))) {
       useServerEntries.push(file.relPath);
@@ -569,18 +667,49 @@ function buildSourceImportGraph(projectPath, {
   }
 
   const astCacheStats = cacheSession.getStats();
+  const missingEntryPoints = findMissingEntryPoints(root, pkg);
+  if (sourceFiles.length > 0 && entries.size > 0 && queue.length === 0) {
+    for (const entry of entries) {
+      if (!missingEntryPoints.includes(entry)) missingEntryPoints.push(entry);
+    }
+  }
+  const incompleteReasons = [];
+  if (parseErrorFiles.length > 0) {
+    incompleteReasons.push(`${parseErrorFiles.length} source file(s) failed AST parsing (${parseErrorFiles.slice(0, 3).join(', ')})`);
+  }
+  if (unresolvedLocalImports.length > 0) {
+    incompleteReasons.push(`${unresolvedLocalImports.length} local/alias import(s) could not be resolved (${unresolvedLocalImports[0].file}: ${unresolvedLocalImports[0].specifier})`);
+  }
+  if (missingEntryPoints.length > 0) {
+    incompleteReasons.push(`Configured entry point(s) missing: ${missingEntryPoints.slice(0, 3).join(', ')}`);
+  }
+  const incomplete = incompleteReasons.length > 0;
+  const coverageComplete = !incomplete;
+
   return {
     projectPath: root,
     files,
     entries: Array.from(entries),
     dynamicImportFiles,
     usagesByPackage,
+    parseErrorFiles,
+    unresolvedLocalImports,
+    missingEntryPoints,
+    parserUnavailable: false,
+    incomplete,
+    incompleteReason: incompleteReasons[0] || null,
+    incompleteReasons,
+    coverageComplete,
     astCache: astCacheStats,
     stats: {
       filesScanned: files.size,
       entryFiles: entries.size,
       sourceEdges,
       dynamicImportFiles: dynamicImportFiles.length,
+      parseErrorFiles: parseErrorFiles.length,
+      unresolvedLocalImports: unresolvedLocalImports.length,
+      missingEntryPoints: missingEntryPoints.length,
+      coverageComplete,
       astCache: astCacheStats
     }
   };

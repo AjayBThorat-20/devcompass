@@ -209,14 +209,25 @@ function buildCycloneDxBom(issues = [], metadata = {}, { graph = null, packageJs
     }
   };
 
+  const reachabilityIncomplete = Boolean(
+    metadata?.scanIncomplete?.reachability
+    || metadata?.reachability?.incomplete
+    || metadata?.reachability?.coverageComplete === false
+  );
   for (const issue of issues || []) {
     const reach = issue?.metadata?.reachability;
     let vexAnalysis = null;
-    if (reach && reach.reachable === false) {
+    const isUnknownScope = reach?.scope === 'unknown' || reach?.status === 'unknown';
+    if (reach && reach.reachable === false && !reachabilityIncomplete && !isUnknownScope && reach.coverageComplete !== false) {
       vexAnalysis = {
         state: 'not_affected',
         justification: 'code_not_reachable',
         detail: reach.reason || `Unreachable (${reach.status})`
+      };
+    } else if (reach && reach.reachable === false && (reachabilityIncomplete || isUnknownScope || reach.coverageComplete === false)) {
+      vexAnalysis = {
+        state: 'in_triage',
+        detail: reach.reason || 'Reachability scan coverage incomplete; manual verification required'
       };
     } else if (reach && reach.reachable === true) {
       const chainSuffix = reach.evidence?.[0]?.chain ? ` (${reach.evidence[0].chain})` : '';

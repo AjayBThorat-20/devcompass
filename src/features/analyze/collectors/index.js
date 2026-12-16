@@ -11,7 +11,6 @@ const { collectQualityData } = require('./quality.collector');
 const { collectSecurityLocalData } = require('./security-local.collector');
 const { collectSecurityData } = require('./security.collector');
 const { collectOutdatedData, collectUnusedData } = require('./dependency.collector');
-const { collectUnusedCodeData } = require('./unused-code.collector');
 const { collectEcosystemData } = require('./ecosystem.collector');
 const { collectPredictiveData } = require('./predictive.collector');
 const { collectContainerData } = require('./container.collector');
@@ -168,7 +167,7 @@ const COLLECTORS = [
     label: 'Unused Code',
     needsNetwork: false,
     defaultEnabled: false,
-    run: (ctx) => collectUnusedCodeData(ctx.projectPath, {
+    run: (ctx) => require('./unused-code.collector').collectUnusedCodeData(ctx.projectPath, {
       includeDependencies: ctx.unusedDepsActive === false,
       useCache: ctx.useCache !== false,
       astCache: ctx.astCache || null

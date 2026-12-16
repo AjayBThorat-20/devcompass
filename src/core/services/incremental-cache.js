@@ -30,6 +30,7 @@ const DEPS_SCOPED_COLLECTORS = new Set([
   'predictive'
 ]);
 const SOURCE_SCOPED_COLLECTORS = new Set(['unused', 'unused-code']);
+const NON_REUSABLE_COLLECTORS = new Set(['container', 'polyglot']);
 
 const LOCKFILE_CANDIDATES = [
   { file: 'package-lock.json', pm: 'npm' },
@@ -344,14 +345,17 @@ function isCollectorCacheValid(id, entry, {
   sourceChanged = true,
   configKey = ''
 } = {}) {
+  if (NON_REUSABLE_COLLECTORS.has(id)) return false;
   if (!entry || entry.status !== 'complete' || !Array.isArray(entry.findings)) return false;
   if (entry.configKey !== configKey) return false;
-  if (!Number.isFinite(entry.savedAtMs)) return false;
+  const fetchedAt = Number.isFinite(entry.fetchedAt) ? entry.fetchedAt : entry.savedAtMs;
+  if (!Number.isFinite(fetchedAt)) return false;
+  if (Number.isFinite(entry.expiresAt) && nowMs > entry.expiresAt) return false;
 
   if (needsNetwork) {
     if (!offline && entry.offline) return false;
-    if (nowMs - entry.savedAtMs > ttlMs) return false;
-  } else if (nowMs - entry.savedAtMs > Math.max(ttlMs, STATIC_CACHE_TTL_MS)) {
+    if (nowMs - fetchedAt > ttlMs) return false;
+  } else if (nowMs - fetchedAt > Math.max(ttlMs, STATIC_CACHE_TTL_MS)) {
     return false;
   }
 
@@ -379,8 +383,10 @@ function clearIncrementalCaches() {
 module.exports = {
   INCREMENTAL_CACHE_VERSION,
   DEFAULT_INCREMENTAL_TTL_SECONDS,
+  STATIC_CACHE_TTL_MS,
   DEPS_SCOPED_COLLECTORS,
   SOURCE_SCOPED_COLLECTORS,
+  NON_REUSABLE_COLLECTORS,
   getIncrementalCacheDir,
   getIncrementalCachePath,
   computeLockfileAndManifestSignature,
