@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Versions before 4.0.0: see [docs/archive/CHANGELOG-1.x-3.x.md](docs/archive/CHANGELOG-1.x-3.x.md).
 
+## [6.0.1] - 2026-12-16
+
+### Security & Correctness
+
+- **Fail-Closed Policy & CI Gates (`policy-gate.js`, `analyze`, `action.yml`, `container`, `polyglot`)**: gated scans (`--fail-on`, `--fail-on-license`, `--fail-on-unknown-license`, `--fail-on-invalid-license`, `--ci`) now exit `2` by default when security collectors or dependency graphs are incomplete/skipped, with explicit `--allow-incomplete` (`policy.allowIncomplete`) opt-out; confirmed policy violations still exit `1` and `action.yml` defaults `fail-on-incomplete` to `'true'`.
+- **Honest Sigstore Provenance & Safe `--install` (`provenance.verifier.js`, `preinstall.checker.js`, `preinstall/index.js`)**: stopped claiming full crypto/Rekor verification without trust-chain validation (`trustChainChecked: false`, `'signature valid, trust chain not checked'`), marked missing subject versions/digests/offline attestations `incomplete: true`, blocked remote URL specs unless `--allow-remote` is passed, pinned `check --install` to exact resolved `name@version` with `--ignore-scripts`, and refused `--install` on incomplete checks.
+- **Incremental Cache Expiry & Isolation (`incremental-cache.js`, `analyze/index.js`)**: excluded non-reusable `container` and `polyglot` collectors from incremental caching and preserved original `fetchedAt`/`expiresAt` windows across cache hits and CVE diff reuses.
+- **Strict Reachability Coverage & CycloneDX VEX (`source-graph.builder.js`, `reachability.analyzer.js`, `cyclonedx.renderer.js`)**: tracked AST parse errors, unresolved local/alias imports, and missing entry points so incomplete graphs report `unknown` instead of `not-imported`, and suppressed CycloneDX VEX `not_affected` (`code_not_reachable`) claims unless reachability coverage is complete.
+- **Remediation Verification & Rollback Safety (`fix/index.js`, `npm.executor.js`)**: checked `collectorStatus.cve.status` (and `security` for NpmAudit) on pre-fix and post-fix scans, inspected unfiltered issues (`_allIssuesBeforeIgnores`), enforced plain-`fix` exit `2` on incomplete/unfixed CVEs with session retention for `devcompass fix undo`, cleaned fix-created lockfiles on `--verify` rollback via `npm ci`, restored `package.json` on failed overrides, and raised PM execution timeouts to `180s`.
+- **Ecosystems, Container & Lazy `oxc-parser` (`python.adapter.js`, `image.tar.js`, `container/index.js`, `ast-code.scanner.js`)**: added Python `-c`/`--constraint` and `--requirement=` support while flagging missing/circular includes as incomplete, marked RPM/unsupported OS container images lacking APK/DPKG databases `incomplete: true`, and made `oxc-parser` lazy-loaded so unsupported/blocked native binaries degrade gracefully without crashing `analyze`.
+- **CI, Release & Process Hygiene (`ci.yml`, `release.yml`, `action.yml`, `process-manager.js`, `bin/devcompass.js`, `supply-chain.analyzer.js`)**: gated npm publishing behind CI check-run verification and full coverage+aggressive test runs, pinned `action.yml` to `6.0.1` and `release.yml` to `npm@11.11.0`, tested `ubuntu-latest` Node `20.19.0`/`22.12.0` engine floors with Windows symlink guards in `step18`, centralized DB SQLite cleanup in `processManager`, standardized CLI input/AI error exit code `3`, and flagged partial `fetchBatch`/`npm audit` failures as incomplete.
+
 ## [6.0.0] - 2026-12-15
 
 ### Added

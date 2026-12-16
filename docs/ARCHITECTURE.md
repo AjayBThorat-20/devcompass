@@ -142,7 +142,8 @@ end to end:
 7. If `--ci` or policy gates (`--fail-on`, `--fail-on-license`, `--baseline`,
    or config `failOn`) are configured, `policy-gate.js` evaluates the issues
    and sets `process.exitCode = result.exitCode` (0: pass, 1: policy/threshold
-   violation, 2: incomplete scan with `--fail-on-incomplete`, 3: internal error).
+   violation, 2: incomplete security scan — fail-closed by default unless `--allow-incomplete`,
+   3: CLI parse, config validation, AI/input error, or fatal error).
 
 Other features follow the same shape with less machinery: a command file
 dispatches on a subcommand, delegates to a `*.database.js` singleton for

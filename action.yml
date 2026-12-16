@@ -26,8 +26,8 @@ inputs:
     description: Maximum age in seconds for reusing cached network collectors in incremental mode
     default: ''
   fail-on-incomplete:
-    description: Exit 2 if any check did not complete (e.g. network or lockfile gap)
-    default: 'false'
+    description: Exit 2 if any check did not complete (e.g. network or lockfile gap); set to 'false' to opt out via --allow-incomplete
+    default: 'true'
   baseline:
     description: Ignore findings already accepted in .devcompass-baseline.json
     default: 'false'
@@ -47,8 +47,8 @@ inputs:
     description: Comma-separated language filter for polyglot scanning (e.g. python,go,rust,java)
     default: ''
   version:
-    description: DevCompass npm version or dist-tag to run (e.g. 6, 6.0.0, latest)
-    default: '6'
+    description: DevCompass npm version or dist-tag to run (e.g. 6.0.1, 6, latest)
+    default: '6.0.1'
   sarif:
     description: Upload results to GitHub code scanning
     default: 'true'
@@ -97,6 +97,8 @@ runs:
         fi
         if [ "$INPUT_FAIL_ON_INCOMPLETE" = "true" ]; then
           COMMON_ARGS+=(--fail-on-incomplete)
+        elif [ "$INPUT_FAIL_ON_INCOMPLETE" = "false" ]; then
+          COMMON_ARGS+=(--allow-incomplete)
         fi
         if [ "$INPUT_BASELINE" = "true" ]; then
           COMMON_ARGS+=(--baseline)

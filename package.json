@@ -1,6 +1,6 @@
 {
   "name": "devcompass",
-  "version": "6.0.0",
+  "version": "6.0.1",
   "description": "CLI, MCP server, and GitHub Action for multi-language dependency security (Python, Go, Rust, Java + npm/pnpm/yarn/bun), container security (Dockerfiles, Compose, OCI/Docker image tarballs & OS CVEs), pre-install screening, incremental scanning, AST CVE reachability, unused code analysis, OSV/KEV/EPSS, SBOM/VEX & SARIF export, license compliance, and verified auto-fix.",
   "bin": {
     "devcompass": "bin/devcompass.js"
