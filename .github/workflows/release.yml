@@ -43,12 +43,13 @@ jobs:
       - name: Verify CI status passed for tagged commit
         env:
           GH_TOKEN: ${{ github.token }}
+          COMMIT_SHA: ${{ github.sha }}
         run: |
-          COMMIT_SHA=$(git rev-parse HEAD)
+          export COMMIT_SHA="${COMMIT_SHA:-$(git rev-parse HEAD)}"
           node -e "
             const { execFileSync } = require('child_process');
             const repo = process.env.GITHUB_REPOSITORY;
-            const sha = process.env.COMMIT_SHA;
+            const sha = process.env.COMMIT_SHA || process.env.GITHUB_SHA;
             const raw = execFileSync('gh', ['api', \`repos/\${repo}/commits/\${sha}/check-runs\`, '--paginate'], { encoding: 'utf8' });
             const runs = JSON.parse(raw).check_runs || [];
             const ciRuns = runs.filter(r => r.name && (r.name.startsWith('test ') || r.name === 'version-guard' || r.name === 'integration-smoke'));
