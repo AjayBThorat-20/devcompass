@@ -112,9 +112,16 @@ jobs:
         exclude:
           # windows-latest (Windows Server 2025 / VS 18 / Python 3.15) breaks Node 20's
           # bundled node-gyp when better-sqlite3 has no matching v115 prebuild; Node 20
-          # remains tested on ubuntu-latest and macos-latest, while Windows gates 22 & 24.
+          # remains tested on ubuntu-latest (20 & 20.19.0), while Windows gates 22 & 24.
           - os: windows-latest
             node: '20'
+          # GitHub's hosted macos-latest arm64 pool frequently cancels extra concurrent
+          # macOS jobs after 15m of queue starvation when 2-3 run together; keep Node 24
+          # on macos-latest while Node 20/22/24 + floors remain gated on Linux/Windows.
+          - os: macos-latest
+            node: '20'
+          - os: macos-latest
+            node: '22'
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
