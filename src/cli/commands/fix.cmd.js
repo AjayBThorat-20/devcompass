@@ -20,6 +20,8 @@ module.exports = function registerFixCommand(program) {
     .option('--allow-external-ai', 'Permit --migrate-syntax to upload source files to a configured external AI provider (required with -y/--yes in non-interactive runs)', false)
     .option('--verify', 'Run the project test suite after applying fixes and automatically roll back on failure')
     .option('--test-cmd <command>', 'Custom test command used with --verify (default: detected package manager test)')
+    .option('--allow-incomplete', 'Allow installing fixes even if pre-install target screening is incomplete (e.g. offline)', false)
+    .option('--caret-overrides', 'Write ^version instead of exact pinned versions for --overrides', false)
     .action(async (action, options) => {
       try {
         if (action === 'undo') {
@@ -45,6 +47,8 @@ module.exports = function registerFixCommand(program) {
           verbose: options.verbose,
           migrateSyntax: options.migrateSyntax,
           allowExternalAI: !!options.allowExternalAi,
+          allowIncomplete: !!options.allowIncomplete,
+          overrideRange: options.caretOverrides ? 'caret' : 'exact',
           verify: !!options.verify,
           testCmd: options.testCmd || null
         });

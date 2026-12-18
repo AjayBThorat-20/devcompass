@@ -49,10 +49,11 @@ function applyManifestOverride(pkg, overrideField, packageName, spec) {
 }
 
 class NPMExecutor {
-  constructor(projectPath, { packageManager = null, commandRunner = null } = {}) {
+  constructor(projectPath, { packageManager = null, commandRunner = null, overrideRange = 'exact' } = {}) {
     this.projectPath = projectPath;
     this.packageManager = packageManager || detectPackageManager(projectPath) || 'npm';
     this.pmConfig = PM_COMMANDS[this.packageManager] || PM_COMMANDS.npm;
+    this.overrideRange = overrideRange === 'caret' ? 'caret' : 'exact';
     this._run = commandRunner || ((args) => runPackageManager(this.pmConfig.bin, args, { cwd: this.projectPath, timeout: 180000 }));
   }
 
@@ -103,16 +104,16 @@ class NPMExecutor {
     }
   }
 
-  executeOverride(packageName, version) {
+  executeOverride(packageName, version, { rangeStyle = this.overrideRange } = {}) {
     let origPkgRaw = null;
     const pkgPath = path.join(this.projectPath, 'package.json');
     try {
       const safePackageName = sanitizePackageName(packageName);
-      const cleanVer = String(version || '').replace(/^>=/, '');
+      const cleanVer = String(version || '').replace(/^(?:>=|\^|=)\s*/, '');
       const safeVersion = sanitizeVersion(cleanVer);
       origPkgRaw = fs.readFileSync(pkgPath, 'utf8');
       const pkg = JSON.parse(origPkgRaw);
-      const spec = `>=${safeVersion}`;
+      const spec = rangeStyle === 'caret' ? `^${safeVersion}` : safeVersion;
       applyManifestOverride(pkg, this.pmConfig.overrideField, safePackageName, spec);
       fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + '\n', 'utf8');
       this._run(this.pmConfig.install());

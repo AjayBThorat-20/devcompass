@@ -150,6 +150,8 @@ async function runFix(options = {}) {
     includeOverrides = false,
     migrateSyntax: migrateSyntaxEnabled = false,
     allowExternalAI = false,
+    allowIncomplete = false,
+    overrideRange = 'exact',
     verify = false,
     testCmd = null,
     verifyVulnerabilities = null,
@@ -158,6 +160,8 @@ async function runFix(options = {}) {
     analyzeOverride = null,
     verifyRunner = null,
     rollbackInstallRunner = null,
+    screenTarget = null,
+    screenBeforeInstall = undefined,
     getAIProviderOverride = null
   } = options;
 
@@ -242,7 +246,13 @@ async function runFix(options = {}) {
     }
 
     try {
-      const executor = executorOverride || new FixExecutor(projectPath, { packageManager });
+      const executor = executorOverride || new FixExecutor(projectPath, {
+        packageManager,
+        overrideRange,
+        allowIncomplete,
+        ...(typeof screenTarget === 'function' ? { screenTarget } : {}),
+        ...(screenBeforeInstall !== undefined ? { screenBeforeInstall } : {})
+      });
       const progress = new ProgressRenderer();
       progress.start(actions.length);
 

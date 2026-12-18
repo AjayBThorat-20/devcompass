@@ -50,7 +50,7 @@ function buildDiffEntries(actions, projectPath) {
       const existingOverride = overrideMap && typeof overrideMap === 'object'
         ? overrideMap[action.package]
         : null;
-      const targetSpec = `>=${action.targetVersion}`;
+      const targetSpec = String(action.targetVersion || '').replace(/^(?:>=|\^|=)\s*/, '');
       entries.push({
         field: overrideField,
         package: action.package,
