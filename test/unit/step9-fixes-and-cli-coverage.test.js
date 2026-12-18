@@ -65,14 +65,14 @@ test('fix --overrides converts fixable transitive security issues into collapsed
     assert.equal(entries.length, 1);
     assert.equal(entries[0].field, 'overrides');
     assert.equal(entries[0].removed, '"qs": ">=6.5.0"');
-    assert.equal(entries[0].added, '"qs": ">=6.9.7"');
+    assert.equal(entries[0].added, '"qs": "6.9.7"');
 
     const preview = captureStdout(() => renderFixPreview(ovPlan, 'safe', dir, { includeOverrides: true }));
     assert.match(preview, /Pin transitive override/);
     assert.match(preview, /"overrides"/);
 
     const prog = new ProgressRenderer();
-    assert.equal(prog.formatActionMessage(overrides[0]), 'qs override pinned → >=6.9.7');
+    assert.equal(prog.formatActionMessage(overrides[0]), 'qs override pinned → 6.9.7');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -82,7 +82,7 @@ test('FixExecutor dispatches update, override, remove, replace, review, and inva
   const dir = makeTempDir('devcompass-exec-');
   try {
     fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'exec-test', version: '1.0.0' }));
-    const executor = new FixExecutor(dir);
+    const executor = new FixExecutor(dir, { screenBeforeInstall: false });
     executor.npmExecutor = {
       executeUpdate: (p, v) => ({ success: true, package: p, version: v }),
       executeOverride: (p, v) => ({ success: true, package: p, version: `>=${v}` }),

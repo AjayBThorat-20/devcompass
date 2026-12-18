@@ -53,7 +53,7 @@ test('NPMExecutor dispatches pnpm, yarn, and bun commands and override fields ac
     await pnpmExec.executeAction({ action: 'remove', package: 'unused-pkg' });
     await pnpmExec.executeAction({ action: 'override', package: 'ws', currentVersion: '7.0.0', targetVersion: '7.5.10' });
     assert.deepEqual(pnpmCmds, [['add', 'minimist@1.2.8'], ['remove', 'unused-pkg'], ['install']]);
-    assert.equal(JSON.parse(fs.readFileSync(path.join(pnpmDir, 'package.json'), 'utf8')).pnpm.overrides.ws, '>=7.5.10');
+    assert.equal(JSON.parse(fs.readFileSync(path.join(pnpmDir, 'package.json'), 'utf8')).pnpm.overrides.ws, '7.5.10');
 
     const diffPnpm = buildDiffEntries([{ action: 'override', package: 'got', targetVersion: '11.8.6' }], pnpmDir);
     assert.equal(diffPnpm.entries[0].field, 'pnpm.overrides');
@@ -63,14 +63,14 @@ test('NPMExecutor dispatches pnpm, yarn, and bun commands and override fields ac
     const yarnOv = yarnExec.executeOverride('qs', '6.11.0');
     assert.equal(yarnOv.overrideField, 'resolutions');
     assert.deepEqual(yarnCmds, [['install']]);
-    assert.equal(JSON.parse(fs.readFileSync(path.join(yarnDir, 'package.json'), 'utf8')).resolutions.qs, '>=6.11.0');
+    assert.equal(JSON.parse(fs.readFileSync(path.join(yarnDir, 'package.json'), 'utf8')).resolutions.qs, '6.11.0');
 
     const bunCmds = [];
     const bunExec = new NPMExecutor(bunDir, { commandRunner: (args) => bunCmds.push(args) });
     bunExec.executeUpdate('lodash', '4.17.21');
     bunExec.executeOverride('semver', '7.5.4');
     assert.deepEqual(bunCmds, [['add', 'lodash@4.17.21'], ['install']]);
-    assert.equal(JSON.parse(fs.readFileSync(path.join(bunDir, 'package.json'), 'utf8')).overrides.semver, '>=7.5.4');
+    assert.equal(JSON.parse(fs.readFileSync(path.join(bunDir, 'package.json'), 'utf8')).overrides.semver, '7.5.4');
   } finally {
     fs.rmSync(pnpmDir, { recursive: true, force: true });
     fs.rmSync(yarnDir, { recursive: true, force: true });

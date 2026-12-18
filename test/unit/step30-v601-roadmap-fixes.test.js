@@ -556,7 +556,8 @@ describe('Step 30 (v6.0.1): Security fail-closed, verification, cache, reachabil
     assert.match(releaseYml, /npm run test:coverage && npm run test:aggressive/);
     assert.match(ciYml, /20\.19\.0/);
     assert.match(ciYml, /22\.12\.0/);
-    assert.match(actionYml, /default:\s*'6\.0\.1'/);
+    const pkgVer = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version;
+    assert.match(actionYml, new RegExp(`default:\\s*'${pkgVer.replace(/\./g, '\\.')}'`));
     assert.match(actionYml, /--allow-incomplete/);
 
     // P2-03: unknown CLI flag & failing ai ask command exit 3

@@ -457,6 +457,7 @@ describe('Step 23: v5.2.0 Advanced malicious package detection', () => {
         }
       }),
       fetchAttestations: async () => evilFork.response,
+      verifyTrustChain: false,
       queryOsv: async () => ({ vulnerabilities: [] }),
       annotateExploits: async v => v,
       checkTyposquat: async () => null
