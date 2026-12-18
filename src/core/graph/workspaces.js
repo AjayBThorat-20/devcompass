@@ -164,8 +164,28 @@ function mergeRootAndWorkspaceDeps(rootPackageJson, workspacePackages) {
   return merged;
 }
 
+function getLocalWorkspaceNames(projectPath, rootPackageJson = null) {
+  if (!projectPath) return [];
+  let pkgJson = rootPackageJson;
+  if (!pkgJson || typeof pkgJson !== 'object') {
+    try {
+      const pkgPath = path.join(projectPath, 'package.json');
+      if (fs.existsSync(pkgPath)) {
+        pkgJson = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
+      }
+    } catch { /* ignore unreadable package.json */ }
+  }
+  if (!pkgJson) return [];
+  return Array.from(new Set(
+    loadWorkspacePackages(projectPath, pkgJson)
+      .map(w => w?.name)
+      .filter(name => typeof name === 'string' && name.trim().length > 0)
+  ));
+}
+
 module.exports = {
   extractWorkspacePatterns,
   loadWorkspacePackages,
-  mergeRootAndWorkspaceDeps
+  mergeRootAndWorkspaceDeps,
+  getLocalWorkspaceNames
 };

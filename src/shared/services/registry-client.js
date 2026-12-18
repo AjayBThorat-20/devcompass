@@ -2,9 +2,12 @@
 
 const httpClient = require('../utils/http-client');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const { RETRY } = require('../utils/constants');
 const { getCacheDir } = require('../utils/devcompass-home');
+
+const DEFAULT_REGISTRY_URL = 'https://registry.npmjs.org';
 
 const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 const MAX_CONCURRENCY = 5;
@@ -27,10 +30,101 @@ class LRUCache {
 const memoryCache = new LRUCache(MAX_MEMORY_CACHE_SIZE);
 const notFoundSet = new Set();
 
+function normalizeRegistryBaseUrl(rawUrl) {
+  if (!rawUrl || typeof rawUrl !== 'string') return null;
+  const trimmed = rawUrl.trim().replace(/\/+$/, '');
+  if (!/^https?:\/\//i.test(trimmed)) return null;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.toString().replace(/\/+$/, '');
+  } catch {
+    return null;
+  }
+}
+
+function parseNpmrcContent(content) {
+  const result = { registry: null, scoped: {} };
+  if (!content || typeof content !== 'string') return result;
+  for (const rawLine of content.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('#') || line.startsWith(';')) continue;
+    const eqIdx = line.indexOf('=');
+    if (eqIdx === -1) continue;
+    const key = line.slice(0, eqIdx).trim();
+    const val = line.slice(eqIdx + 1).trim().replace(/^['"]|['"]$/g, '');
+    if (key === 'registry') {
+      const normalized = normalizeRegistryBaseUrl(val);
+      if (normalized) result.registry = normalized;
+    } else if (/^@[a-z0-9._-]+:registry$/i.test(key)) {
+      const scope = key.slice(0, key.indexOf(':')).toLowerCase();
+      const normalized = normalizeRegistryBaseUrl(val);
+      if (normalized) result.scoped[scope] = normalized;
+    }
+  }
+  return result;
+}
+
+function readNpmrcFileSafe(filePath) {
+  try {
+    if (filePath && fs.existsSync(filePath) && fs.statSync(filePath).isFile()) {
+      return parseNpmrcContent(fs.readFileSync(filePath, 'utf8'));
+    }
+  } catch { /* ignore unreadable .npmrc */ }
+  return { registry: null, scoped: {} };
+}
+
+function resolveRegistryConfig({ projectPath = process.cwd(), env = process.env } = {}) {
+  let defaultRegistry = DEFAULT_REGISTRY_URL;
+  const scopedRegistries = {};
+
+  const homeDir = env?.HOME || os.homedir();
+  const userConfigPath = env?.npm_config_userconfig || env?.NPM_CONFIG_USERCONFIG || path.join(homeDir, '.npmrc');
+  const candidates = [userConfigPath];
+  if (projectPath) {
+    candidates.push(path.join(projectPath, '.npmrc'));
+  }
+
+  for (const cfgPath of candidates) {
+    const parsed = readNpmrcFileSafe(cfgPath);
+    if (parsed.registry) defaultRegistry = parsed.registry;
+    Object.assign(scopedRegistries, parsed.scoped);
+  }
+
+  const envDefault = normalizeRegistryBaseUrl(env?.npm_config_registry || env?.NPM_CONFIG_REGISTRY);
+  if (envDefault) defaultRegistry = envDefault;
+
+  if (env && typeof env === 'object') {
+    for (const [k, v] of Object.entries(env)) {
+      const match = k.match(/^npm_config_(@[^:=]+):registry$/i);
+      if (match) {
+        const normalized = normalizeRegistryBaseUrl(v);
+        if (normalized) scopedRegistries[match[1].toLowerCase()] = normalized;
+      }
+    }
+  }
+
+  return { registry: defaultRegistry, scopedRegistries };
+}
+
+function getRegistryUrlForPackage(packageName, { projectPath = process.cwd(), env = process.env, registryUrl = null } = {}) {
+  const override = normalizeRegistryBaseUrl(registryUrl);
+  if (override) return override;
+  const cfg = resolveRegistryConfig({ projectPath, env });
+  if (typeof packageName === 'string' && packageName.startsWith('@') && packageName.includes('/')) {
+    const scope = packageName.slice(0, packageName.indexOf('/')).toLowerCase();
+    if (cfg.scopedRegistries[scope]) return cfg.scopedRegistries[scope];
+  }
+  return cfg.registry || DEFAULT_REGISTRY_URL;
+}
+
 function ensureCacheDir() { try { const dir = getCacheDir(); if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true }); } catch (e) { /* silent */ } }
 
-function getCachePath(packageName) {
+function getCachePath(packageName, registryBase = DEFAULT_REGISTRY_URL) {
   const safeName = packageName.replace(/\//g, '__').replace(/@/g, '_at_');
+  if (registryBase && registryBase !== DEFAULT_REGISTRY_URL) {
+    const regSlug = registryBase.replace(/[^a-zA-Z0-9._-]/g, '_');
+    return path.join(getCacheDir(), `${regSlug}__${safeName}.json`);
+  }
   return path.join(getCacheDir(), `${safeName}.json`);
 }
 
@@ -55,11 +149,22 @@ function extractSupplyChainMetadata(data, latest) {
   const prevKey = latestIdx > 0 ? versionKeys[latestIdx - 1] : (versionKeys.length >= 2 ? versionKeys[versionKeys.length - 2] : null);
   const prevMeta = prevKey && prevKey !== latestKey ? versionMap[prevKey] : null;
 
+  const resolvedTimeMs = latestKey && timeMap[latestKey] ? Date.parse(timeMap[latestKey]) : NaN;
+  const hasResolvedTime = Number.isFinite(resolvedTimeMs);
   const latestPublisher = latestMeta?._npmUser?.name || null;
   const priorPublishers = [];
   let priorHasProvenance = false;
-  for (const vKey of versionKeys) {
-    if (vKey === latestKey) continue;
+  for (let idx = 0; idx < versionKeys.length; idx++) {
+    const vKey = versionKeys[idx];
+    if (vKey === latestKey) {
+      if (latestIdx >= 0 && idx >= latestIdx) break;
+      continue;
+    }
+    if (latestIdx >= 0 && idx >= latestIdx) break;
+    if (hasResolvedTime) {
+      const vTimeMs = Date.parse(timeMap[vKey]);
+      if (Number.isFinite(vTimeMs) && vTimeMs >= resolvedTimeMs) continue;
+    }
     const verMeta = versionMap[vKey];
     const pub = verMeta?._npmUser?.name;
     if (pub && !priorPublishers.includes(pub)) priorPublishers.push(pub);
@@ -118,16 +223,16 @@ function minimizePackageData(data) {
   };
 }
 
-function readFromDiskCache(packageName) {
+function readFromDiskCache(packageName, registryBase = DEFAULT_REGISTRY_URL) {
   try {
-    const cachePath = getCachePath(packageName);
+    const cachePath = getCachePath(packageName, registryBase);
     if (!isCacheValid(cachePath)) return null;
     return JSON.parse(fs.readFileSync(cachePath, 'utf8'));
   } catch (error) { return null; }
 }
 
-function writeToDiskCache(packageName, data) {
-  try { ensureCacheDir(); fs.writeFileSync(getCachePath(packageName), JSON.stringify(minimizePackageData(data)), 'utf8'); }
+function writeToDiskCache(packageName, data, registryBase = DEFAULT_REGISTRY_URL) {
+  try { ensureCacheDir(); fs.writeFileSync(getCachePath(packageName, registryBase), JSON.stringify(minimizePackageData(data)), 'utf8'); }
   catch (error) { /* silent */ }
 }
 
@@ -151,19 +256,21 @@ async function fetchWithRetry(url, retryCount = 0) {
   }
 }
 
-async function fetchPackage(packageName, useCache = true) {
+async function fetchPackage(packageName, useCache = true, options = {}) {
   if (!packageName || typeof packageName !== 'string') return null;
-  if (useCache && memoryCache.has(packageName)) return memoryCache.get(packageName);
-  if (useCache) { const cached = readFromDiskCache(packageName); if (cached) { memoryCache.set(packageName, cached); return cached; } }
+  const registryBase = getRegistryUrlForPackage(packageName, options);
+  const cacheKey = registryBase === DEFAULT_REGISTRY_URL ? packageName : `${registryBase}::${packageName}`;
+  if (useCache && memoryCache.has(cacheKey)) return memoryCache.get(cacheKey);
+  if (useCache) { const cached = readFromDiskCache(packageName, registryBase); if (cached) { memoryCache.set(cacheKey, cached); return cached; } }
   try {
     const encodedName = encodeURIComponent(packageName).replace('%40', '@');
-    const data = await fetchWithRetry(`https://registry.npmjs.org/${encodedName}`);
+    const data = await fetchWithRetry(`${registryBase}/${encodedName}`);
     if (data) {
       notFoundSet.delete(packageName);
       const minimized = minimizePackageData(data);
       if (useCache) {
-        memoryCache.set(packageName, minimized);
-        writeToDiskCache(packageName, data);
+        memoryCache.set(cacheKey, minimized);
+        writeToDiskCache(packageName, data, registryBase);
       }
       return minimized;
     }
@@ -231,17 +338,18 @@ function getCacheStats() {
   return { memoryCount: memoryCache.size, diskCount, diskSizeMB: (diskSize / (1024 * 1024)).toFixed(2), cacheDir: dir };
 }
 
-async function fetchRawPackument(packageName) {
+async function fetchRawPackument(packageName, options = {}) {
   if (!packageName || typeof packageName !== 'string') {
     return { found: null, packument: null, error: 'Package name must be a non-empty string' };
   }
+  const registryBase = getRegistryUrlForPackage(packageName, options);
   try {
     const encodedName = encodeURIComponent(packageName).replace('%40', '@');
-    const packument = await fetchWithRetry(`https://registry.npmjs.org/${encodedName}`);
-    if (!packument) return { found: false, packument: null, error: null };
-    return { found: true, packument, error: null };
+    const packument = await fetchWithRetry(`${registryBase}/${encodedName}`);
+    if (!packument) return { found: false, packument: null, error: null, registryUrl: registryBase };
+    return { found: true, packument, error: null, registryUrl: registryBase };
   } catch (error) {
-    return { found: null, packument: null, error: error.message || 'Registry request failed' };
+    return { found: null, packument: null, error: error.message || 'Registry request failed', registryUrl: registryBase };
   }
 }
 
@@ -250,12 +358,16 @@ function wasNotFound(packageName) {
 }
 
 module.exports = {
+  DEFAULT_REGISTRY_URL,
   fetchPackage,
+  fetchRawPackument,
   fetchBatch,
   clearCache,
   getCacheStats,
   minimizePackageData,
-  fetchRawPackument,
   extractSupplyChainMetadata,
-  wasNotFound
+  wasNotFound,
+  parseNpmrcContent,
+  resolveRegistryConfig,
+  getRegistryUrlForPackage
 };

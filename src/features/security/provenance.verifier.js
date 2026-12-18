@@ -1,16 +1,106 @@
 // src/features/security/provenance.verifier.js
 //
-// Zero-dependency cryptographic provenance & registry signature verifier for v5.2.0.
-// Goes beyond checking whether `dist.attestations` exists:
-// 1. Fetches or accepts Sigstore DSSE attestation bundles
-// 2. Verifies DSSE Pre-Authentication Encoding (PAE) signatures against Fulcio X.509 leaf keys
-// 3. Checks Fulcio certificate validity against Rekor integratedTime when present
+// Full Sigstore cryptographic provenance & registry signature verifier.
+// 1. Fetches or accepts Sigstore DSSE attestation bundles (@sigstore/bundle)
+// 2. Loads and caches Sigstore TUF trusted root (@sigstore/tuf)
+// 3. Verifies Fulcio X.509 chain, CT log SCTs, Rekor inclusion proof & SET,
+//    DSSE signature, and workflow SAN + OIDC issuer identity policy (@sigstore/verify)
 // 4. Verifies in-toto Statement subject (<pkg>@<version>) & SHA-512 tarball digest match
 // 5. Cross-checks attested SLSA source repository against package.json `repository`
 // 6. Supports npm registry ECDSA key signature checks over `<pkg>@<ver>:<integrity>`
 
+const fs = require('fs');
+const path = require('path');
 const crypto = require('crypto');
+const sigstoreVerify = require('@sigstore/verify');
+const sigstoreTuf = require('@sigstore/tuf');
+const sigstoreBundle = require('@sigstore/bundle');
+const { TrustedRoot } = require('@sigstore/protobuf-specs');
 const httpClient = require('../../shared/utils/http-client');
+const { getCacheDir } = require('../../shared/utils/devcompass-home');
+
+const { Verifier, toTrustMaterial, toSignedEntity } = sigstoreVerify;
+const { getTrustedRoot, DEFAULT_MIRROR_URL } = sigstoreTuf;
+const { bundleFromJSON, BUNDLE_V01_MEDIA_TYPE, BUNDLE_V02_MEDIA_TYPE, BUNDLE_V03_MEDIA_TYPE } = sigstoreBundle;
+
+const TUF_CACHE_TTL_MS = 60 * 60 * 1000;
+const tufTrustMaterialCache = new Map();
+
+function escapeRegex(value) {
+  return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function getTufCachePath(cachePath = null) {
+  return cachePath || path.join(getCacheDir(), 'sigstore-tuf');
+}
+
+function coerceTrustMaterial({ trustMaterial = null, trustedRoot = null } = {}) {
+  if (trustMaterial) return trustMaterial;
+  if (!trustedRoot) return null;
+  const needsJsonParse = typeof trustedRoot === 'object'
+    && Array.isArray(trustedRoot.certificateAuthorities)
+    && trustedRoot.certificateAuthorities.length > 0
+    && !(trustedRoot.certificateAuthorities[0]?.validFor?.start instanceof Date);
+  const parsedRoot = needsJsonParse ? TrustedRoot.fromJSON(trustedRoot) : trustedRoot;
+  return toTrustMaterial(parsedRoot);
+}
+
+async function loadSigstoreTrustMaterial({
+  trustMaterial = null,
+  trustedRoot = null,
+  offline = false,
+  cachePath = null,
+  mirrorURL = DEFAULT_MIRROR_URL,
+  forceCache = false,
+  timeout = 8000,
+  bypassCache = false
+} = {}) {
+  if (trustMaterial) return { ok: true, trustMaterial, source: 'injected-material' };
+  if (trustedRoot) {
+    try {
+      return { ok: true, trustMaterial: coerceTrustMaterial({ trustedRoot }), source: 'injected-root' };
+    } catch (error) {
+      return { ok: false, incomplete: true, error: `Invalid Sigstore trusted root: ${error.message}` };
+    }
+  }
+  if (offline) {
+    return { ok: false, incomplete: true, error: 'Offline mode — skipped Sigstore TUF trust-chain verification' };
+  }
+
+  const resolvedCachePath = getTufCachePath(cachePath);
+  const cacheKey = `${resolvedCachePath}::${mirrorURL}`;
+  const cached = !bypassCache ? tufTrustMaterialCache.get(cacheKey) : null;
+  if (cached && cached.expiresAt > Date.now()) {
+    return { ok: true, trustMaterial: cached.trustMaterial, source: 'tuf-memory-cache' };
+  }
+
+  try {
+    fs.mkdirSync(resolvedCachePath, { recursive: true });
+    const root = await getTrustedRoot({
+      cachePath: resolvedCachePath,
+      mirrorURL,
+      forceCache,
+      timeout
+    });
+    const material = toTrustMaterial(root);
+    tufTrustMaterialCache.set(cacheKey, {
+      trustMaterial: material,
+      expiresAt: Date.now() + TUF_CACHE_TTL_MS
+    });
+    return { ok: true, trustMaterial: material, source: 'tuf' };
+  } catch (error) {
+    tufTrustMaterialCache.delete(cacheKey);
+    return {
+      ok: false,
+      incomplete: true,
+      error: `Could not load Sigstore TUF trusted root: ${error.message || 'TUF fetch failed'}`
+    };
+  }
+}
+
+function clearTufTrustCache() {
+  tufTrustMaterialCache.clear();
+}
 
 function computeDssePae(payloadType, payloadBytes) {
   const typeBuf = Buffer.from(String(payloadType || ''), 'utf8');
@@ -231,21 +321,152 @@ function verifyRegistrySignature({ packageName, version, integrity, signatures =
   return { checked: false, valid: null };
 }
 
-function verifyAttestationBundle(bundleResponse, {
-  packageName,
-  version,
-  integrity = null,
-  declaredRepoUrl = null,
-  fallbackPublicKey = null
-} = {}) {
+function normalizeSigstoreBundleJson(rawBundle) {
+  let mediaType = rawBundle?.mediaType;
+  if (!mediaType) {
+    const tlogs = rawBundle?.verificationMaterial?.tlogEntries;
+    const hasOnlyInclusionPromise = Array.isArray(tlogs) && tlogs.some(e => e?.inclusionPromise && !e?.inclusionProof);
+    if (hasOnlyInclusionPromise) mediaType = BUNDLE_V01_MEDIA_TYPE;
+    else mediaType = rawBundle?.verificationMaterial?.certificate ? BUNDLE_V03_MEDIA_TYPE : BUNDLE_V02_MEDIA_TYPE;
+  }
+  return bundleFromJSON({ ...rawBundle, mediaType });
+}
+
+function buildSignerIdentityPolicy({ declaredRepoUrl = null, expectedSan = null, expectedIssuer = undefined, claims = null } = {}) {
+  const policy = {};
+  const normalizedDeclaredRepo = normalizeRepoSlug(declaredRepoUrl);
+
+  if (expectedSan) {
+    policy.subjectAlternativeName = expectedSan;
+  } else if (normalizedDeclaredRepo) {
+    policy.subjectAlternativeName = new RegExp(`^https://${escapeRegex(normalizedDeclaredRepo)}(?:/|$)`, 'i');
+  } else {
+    policy.subjectAlternativeName = '^https://';
+  }
+
+  if (typeof expectedIssuer === 'string' && expectedIssuer) {
+    policy.extensions = { issuer: expectedIssuer };
+  } else if (expectedIssuer !== false) {
+    const repoHint = normalizedDeclaredRepo || claims?.normalizedSourceRepo || '';
+    const builderHint = String(claims?.builderId || '');
+    if (repoHint.startsWith('github.com/') || builderHint.includes('github.com')) {
+      policy.extensions = { issuer: 'https://token.actions.githubusercontent.com' };
+    } else if (repoHint.startsWith('gitlab.com/') || builderHint.includes('gitlab.com')) {
+      policy.extensions = { issuer: 'https://gitlab.com' };
+    }
+  }
+
+  return { policy, normalizedDeclaredRepo };
+}
+
+function verifyWithSigstoreTrustMaterial(rawBundle, trustMaterial, policy, options = {}) {
+  const bundleObj = normalizeSigstoreBundleJson(rawBundle);
+  const entity = toSignedEntity(bundleObj);
+  const verifier = new Verifier(trustMaterial, {
+    tlogThreshold: options.tlogThreshold ?? 1,
+    ctlogThreshold: options.ctlogThreshold ?? 1,
+    timestampThreshold: options.timestampThreshold ?? 1
+  });
+
+  let chainTrusted = false;
+  let signatureValid = null;
+  let identityMatched = false;
+  let signer = null;
+  let chainError = null;
+  let sigError = null;
+  let policyError = null;
+
+  try {
+    const timestamps = verifier.verifyTimestamps(entity);
+    signer = verifier.verifySigningKey(entity, timestamps);
+    verifier.verifyTLogs(entity);
+    chainTrusted = true;
+  } catch (err) {
+    chainError = err.message || 'Sigstore Fulcio chain or Rekor inclusion verification failed';
+  }
+
+  if (signer) {
+    try {
+      verifier.verifySignature(entity, signer);
+      signatureValid = true;
+    } catch (err) {
+      signatureValid = false;
+      sigError = err.message || 'DSSE cryptographic signature check failed';
+    }
+  }
+
+  if (chainTrusted && signatureValid && signer) {
+    try {
+      const identity = signer.identity || {};
+      if (Object.keys(policy).length > 0) {
+        verifier.verifyPolicy(policy, identity);
+      }
+      if (!identity.subjectAlternativeName) {
+        throw new Error('Signing certificate lacks a workflow subjectAlternativeName');
+      }
+      if (options.requireOidcIssuer !== false && !identity.extensions?.issuer) {
+        throw new Error('Signing certificate lacks an OIDC issuer extension');
+      }
+      identityMatched = true;
+    } catch (err) {
+      identityMatched = false;
+      policyError = err.message || 'Signer identity policy verification failed';
+    }
+  }
+
+  return {
+    ran: true,
+    chainTrusted,
+    signatureValid,
+    identityMatched,
+    signerIdentity: signer?.identity || null,
+    chainError,
+    sigError,
+    policyError
+  };
+}
+
+function buildEmptyProvenanceResult({ present, status, errors = [], incomplete = false } = {}) {
+  return {
+    present,
+    verified: false,
+    complete: false,
+    signatureValid: false,
+    chainTrusted: false,
+    identityMatched: false,
+    digestMatched: false,
+    trustChainChecked: false,
+    incomplete,
+    status,
+    errors
+  };
+}
+
+function verifyAttestationBundle(bundleResponse, options = {}) {
+  const {
+    packageName,
+    version,
+    integrity = null,
+    declaredRepoUrl = null,
+    fallbackPublicKey = null,
+    trustMaterial = null,
+    trustedRoot = null,
+    expectedSan = null,
+    expectedIssuer = undefined,
+    tlogThreshold = 1,
+    ctlogThreshold = 1,
+    timestampThreshold = 1,
+    requireOidcIssuer = true,
+    requireTrustChain = false
+  } = options;
+
   const list = Array.isArray(bundleResponse?.attestations) ? bundleResponse.attestations : [];
   if (list.length === 0) {
-    return {
+    return buildEmptyProvenanceResult({
       present: false,
-      verified: false,
       status: 'missing',
       errors: ['Attestation endpoint returned no attestations']
-    };
+    });
   }
 
   const entry = list.find(a => typeof a?.predicateType === 'string' && a.predicateType.includes('slsa.dev/provenance')) || list[0];
@@ -264,11 +485,9 @@ function verifyAttestationBundle(bundleResponse, {
   if (!statement || !Array.isArray(statement.subject) || statement.subject.length === 0) {
     errors.push('Attestation payload is not a valid in-toto statement with subjects');
     return {
-      present: true,
-      verified: false,
-      status: 'invalid',
-      predicateType: entry?.predicateType || null,
-      errors
+      ...buildEmptyProvenanceResult({ present: true, status: 'invalid', errors }),
+      signatureValid: Boolean(sigRes.signatureValid),
+      predicateType: entry?.predicateType || null
     };
   }
 
@@ -303,7 +522,12 @@ function verifyAttestationBundle(bundleResponse, {
   }
 
   const claims = extractStatementClaims(statement);
-  const declaredSlug = normalizeRepoSlug(declaredRepoUrl);
+  const { policy, normalizedDeclaredRepo: declaredSlug } = buildSignerIdentityPolicy({
+    declaredRepoUrl,
+    expectedSan,
+    expectedIssuer,
+    claims
+  });
   const repoMismatch = Boolean(declaredSlug && claims.normalizedSourceRepo && declaredSlug !== claims.normalizedSourceRepo);
 
   const onlyMissingSubjectVersion = !matchedSubject && missingSubjectVersion;
@@ -323,27 +547,101 @@ function verifyAttestationBundle(bundleResponse, {
     errors.push(`Attested source repository (${claims.normalizedSourceRepo}) does not match declared repository (${declaredSlug})`);
   }
 
+  const digestMatched = Boolean(matchedSubject && matchedDigest && !digestMismatch);
+  let resolvedTrustMaterial = null;
+  let trustRootLoadError = null;
+  try {
+    resolvedTrustMaterial = coerceTrustMaterial({ trustMaterial, trustedRoot });
+  } catch (err) {
+    trustRootLoadError = `Invalid Sigstore trusted root: ${err.message}`;
+  }
+
+  let signatureValid = Boolean(sigRes.signatureValid);
+  let chainTrusted = false;
+  let identityMatched = false;
+  let certificateSubject = sigRes.certificateSubject || null;
+  let signerIssuer = null;
+
+  if (resolvedTrustMaterial) {
+    try {
+      const trustRes = verifyWithSigstoreTrustMaterial(bundle, resolvedTrustMaterial, policy, {
+        tlogThreshold,
+        ctlogThreshold,
+        timestampThreshold,
+        requireOidcIssuer
+      });
+      chainTrusted = trustRes.chainTrusted;
+      if (trustRes.signatureValid !== null) signatureValid = trustRes.signatureValid;
+      identityMatched = Boolean(trustRes.identityMatched && !repoMismatch);
+      if (trustRes.signerIdentity?.subjectAlternativeName) {
+        certificateSubject = trustRes.signerIdentity.subjectAlternativeName;
+      }
+      signerIssuer = trustRes.signerIdentity?.extensions?.issuer || null;
+      if (trustRes.sigError && !errors.includes(trustRes.sigError)) errors.push(trustRes.sigError);
+      if (trustRes.chainError) errors.push(trustRes.chainError);
+      if (trustRes.policyError) errors.push(trustRes.policyError);
+    } catch (err) {
+      errors.push(`Sigstore bundle verification error: ${err.message}`);
+    }
+  } else if (trustRootLoadError) {
+    errors.push(trustRootLoadError);
+  }
+
   let status = 'verified';
   let incomplete = false;
-  if (!sigRes.signatureValid) status = 'invalid';
-  else if (onlyMissingSubjectVersion) { status = 'incomplete'; incomplete = true; }
-  else if (!matchedSubject || (digestMismatch && !matchedDigest)) status = 'digest-mismatch';
-  else if (!matchedDigest) { status = 'incomplete'; incomplete = true; }
-  else if (repoMismatch) status = 'repo-mismatch';
+  if (!signatureValid) {
+    status = 'invalid';
+  } else if (onlyMissingSubjectVersion) {
+    status = 'incomplete';
+    incomplete = true;
+  } else if (!matchedSubject || (digestMismatch && !matchedDigest)) {
+    status = 'digest-mismatch';
+  } else if (repoMismatch) {
+    status = 'repo-mismatch';
+  } else if (resolvedTrustMaterial && !chainTrusted) {
+    status = 'untrusted-chain';
+  } else if (!matchedDigest) {
+    status = 'incomplete';
+    incomplete = true;
+  } else if (resolvedTrustMaterial && !identityMatched) {
+    status = 'identity-mismatch';
+  } else if (!resolvedTrustMaterial && requireTrustChain) {
+    status = 'incomplete';
+    incomplete = true;
+    if (!errors.some(e => e.includes('TUF') || e.includes('trust chain'))) {
+      errors.push('Sigstore TUF trust chain was not verified');
+    }
+  }
+
+  const complete = Boolean(
+    signatureValid
+    && chainTrusted
+    && identityMatched
+    && digestMatched
+    && !incomplete
+    && status === 'verified'
+  );
+  const verified = resolvedTrustMaterial ? complete : (status === 'verified');
 
   return {
     present: true,
-    verified: status === 'verified',
+    verified,
+    complete,
+    signatureValid,
+    chainTrusted,
+    identityMatched,
+    digestMatched,
+    trustChainChecked: chainTrusted,
     incomplete,
     status,
-    trustChainChecked: false,
     predicateType: claims.predicateType || entry?.predicateType || null,
     builderId: claims.builderId,
     sourceRepository: claims.sourceRepository,
     normalizedSourceRepo: claims.normalizedSourceRepo,
     declaredRepository: declaredSlug,
     workflowRef: claims.workflowRef,
-    certificateSubject: sigRes.certificateSubject,
+    certificateSubject,
+    signerIssuer,
     tlogIndex: sigRes.tlogIndex,
     errors
   };
@@ -369,41 +667,97 @@ async function verifyPackageProvenance({
   integrity = null,
   declaredRepoUrl = null,
   offline = false,
+  verifyTrustChain = true,
+  trustedRoot = null,
+  trustMaterial = null,
+  expectedSan = null,
+  expectedIssuer = undefined,
+  tufCachePath = null,
+  tufMirrorUrl = DEFAULT_MIRROR_URL,
+  tufTimeout = 8000,
+  tlogThreshold = 1,
+  ctlogThreshold = 1,
+  timestampThreshold = 1,
+  fallbackPublicKey = null,
   fetchAttestations = url => fetchAttestationBundle(url)
 } = {}) {
   if (!attestationUrl) {
-    return {
-      present: false,
-      verified: false,
-      status: 'missing',
-      errors: []
-    };
+    return buildEmptyProvenanceResult({ present: false, status: 'missing' });
   }
   if (offline) {
-    return {
+    return buildEmptyProvenanceResult({
       present: true,
-      verified: false,
-      incomplete: true,
       status: 'incomplete',
+      incomplete: true,
       errors: ['Offline mode — skipped provenance attestation verification']
-    };
+    });
   }
   try {
     const bundle = await fetchAttestations(attestationUrl);
+    const hasBundledTrust = Boolean(trustedRoot || trustMaterial);
+    let tufRes = { ok: false, trustMaterial: null, error: null };
+
+    if (verifyTrustChain !== false || hasBundledTrust) {
+      tufRes = await loadSigstoreTrustMaterial({
+        trustedRoot,
+        trustMaterial,
+        offline,
+        cachePath: tufCachePath,
+        mirrorURL: tufMirrorUrl,
+        timeout: tufTimeout
+      });
+    }
+
+    if (verifyTrustChain !== false && !tufRes.ok) {
+      // Run statement/signature checks first so tampered signatures or hijacked
+      // repos still block immediately even when TUF CDN is unreachable.
+      const prelim = verifyAttestationBundle(bundle, {
+        packageName,
+        version,
+        integrity,
+        declaredRepoUrl,
+        fallbackPublicKey,
+        expectedSan,
+        expectedIssuer,
+        requireTrustChain: false
+      });
+      if (['missing', 'invalid', 'digest-mismatch', 'repo-mismatch'].includes(prelim.status)) {
+        return prelim;
+      }
+      return {
+        ...prelim,
+        verified: false,
+        complete: false,
+        chainTrusted: false,
+        identityMatched: false,
+        trustChainChecked: false,
+        incomplete: true,
+        status: 'incomplete',
+        errors: [...prelim.errors, tufRes.error]
+      };
+    }
+
     return verifyAttestationBundle(bundle, {
       packageName,
       version,
       integrity,
-      declaredRepoUrl
+      declaredRepoUrl,
+      fallbackPublicKey,
+      trustMaterial: tufRes.trustMaterial,
+      expectedSan,
+      expectedIssuer,
+      tlogThreshold,
+      ctlogThreshold,
+      timestampThreshold,
+      requireTrustChain: verifyTrustChain !== false
     });
   } catch (error) {
-    return {
+    return buildEmptyProvenanceResult({
       present: true,
-      verified: false,
-      incomplete: true,
       status: 'incomplete',
+      incomplete: true,
       errors: [error.message || 'Could not fetch provenance attestation bundle']
-    };
+    });
   }
 }
 
@@ -415,5 +769,7 @@ module.exports = {
   verifyRegistrySignature,
   verifyAttestationBundle,
   verifyPackageProvenance,
-  extractStatementClaims
+  extractStatementClaims,
+  loadSigstoreTrustMaterial,
+  clearTufTrustCache
 };

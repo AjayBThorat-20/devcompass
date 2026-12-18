@@ -5,6 +5,7 @@ const registryClient = require('../../shared/services/registry-client');
 const { scanInstallScripts, scanManifestSources, scanRegistrySignals } = require('./script-scanner');
 const { scanPackageSources } = require('./source-scanner');
 const { detectDependencyConfusionRisk } = require('./slopsquatting.detector');
+const { getLocalWorkspaceNames } = require('../../core/graph/workspaces');
 const logger = require('../../shared/utils/logger').default;
 
 const TRUSTED_PACKAGES = new Set([
@@ -68,6 +69,9 @@ async function analyzeSupplyChain(projectPath, dependencies = {}, options = {}) 
   try {
     const warnings = [...localWarnings];
     let provenanceDeclared = 0;
+    const localWorkspaceNames = Array.isArray(options.localWorkspaceNames)
+      ? options.localWorkspaceNames
+      : getLocalWorkspaceNames(projectPath, packageJson);
 
     let pkgRegistryMap = registryData;
     let registryFetchError = null;
@@ -88,7 +92,8 @@ async function analyzeSupplyChain(projectPath, dependencies = {}, options = {}) 
         const confusion = detectDependencyConfusionRisk(pkgName, {
           existsOnRegistry: true,
           declaredRepoUrl: sc?.repositoryUrl || null,
-          hasProvenance: !!sc?.hasProvenance
+          hasProvenance: !!sc?.hasProvenance,
+          localWorkspaceNames
         });
         if (confusion) warnings.push(confusion);
       }
@@ -97,6 +102,11 @@ async function analyzeSupplyChain(projectPath, dependencies = {}, options = {}) 
 
     for (const pkg of packages) {
       if (typeof registryClient.wasNotFound === 'function' && registryClient.wasNotFound(pkg)) {
+        const notFoundConfusion = detectDependencyConfusionRisk(pkg, {
+          existsOnRegistry: false,
+          localWorkspaceNames
+        });
+        if (notFoundConfusion) warnings.push(notFoundConfusion);
         warnings.push({
           package: pkg,
           type: 'hallucinated-package',

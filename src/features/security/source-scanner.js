@@ -9,6 +9,7 @@ const fs = require('fs');
 const path = require('path');
 const zlib = require('zlib');
 const crypto = require('crypto');
+const tarStream = require('tar-stream');
 
 const INSTALL_HOOKS = ['preinstall', 'install', 'postinstall', 'prepare'];
 const DEFAULT_MAX_FILE_BYTES = 256 * 1024;
@@ -278,15 +279,152 @@ function verifyTarballIntegrity(tgzBuffer, expectedIntegrity) {
   return { checked: true, valid: actualB64 === expectedB64, algorithm: alg };
 }
 
-function parseOctal(buf, start, length) {
+function normalizeTarRelativePath(rawName) {
+  return String(rawName || '')
+    .replace(/^\.\//, '')
+    .replace(/^[^/]+\//, '')
+    .replace(/^\.\//, '');
+}
+
+function parseTarSize(buf, start, length) {
+  if (!buf || start + length > buf.length) return 0;
+  // GNU/POSIX base-256 binary size encoding when top bit is set (supports >= 8 GB sizes & non-octal headers)
+  if ((buf[start] & 0x80) !== 0) {
+    if ((buf[start] & 0x40) !== 0) return 0;
+    let val = buf[start] & 0x7f;
+    for (let i = start + 1; i < start + length; i++) {
+      val = (val * 256) + buf[i];
+    }
+    return Number.isFinite(val) && val >= 0 ? val : 0;
+  }
   const raw = buf.slice(start, start + length).toString('utf8').replace(/\0.*$/, '').trim();
   if (!raw) return 0;
   const val = parseInt(raw, 8);
-  return Number.isFinite(val) ? val : 0;
+  return Number.isFinite(val) && val >= 0 ? val : 0;
+}
+
+function collectManifestEntryTargets(pkgJson) {
+  const targets = new Set();
+  if (!pkgJson || typeof pkgJson !== 'object') return targets;
+  const addTarget = (rel) => {
+    if (!rel || typeof rel !== 'string') return;
+    const cleaned = rel.trim().replace(/^\.\//, '').replace(/^\//, '');
+    if (cleaned) targets.add(cleaned);
+  };
+  addTarget(pkgJson.main);
+  addTarget(pkgJson.module);
+  if (typeof pkgJson.browser === 'string') addTarget(pkgJson.browser);
+  if (typeof pkgJson.bin === 'string') addTarget(pkgJson.bin);
+  else if (pkgJson.bin && typeof pkgJson.bin === 'object') {
+    for (const val of Object.values(pkgJson.bin)) addTarget(val);
+  }
+  return targets;
+}
+
+function getPriorityTargetSets(pkgJson) {
+  const installTargets = new Set(parseInstallScriptTargets(pkgJson?.scripts));
+  const entryTargets = collectManifestEntryTargets(pkgJson);
+  const priorityTargets = new Set([...installTargets, ...entryTargets]);
+  return { installTargets, entryTargets, priorityTargets };
+}
+
+function createTarEntryTracker({ maxFiles = 200, maxFileBytes = DEFAULT_MAX_FILE_BYTES } = {}) {
+  const entries = new Map();
+  let pkgJson = null;
+  let sets = getPriorityTargetSets(null);
+  let truncated = false;
+  const truncatedReasons = new Set();
+  const omittedFiles = [];
+
+  const recordOmission = (relPath, reason, size = null) => {
+    truncated = true;
+    truncatedReasons.add(reason);
+    if (omittedFiles.length < 100) {
+      omittedFiles.push({ path: relPath, reason, ...(size !== null ? { size } : {}) });
+    }
+  };
+
+  const isPriorityPath = (normalized) => (
+    normalized === 'package.json'
+    || sets.priorityTargets.has(normalized)
+  );
+
+  const isIgnoredNonCodeAsset = (normalized, priority) => (
+    !priority && (SKIPPED_ASSET_RE.test(normalized) || normalized.endsWith('.min.js'))
+  );
+
+  const canEvictOneNonPriority = () => {
+    for (const key of entries.keys()) {
+      if (!isPriorityPath(key)) {
+        entries.delete(key);
+        recordOmission(key, 'max_files');
+        return true;
+      }
+    }
+    return false;
+  };
+
+  const evaluateEntryRetention = (normalized, size) => {
+    if (!normalized) return { retain: false, priority: false };
+    const priority = isPriorityPath(normalized);
+    if (isIgnoredNonCodeAsset(normalized, priority)) {
+      return { retain: false, priority: false };
+    }
+    if (size > maxFileBytes) {
+      recordOmission(normalized, 'oversized_file', size);
+      return { retain: false, priority };
+    }
+    if (!priority && entries.size >= maxFiles) {
+      recordOmission(normalized, 'max_files', size);
+      return { retain: false, priority: false };
+    }
+    return { retain: true, priority };
+  };
+
+  const storeEntry = (normalized, content) => {
+    const priority = isPriorityPath(normalized);
+    if (entries.size >= maxFiles && !entries.has(normalized)) {
+      if (priority) {
+        canEvictOneNonPriority();
+      } else {
+        recordOmission(normalized, 'max_files', content.length);
+        return;
+      }
+    }
+    entries.set(normalized, content);
+    if (normalized === 'package.json') {
+      try {
+        pkgJson = JSON.parse(content);
+        sets = getPriorityTargetSets(pkgJson);
+      } catch { /* ignore invalid JSON */ }
+    }
+  };
+
+  const finalizeMap = () => {
+    Object.defineProperty(entries, '_scanMeta', {
+      value: {
+        truncated,
+        truncatedReasons: Array.from(truncatedReasons),
+        omittedFiles
+      },
+      enumerable: false,
+      configurable: true
+    });
+    return entries;
+  };
+
+  return {
+    entries,
+    recordOmission,
+    isPriorityPath,
+    evaluateEntryRetention,
+    storeEntry,
+    finalizeMap
+  };
 }
 
 function createTarEntriesParser({ maxDecompressedBytes = DEFAULT_MAX_STREAM_TAR_BYTES, maxFiles = 200, maxFileBytes = DEFAULT_MAX_FILE_BYTES } = {}) {
-  const entries = new Map();
+  const tracker = createTarEntryTracker({ maxFiles, maxFileBytes });
   const chunks = [];
   let buffered = 0;
   let totalBytes = 0;
@@ -335,11 +473,7 @@ function createTarEntriesParser({ maxDecompressedBytes = DEFAULT_MAX_STREAM_TAR_
   const shouldRetainEntry = (normalized, size, typeFlag) => {
     if (typeFlag === 'L' || typeFlag === 'x') return size <= maxFileBytes;
     if (typeFlag !== '0' && typeFlag !== '\0') return false;
-    if (!normalized || size > maxFileBytes) return false;
-    if (normalized === 'package.json') return true;
-    if (entries.size >= maxFiles) return false;
-    if (SKIPPED_ASSET_RE.test(normalized) || normalized.endsWith('.min.js')) return false;
-    return true;
+    return tracker.evaluateEntryRetention(normalized, size).retain;
   };
 
   const processAvailable = () => {
@@ -363,7 +497,7 @@ function createTarEntriesParser({ maxDecompressedBytes = DEFAULT_MAX_STREAM_TAR_
         const rawName = header.subarray(0, 100).toString('utf8').replace(/\0.*$/, '');
         const prefix = header.subarray(345, 500).toString('utf8').replace(/\0.*$/, '');
         const typeFlag = String.fromCharCode(header[156]);
-        const size = parseOctal(header, 124, 12);
+        const size = parseTarSize(header, 124, 12);
         const blocks = Math.ceil(size / 512) * 512;
 
         const entryPath = (paxPath || gnuLongName || (prefix ? `${prefix}/${rawName}` : rawName)).replace(/^\.\//, '');
@@ -372,10 +506,10 @@ function createTarEntriesParser({ maxDecompressedBytes = DEFAULT_MAX_STREAM_TAR_
           gnuLongName = null;
         }
 
-        const normalized = entryPath.replace(/^[^/]+\//, '');
+        const normalized = normalizeTarRelativePath(entryPath);
         if (blocks === 0) {
-          if ((typeFlag === '0' || typeFlag === '\0') && normalized && (normalized === 'package.json' || entries.size < maxFiles) && !SKIPPED_ASSET_RE.test(normalized)) {
-            entries.set(normalized, '');
+          if ((typeFlag === '0' || typeFlag === '\0') && tracker.evaluateEntryRetention(normalized, 0).retain) {
+            tracker.storeEntry(normalized, '');
           }
           continue;
         }
@@ -400,7 +534,7 @@ function createTarEntriesParser({ maxDecompressedBytes = DEFAULT_MAX_STREAM_TAR_
           const m = paxText.match(/\d+\spath=([^\n]+)/);
           if (m) paxPath = m[1];
         } else {
-          entries.set(currentEntry.normalized, dataSlice.toString('utf8'));
+          tracker.storeEntry(currentEntry.normalized, dataSlice.toString('utf8'));
         }
         currentEntry = null;
         state = 'header';
@@ -434,7 +568,7 @@ function createTarEntriesParser({ maxDecompressedBytes = DEFAULT_MAX_STREAM_TAR_
     },
     finish() {
       processAvailable();
-      return entries;
+      return tracker.finalizeMap();
     }
   };
 }
@@ -448,33 +582,89 @@ function extractTarballEntries(tgzBuffer, { maxDecompressedBytes = DEFAULT_MAX_T
 
 function extractTarballEntriesAsync(tgzBuffer, { maxDecompressedBytes = DEFAULT_MAX_STREAM_TAR_BYTES, maxFiles = 500, maxFileBytes = DEFAULT_MAX_FILE_BYTES } = {}) {
   return new Promise((resolve, reject) => {
-    const parser = createTarEntriesParser({ maxDecompressedBytes, maxFiles, maxFileBytes });
+    const tracker = createTarEntryTracker({ maxFiles, maxFileBytes });
+    const extractor = tarStream.extract();
     const gunzip = zlib.createGunzip();
+    let decompressedBytes = 0;
     let settled = false;
 
     const fail = (err) => {
       if (settled) return;
       settled = true;
       gunzip.destroy();
+      extractor.destroy();
       reject(err);
     };
 
+    extractor.on('entry', (header, stream, next) => {
+      if (settled) {
+        stream.resume();
+        return next();
+      }
+      const normalized = normalizeTarRelativePath(header?.name);
+      const size = typeof header?.size === 'number' ? header.size : 0;
+      if (header?.type !== 'file') {
+        stream.on('error', fail);
+        stream.on('end', next);
+        stream.resume();
+        return;
+      }
+
+      const retention = tracker.evaluateEntryRetention(normalized, size);
+      if (!retention.retain) {
+        stream.on('error', fail);
+        stream.on('end', next);
+        stream.resume();
+        return;
+      }
+
+      const entryChunks = [];
+      let entryBytes = 0;
+      let oversized = false;
+
+      stream.on('data', (chunk) => {
+        if (oversized) return;
+        entryBytes += chunk.length;
+        if (entryBytes > maxFileBytes) {
+          oversized = true;
+          tracker.recordOmission(normalized, 'oversized_file', entryBytes);
+          return;
+        }
+        entryChunks.push(chunk);
+      });
+
+      stream.on('end', () => {
+        if (!oversized) {
+          tracker.storeEntry(normalized, Buffer.concat(entryChunks, entryBytes).toString('utf8'));
+        }
+        next();
+      });
+
+      stream.on('error', fail);
+    });
+
+    extractor.on('finish', () => {
+      if (settled) return;
+      settled = true;
+      resolve(tracker.finalizeMap());
+    });
+    extractor.on('error', fail);
+    extractor.on('drain', () => gunzip.resume());
+
     gunzip.on('data', (chunk) => {
-      try {
-        parser.feed(chunk);
-      } catch (err) {
-        fail(err);
+      if (settled) return;
+      decompressedBytes += chunk.length;
+      if (decompressedBytes > maxDecompressedBytes) {
+        fail(new Error(`Tarball exceeds maximum decompressed limit (${maxDecompressedBytes} bytes)`));
+        return;
+      }
+      if (!extractor.write(chunk)) {
+        gunzip.pause();
       }
     });
     gunzip.on('error', fail);
     gunzip.on('end', () => {
-      if (settled) return;
-      settled = true;
-      try {
-        resolve(parser.finish());
-      } catch (err) {
-        reject(err);
-      }
+      if (!settled) extractor.end();
     });
 
     gunzip.end(tgzBuffer);
@@ -487,23 +677,35 @@ function analyzeExtractedTarball(entries, integrityResult, maxFiles = 25) {
     try { pkgJson = JSON.parse(entries.get('package.json')); } catch { /* ignore invalid */ }
   }
 
-  const installTargets = new Set(parseInstallScriptTargets(pkgJson?.scripts));
+  const { installTargets, entryTargets } = getPriorityTargetSets(pkgJson);
   const findings = [];
   let scannedFiles = 0;
 
-  // Scan install hook targets first, then general JS entries
+  const extractMeta = entries?._scanMeta || { truncated: false, truncatedReasons: [], omittedFiles: [] };
+  let truncated = Boolean(extractMeta.truncated);
+  const truncatedReasons = new Set(extractMeta.truncatedReasons || []);
+  const omittedFiles = [...(extractMeta.omittedFiles || [])];
+
+  // Prioritize install hook targets (0), manifest entrypoints (1), then other files (2).
   const paths = Array.from(entries.keys()).sort((a, b) => {
-    const aHook = installTargets.has(a) ? 0 : 1;
-    const bHook = installTargets.has(b) ? 0 : 1;
-    return aHook - bHook;
+    const rank = (p) => (installTargets.has(p) ? 0 : (entryTargets.has(p) ? 1 : 2));
+    return rank(a) - rank(b);
   });
 
   for (const relPath of paths) {
-    if (scannedFiles >= maxFiles) break;
     const ext = path.extname(relPath).toLowerCase();
     const isHook = installTargets.has(relPath);
     if (!isHook && !SCANNABLE_EXTS.has(ext) && ext !== '.sh' && ext !== '.ps1') continue;
     if (relPath.endsWith('.min.js') && !isHook) continue;
+
+    if (scannedFiles >= maxFiles) {
+      truncated = true;
+      truncatedReasons.add('max_files');
+      if (omittedFiles.length < 100) {
+        omittedFiles.push({ path: relPath, reason: 'max_files' });
+      }
+      continue;
+    }
 
     scannedFiles++;
     const content = entries.get(relPath);
@@ -515,6 +717,10 @@ function analyzeExtractedTarball(entries, integrityResult, maxFiles = 25) {
     integrityMismatch: false,
     packageJson: pkgJson,
     scannedFiles,
+    incomplete: truncated,
+    truncated,
+    truncatedReasons: Array.from(truncatedReasons),
+    omittedFiles: omittedFiles.slice(0, 50),
     findings
   };
 }
@@ -532,6 +738,10 @@ function verifyTarballScanPayload(tgzBuffer, integrity) {
         integrityMismatch: true,
         packageJson: null,
         scannedFiles: 0,
+        incomplete: false,
+        truncated: false,
+        truncatedReasons: [],
+        omittedFiles: [],
         findings: [{
           ruleId: 'tarball-integrity-mismatch',
           severity: 'CRITICAL',
@@ -545,19 +755,31 @@ function verifyTarballScanPayload(tgzBuffer, integrity) {
   return { integrityResult, mismatchResult: null };
 }
 
-function scanTarballBuffer(tgzBuffer, { integrity = null, maxFileBytes = DEFAULT_MAX_FILE_BYTES, maxFiles = 25, maxDecompressedBytes = DEFAULT_MAX_TAR_BYTES } = {}) {
+function scanTarballBuffer(tgzBuffer, {
+  integrity = null,
+  maxFileBytes = DEFAULT_MAX_FILE_BYTES,
+  maxFiles = 25,
+  maxEntryFiles = Math.max(maxFiles * 4, 200),
+  maxDecompressedBytes = DEFAULT_MAX_TAR_BYTES
+} = {}) {
   const { integrityResult, mismatchResult } = verifyTarballScanPayload(tgzBuffer, integrity);
   if (mismatchResult) return mismatchResult;
 
-  const entries = extractTarballEntries(tgzBuffer, { maxFileBytes, maxDecompressedBytes });
+  const entries = extractTarballEntries(tgzBuffer, { maxFileBytes, maxFiles: maxEntryFiles, maxDecompressedBytes });
   return analyzeExtractedTarball(entries, integrityResult, maxFiles);
 }
 
-async function scanTarballBufferAsync(tgzBuffer, { integrity = null, maxFileBytes = DEFAULT_MAX_FILE_BYTES, maxFiles = 25, maxDecompressedBytes = DEFAULT_MAX_STREAM_TAR_BYTES } = {}) {
+async function scanTarballBufferAsync(tgzBuffer, {
+  integrity = null,
+  maxFileBytes = DEFAULT_MAX_FILE_BYTES,
+  maxFiles = 25,
+  maxEntryFiles = Math.max(maxFiles * 4, 500),
+  maxDecompressedBytes = DEFAULT_MAX_STREAM_TAR_BYTES
+} = {}) {
   const { integrityResult, mismatchResult } = verifyTarballScanPayload(tgzBuffer, integrity);
   if (mismatchResult) return mismatchResult;
 
-  const entries = await extractTarballEntriesAsync(tgzBuffer, { maxFileBytes, maxDecompressedBytes });
+  const entries = await extractTarballEntriesAsync(tgzBuffer, { maxFileBytes, maxFiles: maxEntryFiles, maxDecompressedBytes });
   return analyzeExtractedTarball(entries, integrityResult, maxFiles);
 }
 
