@@ -1,6 +1,6 @@
 {
   "name": "devcompass",
-  "version": "6.0.1",
+  "version": "6.0.2",
   "description": "CLI, MCP server, and GitHub Action for multi-language dependency security (Python, Go, Rust, Java + npm/pnpm/yarn/bun), container security (Dockerfiles, Compose, OCI/Docker image tarballs & OS CVEs), pre-install screening, incremental scanning, AST CVE reachability, unused code analysis, OSV/KEV/EPSS, SBOM/VEX & SARIF export, license compliance, and verified auto-fix.",
   "bin": {
     "devcompass": "bin/devcompass.js"
@@ -90,6 +90,9 @@
   },
   "license": "MIT",
   "dependencies": {
+    "@sigstore/bundle": "^4.0.0",
+    "@sigstore/tuf": "^4.0.2",
+    "@sigstore/verify": "^3.1.1",
     "better-sqlite3": "^12.11.1",
     "chalk": "4.1.2",
     "commander": "^14.0.3",
@@ -99,7 +102,8 @@
     "ora": "5.4.1",
     "oxc-parser": "^0.130.0",
     "p-limit": "^3.1.0",
-    "semver": "^7.8.0"
+    "semver": "^7.8.0",
+    "tar-stream": "^3.3.0"
   },
   "engines": {
     "node": "^20.19.0 || >=22.12.0"

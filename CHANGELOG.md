@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Versions before 4.0.0: see [docs/archive/CHANGELOG-1.x-3.x.md](docs/archive/CHANGELOG-1.x-3.x.md).
 
+## [6.0.2] - 2026-12-17
+
+### Security & Reliability
+
+- **Full Sigstore TUF/Rekor + Signer Identity Verification (`provenance.verifier.js`, `preinstall.checker.js`, `preinstall/index.js`)**: integrated `@sigstore/verify@^3.1.1`, `@sigstore/tuf@^4.0.2`, and `@sigstore/bundle@^4.0.0` (compatible with Node `^20.19.0 || >=22.12.0`), caching Sigstore TUF `TrustedRoot` under `$DEVCOMPASS_HOME/cache/sigstore-tuf`, enforcing Fulcio X.509 chains, CT SCTs, Rekor inclusion SET/Merkle proofs, and workflow SAN + OIDC issuer identity policies, while reporting separate `signatureValid`, `chainTrusted`, `identityMatched`, `digestMatched`, and `complete` booleans.
+- **Full-Tree Pre-Install Resolution & Integrity Rollback (`tree-resolver.js`, `registry-client.js`, `package-spec.js`, `preinstall.checker.js`, `preinstall/index.js`)**: reads configured default and `@scope:registry` mirrors from `.npmrc` and `npm_config_registry` env overrides, aligns `resolveTargetVersion` range matching with npm (`dist-tags.latest` preference and exact-vs-range disambiguation), resolves transitive dependencies in isolated temporary directories via `npm install --package-lock-only --ignore-scripts`, screens every resolved transitive package before installing, and verifies post-install `package-lock.json` integrity with automatic manifest/lockfile rollback on mismatch.
+- **`devcompass fix` Pre-Install Screening & Tight Overrides (`fix.executor.js`, `npm.executor.js`, `package-diff.js`, `preview.renderer.js`, `progress.renderer.js`, `fix.cmd.js`)**: screens `update`, `override`, and `replace` target specs through `checkPackageBeforeInstall` before invoking package managers, and writes exact pinned overrides (or opt-in `^` via `--caret-overrides`) instead of unbounded `>=` ranges.
+- **Tarball Streaming Limits, Base-256 Parsing & Truncation Safety (`source-scanner.js`, `preinstall.checker.js`)**: replaced custom async tar reading with `tar-stream@^3.3.0`, added binary base-256 size decoding alongside octal headers, retained `package.json`, install hooks, and manifest entrypoints ahead of file-count limits while surfacing `truncated` / `incomplete` flags instead of silent truncation, and streamed tarball HTTP downloads with abort enforcement past configurable `maxTarballBytes`.
+- **Publish-Order Downgrades & Workspace Dependency Confusion (`registry-client.js`, `supply-chain.analyzer.js`, `workspaces.js`)**: restricted `provenanceDowngrade` and `maintainerTransfer` checks strictly to versions published chronologically prior to the inspected version, and passed discovered monorepo `localWorkspaceNames` into `detectDependencyConfusionRisk`.
+
 ## [6.0.1] - 2026-12-16
 
 ### Security & Correctness
