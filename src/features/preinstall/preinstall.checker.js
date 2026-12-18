@@ -25,11 +25,14 @@ const {
 } = require('../security/slopsquatting.detector');
 const { classifyLicenseStatus, isLicenseBlocked, validateFailOn, EXIT_CODES } = require('../../core/services/policy-gate');
 const { loadProjectConfig } = require('../../core/config/project-config');
+const { getLocalWorkspaceNames } = require('../../core/graph/workspaces');
 const { getSeverityWeight } = require('../../core/utils/severity');
 const { parsePackageSpec, resolveTargetVersion } = require('./package-spec');
+const { resolveDependencyTree } = require('./tree-resolver');
 
 const INSTALL_HOOKS = ['preinstall', 'install', 'postinstall', 'prepare'];
 const NEW_PACKAGE_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
+const DEFAULT_MAX_TARBALL_BYTES = 50 * 1024 * 1024;
 
 function determineThresholdBlocker(severity, knownExploited, failOnLevel) {
   if (!failOnLevel) return false;
@@ -157,13 +160,76 @@ function resolveEffectivePolicy(options = {}) {
   };
 }
 
-async function defaultFetchTarball(tarballUrl) {
+async function defaultFetchTarball(tarballUrl, { maxBytes = DEFAULT_MAX_TARBALL_BYTES, timeoutMs = 30000 } = {}) {
+  const controller = new AbortController();
+  const limit = Number.isFinite(maxBytes) && maxBytes > 0 ? maxBytes : DEFAULT_MAX_TARBALL_BYTES;
   const response = await httpClient.get(tarballUrl, {
-    responseType: 'buffer',
-    timeout: 30000,
+    responseType: 'stream',
+    timeout: timeoutMs,
+    signal: controller.signal,
     headers: { 'User-Agent': 'devcompass-cli' }
   });
-  return response.data;
+
+  const contentLengthRaw = typeof response.headers?.get === 'function'
+    ? response.headers.get('content-length')
+    : response.headers?.['content-length'];
+  const contentLength = Number(contentLengthRaw);
+  if (Number.isFinite(contentLength) && contentLength > limit) {
+    controller.abort();
+    if (response.data && typeof response.data.cancel === 'function') {
+      await response.data.cancel().catch(() => {});
+    } else if (response.data && typeof response.data.destroy === 'function') {
+      response.data.destroy();
+    }
+    throw new Error(`Tarball download aborted: Content-Length (${contentLength} bytes) exceeds limit (${limit} bytes)`);
+  }
+
+  const body = response.data;
+  if (!body) return Buffer.alloc(0);
+  if (Buffer.isBuffer(body)) {
+    if (body.length > limit) {
+      throw new Error(`Tarball download aborted: payload (${body.length} bytes) exceeds limit (${limit} bytes)`);
+    }
+    return body;
+  }
+
+  const chunks = [];
+  let totalBytes = 0;
+
+  if (typeof body.getReader === 'function') {
+    const reader = body.getReader();
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        const buf = Buffer.isBuffer(value) ? value : Buffer.from(value);
+        totalBytes += buf.length;
+        if (totalBytes > limit) {
+          controller.abort();
+          await reader.cancel().catch(() => {});
+          throw new Error(`Tarball download aborted: stream exceeded limit (${limit} bytes)`);
+        }
+        chunks.push(buf);
+      }
+    } finally {
+      if (typeof reader.releaseLock === 'function') {
+        try { reader.releaseLock(); } catch { /* ignore */ }
+      }
+    }
+    return Buffer.concat(chunks, totalBytes);
+  }
+
+  for await (const rawChunk of body) {
+    const buf = Buffer.isBuffer(rawChunk) ? rawChunk : Buffer.from(rawChunk);
+    totalBytes += buf.length;
+    if (totalBytes > limit) {
+      controller.abort();
+      if (typeof body.destroy === 'function') body.destroy();
+      throw new Error(`Tarball download aborted: stream exceeded limit (${limit} bytes)`);
+    }
+    chunks.push(buf);
+  }
+  return Buffer.concat(chunks, totalBytes);
 }
 
 async function checkPackageBeforeInstall(rawSpec, options = {}) {
@@ -176,14 +242,31 @@ async function checkPackageBeforeInstall(rawSpec, options = {}) {
     install = false,
     allowRemote = false,
     nowMs = Date.now(),
-    fetchPackument = pkg => registryClient.fetchRawPackument(pkg),
+    fetchPackument = (pkg, opts) => registryClient.fetchRawPackument(pkg, opts),
     queryOsv = (name, ver) => osvClient.queryPackage(name, ver),
     annotateExploits = (vulns, opts) => annotateExploitRisk(vulns, opts),
     checkTyposquat = name => dynamicSecurity.checkTyposquattingRisk(name),
     fetchDownloads = null,
     fetchAttestations = undefined,
-    fetchTarball = url => defaultFetchTarball(url)
+    trustedRoot = null,
+    trustMaterial = null,
+    verifyTrustChain = true,
+    expectedSan = null,
+    expectedIssuer = undefined,
+    tufCachePath = null,
+    expectedIntegrity = null,
+    maxTarballBytes = DEFAULT_MAX_TARBALL_BYTES,
+    maxScanFiles = 25,
+    maxScanFileBytes = undefined,
+    maxScanDecompressedBytes = undefined,
+    localWorkspaceNames = null,
+    fetchTarball = (url, opts) => defaultFetchTarball(url, opts)
   } = options;
+
+  const projectPath = options.projectPath || process.cwd();
+  const workspaceNames = Array.isArray(localWorkspaceNames)
+    ? localWorkspaceNames
+    : getLocalWorkspaceNames(projectPath);
 
   const parsed = parsePackageSpec(rawSpec);
   const policy = resolveEffectivePolicy(options);
@@ -226,12 +309,15 @@ async function checkPackageBeforeInstall(rawSpec, options = {}) {
   const incompleteReasons = [];
   const findings = [];
 
-  const packumentResult = await fetchPackument(parsed.name);
+  const packumentResult = await fetchPackument(parsed.name, { projectPath, env: options.env });
   if (packumentResult.found === false) {
     const lookalike = dynamicSecurity.checkTyposquatting(parsed.name);
     const slopPattern = !lookalike ? detectSlopsquattingNamePattern(parsed.name) : null;
     const hintTarget = lookalike?.similarTo || slopPattern?.similarTo || null;
-    const confusion = detectDependencyConfusionRisk(parsed.name, { existsOnRegistry: false });
+    const confusion = detectDependencyConfusionRisk(parsed.name, {
+      existsOnRegistry: false,
+      localWorkspaceNames: workspaceNames
+    });
 
     findings.push({
       ruleId: 'package-not-found',
@@ -315,6 +401,15 @@ async function checkPackageBeforeInstall(rawSpec, options = {}) {
   const { version, versionMeta } = resolved;
   const supplyChain = registryClient.extractSupplyChainMetadata(packument, version);
 
+  if (expectedIntegrity && supplyChain.integrity && expectedIntegrity !== supplyChain.integrity) {
+    findings.push({
+      ruleId: 'integrity-mismatch',
+      severity: 'CRITICAL',
+      blocking: true,
+      message: `Resolved lockfile integrity for ${parsed.name}@${version} does not match registry dist.integrity`
+    });
+  }
+
   // 1. Static lifecycle install script & dependency source inspection before install
   const { installScripts, findings: scriptFindings } = inspectCandidateScripts(versionMeta);
   findings.push(...scriptFindings);
@@ -366,7 +461,8 @@ async function checkPackageBeforeInstall(rawSpec, options = {}) {
   const publicConfusion = detectDependencyConfusionRisk(parsed.name, {
     existsOnRegistry: true,
     declaredRepoUrl: supplyChain.repositoryUrl,
-    hasProvenance: Boolean(supplyChain.hasProvenance)
+    hasProvenance: Boolean(supplyChain.hasProvenance),
+    localWorkspaceNames: workspaceNames
   });
   if (publicConfusion) {
     findings.push({
@@ -407,14 +503,28 @@ async function checkPackageBeforeInstall(rawSpec, options = {}) {
       integrity: supplyChain.integrity,
       declaredRepoUrl: supplyChain.repositoryUrl,
       offline,
+      verifyTrustChain,
+      trustedRoot,
+      trustMaterial,
+      expectedSan,
+      expectedIssuer,
+      tufCachePath,
       ...(fetchAttestations ? { fetchAttestations } : {})
     })
     : Promise.resolve({ present: Boolean(supplyChain.hasProvenance), verified: null, status: supplyChain.hasProvenance ? 'declared' : 'missing', errors: [] });
 
   const tarballPromise = shouldScanTarball
     ? Promise.resolve()
-      .then(() => fetchTarball(supplyChain.tarballUrl))
-      .then(async buf => ({ ok: true, scan: await scanTarballBufferAsync(buf, { integrity: supplyChain.integrity }) }))
+      .then(() => fetchTarball(supplyChain.tarballUrl, { maxBytes: maxTarballBytes }))
+      .then(async buf => ({
+        ok: true,
+        scan: await scanTarballBufferAsync(buf, {
+          integrity: supplyChain.integrity,
+          maxFiles: maxScanFiles,
+          ...(maxScanFileBytes !== undefined ? { maxFileBytes: maxScanFileBytes } : {}),
+          ...(maxScanDecompressedBytes !== undefined ? { maxDecompressedBytes: maxScanDecompressedBytes } : {})
+        })
+      }))
       .catch(err => ({ ok: false, error: err.message || 'Could not download/scan package tarball' }))
     : Promise.resolve(null);
 
@@ -491,10 +601,10 @@ async function checkPackageBeforeInstall(rawSpec, options = {}) {
   }
 
   // Provenance cryptographic failure & incomplete checks
-  if (provenanceDetails && ['invalid', 'digest-mismatch', 'repo-mismatch'].includes(provenanceDetails.status)) {
+  if (provenanceDetails && ['invalid', 'digest-mismatch', 'repo-mismatch', 'identity-mismatch', 'untrusted-chain'].includes(provenanceDetails.status)) {
     findings.push({
       ruleId: 'provenance-mismatch',
-      severity: provenanceDetails.status === 'repo-mismatch' ? 'HIGH' : 'CRITICAL',
+      severity: (provenanceDetails.status === 'repo-mismatch' || provenanceDetails.status === 'identity-mismatch') ? 'HIGH' : 'CRITICAL',
       blocking: true,
       message: `Provenance verification failed (${provenanceDetails.status}): ${provenanceDetails.errors.join('; ')}`
     });
@@ -505,6 +615,7 @@ async function checkPackageBeforeInstall(rawSpec, options = {}) {
 
   // Tarball in-memory source & SRI integrity findings
   let tarballScanned = false;
+  let scanTruncated = false;
   let tarballSourceHits = [];
   if (tarballResult) {
     if (!tarballResult.ok) {
@@ -513,6 +624,14 @@ async function checkPackageBeforeInstall(rawSpec, options = {}) {
     } else {
       tarballScanned = true;
       tarballSourceHits = tarballResult.scan.findings || [];
+      if (tarballResult.scan.truncated || tarballResult.scan.incomplete) {
+        scanTruncated = true;
+        incomplete = true;
+        const reasons = Array.isArray(tarballResult.scan.truncatedReasons) && tarballResult.scan.truncatedReasons.length > 0
+          ? tarballResult.scan.truncatedReasons.join(', ')
+          : 'limits_exceeded';
+        incompleteReasons.push(`Tarball source scan truncated (${reasons})`);
+      }
       if (tarballResult.scan.integrityMismatch) {
         findings.push({
           ruleId: 'malicious-source',
@@ -575,10 +694,19 @@ async function checkPackageBeforeInstall(rawSpec, options = {}) {
     incomplete,
     ...(incompleteReasons.length > 0 ? { incompleteReason: incompleteReasons.join('; ') } : {}),
     license: licenseStatus.expression,
+    integrity: supplyChain.integrity || null,
     provenance: Boolean(supplyChain.hasProvenance),
     provenanceVerified: provenanceDetails?.verified ?? null,
-    ...(provenanceDetails?.present ? { provenanceDetails } : {}),
+    ...(provenanceDetails?.present ? {
+      signatureValid: provenanceDetails.signatureValid,
+      chainTrusted: provenanceDetails.chainTrusted,
+      identityMatched: provenanceDetails.identityMatched,
+      digestMatched: provenanceDetails.digestMatched,
+      provenanceComplete: provenanceDetails.complete,
+      provenanceDetails
+    } : {}),
     tarballScanned,
+    scanTruncated,
     deprecated: versionMeta.deprecated || null,
     installScripts,
     vulnerabilities,
@@ -586,19 +714,122 @@ async function checkPackageBeforeInstall(rawSpec, options = {}) {
   };
 }
 
+async function runConcurrentMap(items, concurrency, workerFn) {
+  const output = new Array(items.length);
+  let cursor = 0;
+  const limit = Math.max(1, Math.min(concurrency, items.length));
+  const workers = Array.from({ length: limit }, async () => {
+    while (cursor < items.length) {
+      const idx = cursor++;
+      output[idx] = await workerFn(items[idx], idx);
+    }
+  });
+  await Promise.all(workers);
+  return output;
+}
+
 async function checkPackagesBeforeInstall(rawSpecs, options = {}) {
   if (!Array.isArray(rawSpecs) || rawSpecs.length === 0) {
     throw new Error('At least one package name or spec is required');
   }
+
+  const singleOpts = { ...options, skipTreeResolution: true, resolveTree: null, lockfileResolver: null };
   const results = [];
   for (const spec of rawSpecs) {
-    results.push(await checkPackageBeforeInstall(spec, options));
+    results.push(await checkPackageBeforeInstall(spec, singleOpts));
   }
 
-  const blocked = results.filter(r => r.verdict === 'block').length;
-  const warned = results.filter(r => r.verdict === 'warn').length;
+  const expectedIntegrities = new Map();
+  const screenedIds = new Set();
+  for (const item of results) {
+    if (item?.package && item?.version && item.version !== 'unknown') {
+      const id = `${item.package}@${item.version}`;
+      screenedIds.add(id);
+      if (item.integrity) expectedIntegrities.set(id, item.integrity);
+    }
+  }
+
+  const hasRegistrySpec = rawSpecs.some(raw => {
+    try { return !parsePackageSpec(raw).isRemoteUrl; } catch { return false; }
+  });
+  const shouldResolveTree = Boolean(
+    hasRegistrySpec
+    && !options.offline
+    && !options.skipTreeResolution
+    && (
+      options.fullTreeResolution === true
+      || typeof options.resolveTree === 'function'
+      || typeof options.lockfileResolver === 'function'
+      || typeof options.fetchPackument !== 'function'
+    )
+  );
+
+  let treeRes = null;
+  let treeIncomplete = false;
+  const treeIncompleteReasons = [];
+  const transitiveResults = [];
+
+  if (shouldResolveTree) {
+    const resolveFn = typeof options.resolveTree === 'function'
+      ? options.resolveTree
+      : (specs, opts) => resolveDependencyTree(specs, opts);
+    treeRes = await resolveFn(rawSpecs, {
+      projectPath: options.projectPath || process.cwd(),
+      env: options.env,
+      timeout: options.treeTimeout,
+      lockfileResolver: options.lockfileResolver
+    });
+
+    if (!treeRes || !treeRes.ok) {
+      treeIncomplete = true;
+      treeIncompleteReasons.push(`Full-tree dependency resolution failed: ${treeRes?.error || 'unknown resolution error'}`);
+    } else {
+      const toScreen = [];
+      for (const node of treeRes.nodes || []) {
+        if (!node?.name || !node?.version) continue;
+        const id = node.id || `${node.name}@${node.version}`;
+        if (node.integrity) {
+          const prior = expectedIntegrities.get(id);
+          if (prior && prior !== node.integrity) {
+            const directMatch = results.find(r => `${r.package}@${r.version}` === id);
+            if (directMatch) {
+              directMatch.findings.push({
+                ruleId: 'integrity-mismatch',
+                severity: 'CRITICAL',
+                blocking: true,
+                message: `Lockfile resolved integrity for ${id} differs from registry packument integrity`
+              });
+              directMatch.verdict = 'block';
+              directMatch.exitCode = EXIT_CODES.POLICY_VIOLATION;
+            }
+          }
+          expectedIntegrities.set(id, node.integrity);
+        }
+        if (!screenedIds.has(id)) {
+          toScreen.push({ ...node, id });
+        }
+      }
+
+      if (toScreen.length > 0) {
+        const screened = await runConcurrentMap(toScreen, 5, async (node) => {
+          const item = await checkPackageBeforeInstall(node.id, {
+            ...singleOpts,
+            expectedIntegrity: node.integrity || null
+          });
+          screenedIds.add(node.id);
+          return { ...item, transitive: true };
+        });
+        transitiveResults.push(...screened);
+      }
+    }
+  }
+
+  const allItems = [...results, ...transitiveResults];
+  const blocked = allItems.filter(r => r.verdict === 'block').length;
+  const warned = allItems.filter(r => r.verdict === 'warn').length;
   const allowed = results.filter(r => r.verdict === 'allow').length;
-  const incomplete = results.some(r => r.incomplete);
+  const transitiveBlocked = transitiveResults.filter(r => r.verdict === 'block').length;
+  const incomplete = treeIncomplete || allItems.some(r => r.incomplete);
 
   let verdict = 'allow';
   if (blocked > 0) verdict = 'block';
@@ -609,13 +840,32 @@ async function checkPackagesBeforeInstall(rawSpecs, options = {}) {
   else if (incomplete && options.failOnIncomplete) exitCode = EXIT_CODES.INCOMPLETE;
   else if (options.strict && verdict === 'warn') exitCode = EXIT_CODES.POLICY_VIOLATION;
 
-  return {
+  const report = {
     verdict,
     exitCode,
     incomplete,
-    summary: { total: results.length, blocked, warned, allowed },
-    results
+    ...(treeIncompleteReasons.length > 0 ? { incompleteReason: treeIncompleteReasons.join('; ') } : {}),
+    treeResolved: shouldResolveTree ? Boolean(treeRes?.ok) : false,
+    treeNodesCount: treeRes?.nodes?.length || 0,
+    summary: {
+      total: results.length,
+      blocked,
+      warned,
+      allowed,
+      transitiveScanned: transitiveResults.length,
+      transitiveBlocked
+    },
+    results,
+    transitiveResults
   };
+
+  Object.defineProperty(report, '_internal', {
+    value: { expectedIntegrities, screenedIds },
+    enumerable: false,
+    configurable: true
+  });
+
+  return report;
 }
 
 module.exports = { checkPackageBeforeInstall, checkPackagesBeforeInstall };

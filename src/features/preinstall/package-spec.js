@@ -92,16 +92,34 @@ function resolveTargetVersion(packument, requestedSpec = null) {
     return { version: requestedSpec, versionMeta: versionsMap[requestedSpec] };
   }
 
-  const parsedExact = SemverValidator.parsePreservingPrerelease(requestedSpec);
-  if (parsedExact && versionsMap[parsedExact]) {
-    return { version: parsedExact, versionMeta: versionsMap[parsedExact] };
+  if (!/[\^~><=*xX|\s]/.test(requestedSpec)) {
+    const parsedExact = SemverValidator.parsePreservingPrerelease(requestedSpec);
+    const exactVer = typeof parsedExact === 'string' ? parsedExact : parsedExact?.version;
+    if (exactVer && versionsMap[exactVer]) {
+      return { version: exactVer, versionMeta: versionsMap[exactVer] };
+    }
   }
 
   const validRange = semver.validRange(requestedSpec, { includePrerelease: true });
   if (validRange) {
-    const includePrerelease = /-/.test(requestedSpec);
-    const matched = semver.maxSatisfying(available, validRange, { includePrerelease })
-      || semver.maxSatisfying(available, validRange, { includePrerelease: true });
+    const includePrerelease = /-[0-9A-Za-z]/.test(requestedSpec);
+    // Match npm's pick-manifest behavior: prefer `dist-tags.latest` when it satisfies
+    // a non-prerelease range and isn't deprecated, avoiding accidental jumps to higher prerelease/canary tags.
+    if (!includePrerelease && distTags.latest && versionsMap[distTags.latest] && !versionsMap[distTags.latest].deprecated) {
+      if (semver.satisfies(distTags.latest, validRange, { includePrerelease: false })) {
+        return { version: distTags.latest, versionMeta: versionsMap[distTags.latest] };
+      }
+    }
+
+    const nonDeprecated = available.filter(v => !versionsMap[v]?.deprecated);
+    let matched = semver.maxSatisfying(nonDeprecated, validRange, { includePrerelease })
+      || semver.maxSatisfying(available, validRange, { includePrerelease });
+
+    // Only consider prereleases outside explicit prerelease ranges when zero stable versions match.
+    if (!matched && !includePrerelease) {
+      matched = semver.maxSatisfying(nonDeprecated, validRange, { includePrerelease: true })
+        || semver.maxSatisfying(available, validRange, { includePrerelease: true });
+    }
     if (matched && versionsMap[matched]) {
       return { version: matched, versionMeta: versionsMap[matched] };
     }

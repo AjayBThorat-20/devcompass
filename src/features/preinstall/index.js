@@ -8,6 +8,11 @@ const chalk = require('chalk');
 const { detectPackageManager } = require('../../core/graph');
 const { runPackageManager } = require('../../shared/utils/run-npm');
 const { checkPackageBeforeInstall, checkPackagesBeforeInstall } = require('./preinstall.checker');
+const {
+  snapshotInstallFiles,
+  verifyInstalledLockfileIntegrities,
+  restoreInstallFiles
+} = require('./tree-resolver');
 
 function formatVerdictBadge(verdict) {
   if (verdict === 'block') return chalk.red.bold('🛑 BLOCK');
@@ -21,9 +26,11 @@ function renderCheckReport(report) {
     const versionSuffix = item.version ? `@${item.version}` : '';
     const flags = [
       item.license ? `license: ${item.license}` : null,
-      item.provenanceVerified === true
-        ? 'provenance: signature valid, trust chain not checked'
-        : (item.provenance ? 'provenance: declared' : null),
+      item.provenanceDetails?.complete === true
+        ? 'provenance: verified (Sigstore TUF + Rekor)'
+        : (item.provenanceVerified === true
+            ? 'provenance: signature valid, trust chain not checked'
+            : (item.provenance ? 'provenance: declared' : null)),
       item.tarballScanned ? 'source: scanned' : null
     ].filter(Boolean).join(' · ');
     console.log(`${formatVerdictBadge(item.verdict)} ${chalk.bold(`${item.package}${versionSuffix}`)}${flags ? chalk.gray(` (${flags})`) : ''}`);
@@ -40,6 +47,24 @@ function renderCheckReport(report) {
       if (f.fix) console.log(chalk.gray(`      Fix: ${f.fix}`));
     }
     console.log('');
+  }
+
+  const flaggedTransitives = (report.transitiveResults || []).filter(t => t.verdict !== 'allow' || t.incomplete);
+  if (flaggedTransitives.length > 0) {
+    console.log(chalk.yellow.bold(`Transitive Dependencies Screened (${flaggedTransitives.length} flagged of ${report.summary?.transitiveScanned ?? flaggedTransitives.length}):`));
+    for (const t of flaggedTransitives) {
+      const verSuffix = t.version ? `@${t.version}` : '';
+      console.log(`${formatVerdictBadge(t.verdict)} ${chalk.bold(`${t.package}${verSuffix}`)} ${chalk.gray('(transitive)')}`);
+      for (const f of t.findings || []) {
+        const tag = f.severity === 'CRITICAL' || f.severity === 'HIGH' ? chalk.red(`[${f.severity}]`) : chalk.yellow(`[${f.severity}]`);
+        console.log(`   ${tag} ${f.message}`);
+      }
+    }
+    console.log('');
+  }
+
+  if (report.incomplete && report.incompleteReason) {
+    console.log(chalk.yellow(`⚠ Resolution incomplete: ${report.incompleteReason}\n`));
   }
 
   const s = report.summary;
@@ -105,8 +130,36 @@ async function runCheck(packages, options = {}) {
       return { ...report, installed: false, dryRun: true, installCommand };
     }
 
+    const snapshot = snapshotInstallFiles(projectPath);
     if (installRunner) await installRunner(bin, args, projectPath);
     else runPackageManager(bin, args, { cwd: projectPath });
+
+    const integrityCheck = verifyInstalledLockfileIntegrities({
+      projectPath,
+      expectedIntegrities: report._internal?.expectedIntegrities,
+      screenedIds: report._internal?.screenedIds,
+      preExistingNodes: snapshot.preExistingNodes
+    });
+    if (!integrityCheck.ok) {
+      await restoreInstallFiles(projectPath, snapshot, {
+        packageManager: bin,
+        rollbackRunner: checkOpts.rollbackRunner || (installRunner ? null : (pmBin, rbArgs, rbCwd) => runPackageManager(pmBin, rbArgs, { cwd: rbCwd }))
+      });
+      if (!json && !silent) {
+        console.error(chalk.red(`❌ Post-install lockfile integrity check failed (${integrityCheck.mismatches.map(m => `${m.id}: ${m.reason}`).join(', ')}) — rolled back install.\n`));
+      }
+      return {
+        ...report,
+        installed: false,
+        rolledBack: true,
+        integrityMismatch: true,
+        mismatches: integrityCheck.mismatches,
+        verdict: 'block',
+        exitCode: 1,
+        installCommand
+      };
+    }
+
     installed = true;
     if (!json && !silent) console.log(chalk.green(`✔ Installed safely via \`${installCommand}\`\n`));
   }

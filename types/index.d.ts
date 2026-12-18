@@ -303,6 +303,10 @@ export interface PreinstallOptions {
   failOnIncomplete?: boolean;
   allowRemote?: boolean;
   inspectSource?: boolean;
+  maxTarballBytes?: number;
+  verifyTrustChain?: boolean;
+  trustedRoot?: unknown;
+  fullTreeResolution?: boolean;
 }
 
 export interface PreinstallPackageResult {
@@ -314,11 +318,18 @@ export interface PreinstallPackageResult {
   incomplete: boolean;
   incompleteReason?: string;
   license: string | null;
+  integrity?: string | null;
   provenance: boolean;
   provenanceDeclared?: boolean;
   provenanceVerified?: boolean | null;
+  signatureValid?: boolean;
+  chainTrusted?: boolean;
+  identityMatched?: boolean;
+  digestMatched?: boolean;
+  provenanceComplete?: boolean;
   provenanceDetails?: Record<string, unknown>;
   tarballScanned?: boolean;
+  scanTruncated?: boolean;
   deprecated?: string | null;
   installScripts: Array<{ hook: string; command: string; suspicious: boolean; indicators: string[] }>;
   vulnerabilities: Array<Record<string, unknown>>;
@@ -329,8 +340,19 @@ export interface PreinstallBatchResult {
   verdict: PreinstallVerdict;
   exitCode: number;
   incomplete: boolean;
-  summary: { total: number; blocked: number; warned: number; allowed: number };
+  incompleteReason?: string;
+  treeResolved?: boolean;
+  treeNodesCount?: number;
+  summary: {
+    total: number;
+    blocked: number;
+    warned: number;
+    allowed: number;
+    transitiveScanned?: number;
+    transitiveBlocked?: number;
+  };
   results: PreinstallPackageResult[];
+  transitiveResults?: Array<PreinstallPackageResult & { transitive?: boolean }>;
 }
 
 export type UnusedCategory =
