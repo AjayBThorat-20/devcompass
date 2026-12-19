@@ -1,10 +1,46 @@
 // src/features/config/index.js
 
 const chalk = require('chalk');
+const path = require('path');
 const GitHubTokenManager = require('./github-token.manager');
 const { maskToken } = require('../../shared/utils/encryption');
+const { loadProjectConfig } = require('../../core/config/project-config');
+const { resolveScanPolicyOptions } = require('../../core/config/scan-options');
+
+function explainConfig(projectPath = process.cwd(), { json = false } = {}) {
+  const resolved = path.resolve(projectPath || process.cwd());
+  const projectConfig = loadProjectConfig(resolved);
+  const effectivePolicy = resolveScanPolicyOptions({}, projectConfig, { contextSource: 'cli' });
+  const explanation = {
+    projectPath: resolved,
+    configFile: projectConfig.path,
+    configFound: Boolean(projectConfig.path),
+    effectivePolicy,
+    ignoreCount: projectConfig.ignore?.length || 0,
+    cache: projectConfig.cache,
+    checks: projectConfig.checks
+  };
+  if (json) {
+    console.log(JSON.stringify(explanation, null, 2));
+    return explanation;
+  }
+  console.log(chalk.bold.cyan('\n⚙️  Effective DevCompass Policy Configuration\n'));
+  console.log(`  Project:      ${resolved}`);
+  console.log(`  Config File:  ${projectConfig.path || 'none (zero-config defaults)'}`);
+  console.log(`  failOn:       ${effectivePolicy.effectiveFailOn || 'none'} (${effectivePolicy.origins.failOn})`);
+  console.log(`  licenses:     ${effectivePolicy.effectiveFailOnLicenses.join(', ') || 'none'} (${effectivePolicy.origins.licenses})`);
+  console.log(`  reachableOnly:${effectivePolicy.effectiveReachableOnly} (${effectivePolicy.origins.reachableOnly})`);
+  console.log(`  incomplete:   allow=${effectivePolicy.effectiveAllowIncomplete}, fail=${String(effectivePolicy.effectiveFailOnIncomplete)} (${effectivePolicy.origins.incomplete})`);
+  console.log(`  cache:        incremental=${projectConfig.cache?.incremental}, ttlSeconds=${projectConfig.cache?.ttlSeconds}`);
+  console.log(`  ignores:      ${explanation.ignoreCount} rule(s)\n`);
+  return explanation;
+}
 
 async function config(options) {
+  if (options.explain) {
+    explainConfig(options.path || process.cwd(), { json: Boolean(options.json) });
+    return;
+  }
   const tokenManager = new GitHubTokenManager();
 
   if (options.show) {
@@ -61,3 +97,4 @@ async function config(options) {
 }
 
 module.exports = config;
+module.exports.explainConfig = explainConfig;
