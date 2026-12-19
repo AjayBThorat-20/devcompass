@@ -209,40 +209,57 @@ function buildCycloneDxBom(issues = [], metadata = {}, { graph = null, packageJs
     }
   };
 
+  const metadataCoverageUnknown = metadata?.reachability !== undefined
+    && (
+      Boolean(metadata?.reachability?.incomplete)
+      || metadata?.reachability?.coverageComplete !== true
+    );
   const reachabilityIncomplete = Boolean(
     metadata?.scanIncomplete?.reachability
-    || metadata?.reachability?.incomplete
-    || metadata?.reachability?.coverageComplete === false
+    || metadataCoverageUnknown
   );
   for (const issue of issues || []) {
     const reach = issue?.metadata?.reachability;
     let vexAnalysis = null;
     const isUnknownScope = reach?.scope === 'unknown' || reach?.status === 'unknown';
-    if (reach && reach.reachable === false && !reachabilityIncomplete && !isUnknownScope && reach.coverageComplete !== false) {
+    const hasPositiveCoverageProof = Boolean(
+      reach
+      && reach.coverageComplete === true
+      && !reachabilityIncomplete
+      && !isUnknownScope
+    );
+    if (reach && reach.reachable === false && hasPositiveCoverageProof) {
       vexAnalysis = {
         state: 'not_affected',
         justification: 'code_not_reachable',
         detail: reach.reason || `Unreachable (${reach.status})`
       };
-    } else if (reach && reach.reachable === false && (reachabilityIncomplete || isUnknownScope || reach.coverageComplete === false)) {
+    } else if (reach && reach.reachable === false && !hasPositiveCoverageProof) {
       vexAnalysis = {
         state: 'in_triage',
-        detail: reach.reason || 'Reachability scan coverage incomplete; manual verification required'
+        detail: reach.reason || 'Reachability scan coverage incomplete or unverified; manual verification required'
       };
     } else if (reach && reach.reachable === true) {
       const chainSuffix = reach.evidence?.[0]?.chain ? ` (${reach.evidence[0].chain})` : '';
-      vexAnalysis = {
-        state: 'exploitable',
-        detail: `${reach.reason || reach.status}${chainSuffix}`
-      };
+      vexAnalysis = reach.exploitable === true
+        ? {
+          state: 'exploitable',
+          detail: `${reach.reason || reach.status}${chainSuffix}`
+        }
+        : {
+          state: 'in_triage',
+          detail: `Statically reachable (exploitability not proven): ${reach.reason || reach.status}${chainSuffix}`
+        };
     }
     pushIssueVulns(issue, vexAnalysis);
   }
   for (const item of ignoredFindings || []) {
     if (item?.issue && item?.entry) {
+      // Policy exceptions record risk acceptance rather than technical `not_affected`
       pushIssueVulns(item.issue, {
-        state: 'not_affected',
-        detail: item.entry.reason
+        state: 'in_triage',
+        response: ['will_not_fix'],
+        detail: `Accepted risk (devcompass.config.json ignore): ${item.entry.reason}`
       });
     }
   }

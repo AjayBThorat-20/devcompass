@@ -17,22 +17,37 @@ async function collectContainerData(projectPath, options = {}) {
       applyConfigIgnores: false
     });
 
-    const issues = Array.isArray(report.findings) ? [...report.findings] : [];
-    issues.osPackages = report.osPackages || [];
-    issues.bundledNpmPackages = report.bundledNpmPackages || [];
-    issues.containerSummary = report.summary || null;
-    issues.inventories = report.inventories || [];
-    if (report.incomplete) {
-      issues.incomplete = true;
-      issues.incompleteReason = (report.incompleteReasons || []).join('; ') || 'Container OS CVE check incomplete';
-    }
-    return issues;
+    const findings = Array.isArray(report.findings) ? [...report.findings] : [];
+    const osPackages = report.osPackages || [];
+    const bundledNpmPackages = report.bundledNpmPackages || [];
+    const incompleteReasons = Array.isArray(report.incompleteReasons) ? report.incompleteReasons : [];
+    return {
+      findings,
+      packages: [...osPackages, ...bundledNpmPackages],
+      osPackages,
+      bundledNpmPackages,
+      summary: report.summary || null,
+      inventories: report.inventories || [],
+      status: report.incomplete ? 'partial' : 'complete',
+      incomplete: Boolean(report.incomplete),
+      incompleteReason: report.incomplete ? (incompleteReasons.join('; ') || 'Container OS CVE check incomplete') : null,
+      errors: report.incomplete ? (incompleteReasons.length > 0 ? incompleteReasons : ['Container OS CVE check incomplete']) : []
+    };
   } catch (error) {
     logger.debug('Container collection failed:', error.message);
-    const failed = [];
-    failed.incomplete = true;
-    failed.incompleteReason = error.message || 'Container collection failed';
-    return failed;
+    const reason = error.message || 'Container collection failed';
+    return {
+      findings: [],
+      packages: [],
+      osPackages: [],
+      bundledNpmPackages: [],
+      summary: null,
+      inventories: [],
+      status: 'failed',
+      incomplete: true,
+      incompleteReason: reason,
+      errors: [reason]
+    };
   }
 }
 

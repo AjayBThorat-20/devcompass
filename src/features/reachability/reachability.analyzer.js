@@ -495,6 +495,8 @@ function analyzeTargetReachability({
   const testOnlyUsages = allDirectUsages.filter(u => u.isTest && !runtimeUsages.includes(u));
   const deadCodeUsages = allDirectUsages.filter(u => !u.reachableFromEntry && !u.isTest);
 
+  const covComplete = Boolean(sourceGraph.coverageComplete !== false && !sourceGraph.incomplete && !sourceGraph.parserUnavailable && (!graph || !graph.incomplete));
+
   // Use entry-reachable usages when available; fall back cleanly if only test/all usages exist
   const activeDirectUsages = runtimeUsages.length > 0
     ? runtimeUsages
@@ -510,6 +512,7 @@ function analyzeTargetReachability({
         reachable: true,
         confidence: 'high',
         scope,
+        coverageComplete: covComplete,
         reason: `Vulnerable symbol(s) [${evalRes.calledSymbols.join(', ')}] referenced from ${scope === 'test-only' ? 'test source' : 'live entrypoints'}`,
         vulnerableSymbols: spec.symbols,
         calledSymbols: evalRes.calledSymbols,
@@ -530,8 +533,9 @@ function analyzeTargetReachability({
       return {
         status: REACHABILITY_STATUS.FUNCTION_NOT_REACHED,
         reachable: false,
-        confidence: 'high',
+        confidence: covComplete ? 'high' : 'low',
         scope,
+        coverageComplete: covComplete,
         reason: safeNonVuln.length > 0
           ? `Only non-vulnerable export(s) [${safeNonVuln.join(', ')}] referenced; vulnerable [${spec.symbols.join(', ')}] never invoked`
           : `Vulnerable export(s) [${spec.symbols.join(', ')}] never invoked in reachable code`,
@@ -550,6 +554,7 @@ function analyzeTargetReachability({
       reachable: true,
       confidence: spec.symbols.length > 0 ? 'medium' : 'high',
       scope,
+      coverageComplete: covComplete,
       reason: spec.symbols.length > 0 && !spec.exhaustivelyScoped
         ? `Package "${packageName}" is imported and advisory symbol scope is non-exhaustive`
         : `Package "${packageName}" is imported from ${scope === 'test-only' ? 'test files' : 'live application entrypoints'}`,
@@ -622,6 +627,7 @@ function analyzeTargetReachability({
           reachable: bestOutcome.reachable,
           confidence: bestOutcome.status === REACHABILITY_STATUS.FUNCTION_REACHABLE ? 'high' : 'medium',
           scope: 'runtime',
+          coverageComplete: covComplete,
           reason: bestOutcome.reason,
           vulnerableSymbols: spec.symbols,
           calledSymbols: bestOutcome.calledSymbols || [],

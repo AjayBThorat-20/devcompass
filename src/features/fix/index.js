@@ -26,27 +26,43 @@ const LOCKFILE_NAMES = ['package-lock.json', 'pnpm-lock.yaml', 'yarn.lock', 'bun
 
 function isSecurityScanIncomplete(analysisResult, targetedActions = []) {
   const meta = analysisResult?.metadata;
-  if (!meta) return false;
+  if (!meta || !meta.collectorStatus || typeof meta.collectorStatus !== 'object') return true;
   const cveStatus = meta.collectorStatus?.cve?.status;
+  const rawIssues = Array.isArray(analysisResult?._allIssuesBeforeIgnores)
+    ? analysisResult._allIssuesBeforeIgnores
+    : (Array.isArray(analysisResult?.issues) ? analysisResult.issues : []);
   const needsSecurity = targetedActions.some(a =>
     a?.source === 'NpmAudit' || a?.metadata?.source === 'NpmAudit' || a?.metadata?.source === 'security'
-  );
+  ) || (targetedActions.length === 0 && rawIssues.some(i =>
+    i?.source === 'NpmAudit' || i?.metadata?.source === 'NpmAudit' || i?.metadata?.source === 'security'
+  ));
   const secStatus = meta.collectorStatus?.security?.status;
   const secIncomplete = needsSecurity && (
     Boolean(meta.scanIncomplete?.security)
-    || (secStatus !== undefined && secStatus !== 'complete')
+    || secStatus !== 'complete'
   );
   return Boolean(
     meta.cveScanIncomplete
     || meta.scanIncomplete?.cve
-    || (cveStatus !== undefined && cveStatus !== 'complete')
+    || cveStatus !== 'complete'
     || secIncomplete
   );
 }
 
 function verifyTargetedVulnerabilities(targetedActions, afterAnalysis) {
   if (!Array.isArray(targetedActions) || targetedActions.length === 0) {
-    return { checked: false, incomplete: false, targetedCount: 0, resolvedCount: 0, remaining: [] };
+    return {
+      verified: false,
+      checked: false,
+      incomplete: false,
+      targetedCount: 0,
+      resolvedCount: 0,
+      remainingCount: 0,
+      unverifiedCount: 0,
+      resolved: [],
+      remaining: [],
+      unverified: []
+    };
   }
   const cveIncomplete = isSecurityScanIncomplete(afterAnalysis, targetedActions);
   const candidateIssues = Array.isArray(afterAnalysis?._allIssuesBeforeIgnores)
@@ -54,7 +70,9 @@ function verifyTargetedVulnerabilities(targetedActions, afterAnalysis) {
     : (Array.isArray(afterAnalysis?.issues) ? afterAnalysis.issues : []);
   const postSecurity = candidateIssues.filter(issue => issue && issue.type === 'security');
 
+  const resolved = [];
   const remaining = [];
+  const unverified = [];
   for (const action of targetedActions) {
     const targetParsed = action.targetVersion ? SemverValidator.parsePreservingPrerelease(String(action.targetVersion)) : null;
     const actionAdvisories = new Set(Array.isArray(action.advisoryIds) ? action.advisoryIds : []);
@@ -80,16 +98,71 @@ function verifyTargetedVulnerabilities(targetedActions, afterAnalysis) {
         version: stillVulnerable.version || action.currentVersion || 'unknown',
         targetVersion: action.targetVersion || null
       });
+    } else if (cveIncomplete) {
+      unverified.push({
+        package: action.package,
+        id: action.id || null,
+        version: action.currentVersion || 'unknown',
+        targetVersion: action.targetVersion || null,
+        reason: 'Required CVE/security provider scan incomplete or missing'
+      });
+    } else {
+      resolved.push({
+        package: action.package,
+        id: action.id || null,
+        targetVersion: action.targetVersion || null
+      });
     }
   }
 
   return {
+    verified: !cveIncomplete && remaining.length === 0 && unverified.length === 0,
     checked: !cveIncomplete,
     incomplete: cveIncomplete,
     targetedCount: targetedActions.length,
-    resolvedCount: targetedActions.length - remaining.length,
-    remaining
+    resolvedCount: resolved.length,
+    remainingCount: remaining.length,
+    unverifiedCount: unverified.length,
+    resolved,
+    remaining,
+    unverified
   };
+}
+
+function runFrozenRollbackInstall(projectPath, packageManager, { pmRunner = runPackageManager } = {}) {
+  const hasNpmLock = fs.existsSync(path.join(projectPath, 'package-lock.json'));
+  const hasPnpmLock = fs.existsSync(path.join(projectPath, 'pnpm-lock.yaml'));
+  const hasYarnLock = fs.existsSync(path.join(projectPath, 'yarn.lock'));
+  const hasBunLock = fs.existsSync(path.join(projectPath, 'bun.lock')) || fs.existsSync(path.join(projectPath, 'bun.lockb'));
+
+  if (packageManager === 'npm' && hasNpmLock) {
+    pmRunner('npm', ['ci'], { cwd: projectPath, timeout: 180000 });
+    return { exact: true };
+  }
+  if (packageManager === 'pnpm' && hasPnpmLock) {
+    pmRunner('pnpm', ['install', '--frozen-lockfile'], { cwd: projectPath, timeout: 180000 });
+    return { exact: true };
+  }
+  if (packageManager === 'yarn' && hasYarnLock) {
+    try {
+      pmRunner('yarn', ['install', '--frozen-lockfile'], { cwd: projectPath, timeout: 180000 });
+      return { exact: true };
+    } catch (frozenErr) {
+      if (/Unknown option|Unrecognized|immutable/i.test(String(frozenErr?.message || ''))) {
+        pmRunner('yarn', ['install', '--immutable'], { cwd: projectPath, timeout: 180000 });
+        return { exact: true };
+      }
+      throw frozenErr;
+    }
+  }
+  if (packageManager === 'bun' && hasBunLock) {
+    pmRunner('bun', ['install', '--frozen-lockfile'], { cwd: projectPath, timeout: 180000 });
+    return { exact: true };
+  }
+
+  // No pre-existing lockfile for the active PM — unlocked install cannot guarantee exact versions
+  pmRunner(packageManager, ['install'], { cwd: projectPath, timeout: 180000 });
+  return { exact: false };
 }
 
 async function performVerifyRollback({
@@ -98,6 +171,7 @@ async function performVerifyRollback({
   npmSucceeded,
   packageManager,
   rollbackInstallRunner,
+  pmRollbackRunner = runPackageManager,
   preExistingLockfiles = null
 }) {
   const { restoreSession } = require('./services/fix-session.service');
@@ -113,28 +187,26 @@ async function performVerifyRollback({
     }
   }
   let dependencyRollbackComplete = !npmSucceeded;
+  let dependencyRollbackExact = !npmSucceeded;
   if (npmSucceeded) {
     try {
       if (rollbackInstallRunner) {
         await rollbackInstallRunner(projectPath);
-      } else if (packageManager === 'npm' && fs.existsSync(path.join(projectPath, 'package-lock.json'))) {
-        try {
-          runPackageManager(packageManager, ['ci'], { cwd: projectPath, timeout: 180000 });
-        } catch {
-          runPackageManager(packageManager, ['install'], { cwd: projectPath, timeout: 180000 });
-        }
+        dependencyRollbackExact = true;
       } else {
-        runPackageManager(packageManager, ['install'], { cwd: projectPath, timeout: 180000 });
+        const frozen = runFrozenRollbackInstall(projectPath, packageManager, { pmRunner: pmRollbackRunner });
+        dependencyRollbackExact = frozen.exact;
       }
       dependencyRollbackComplete = true;
     } catch (installErr) {
       dependencyRollbackComplete = false;
-      console.error(chalk.yellow(`⚠️  Restored manifest files, but \`${packageManager} install\` rollback failed: ${installErr.message}`));
+      dependencyRollbackExact = false;
+      console.error(chalk.yellow(`⚠️  Restored manifest files, but \`${packageManager}\` dependency rollback failed: ${installErr.message}`));
     }
   }
   const manifestRolledBack = Boolean(restoreResult.success);
   const rolledBack = manifestRolledBack && dependencyRollbackComplete;
-  return { restoreResult, manifestRolledBack, dependencyRollbackComplete, rolledBack };
+  return { restoreResult, manifestRolledBack, dependencyRollbackComplete, dependencyRollbackExact, rolledBack };
 }
 
 async function runFix(options = {}) {
@@ -380,13 +452,7 @@ async function runFix(options = {}) {
       const remediationCheck = verifyTargetedVulnerabilities(executedSecurityActions, afterAnalysis);
       const shouldEnforceSecurityRescan = Boolean(
         executedSecurityActions.length > 0
-        && (
-          verifyVulnerabilities === true
-          || (
-            verifyVulnerabilities !== false
-            && (!analyzeOverride || afterAnalysis?.metadata?.scanIncomplete || afterAnalysis?.metadata?.collectorStatus)
-          )
-        )
+        && verifyVulnerabilities !== false
       );
 
       let securityVerified = null;
@@ -629,4 +695,4 @@ function runVerificationCommand(projectPath, testCmd, packageManager = 'npm') {
   return { passed: res.status === 0, code: res.status };
 }
 
-module.exports = { runFix, runFixUndo, runVerificationCommand, verifyTargetedVulnerabilities };
+module.exports = { runFix, runFixUndo, runVerificationCommand, verifyTargetedVulnerabilities, isSecurityScanIncomplete, performVerifyRollback, runFrozenRollbackInstall };

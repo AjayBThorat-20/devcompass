@@ -30,7 +30,68 @@ const DEPS_SCOPED_COLLECTORS = new Set([
   'predictive'
 ]);
 const SOURCE_SCOPED_COLLECTORS = new Set(['unused', 'unused-code']);
-const NON_REUSABLE_COLLECTORS = new Set(['container', 'polyglot']);
+const POLYGLOT_SCOPED_COLLECTORS = new Set(['polyglot']);
+const CONTAINER_SCOPED_COLLECTORS = new Set(['container']);
+const NON_REUSABLE_COLLECTORS = new Set();
+
+const POLYGLOT_MANIFEST_PATTERNS = [
+  /^requirements(?:[.-].+)?\.txt$/i,
+  /^constraints(?:[.-].+)?\.txt$/i,
+  /^poetry\.lock$/i,
+  /^uv\.lock$/i,
+  /^Pipfile\.lock$/i,
+  /^pyproject\.toml$/i,
+  /^go\.mod$/i,
+  /^go\.sum$/i,
+  /^go\.work$/i,
+  /^Cargo\.toml$/i,
+  /^Cargo\.lock$/i,
+  /^pom\.xml$/i,
+  /^build\.gradle(?:\.kts)?$/i,
+  /^gradle\.lockfile$/i,
+  /^libs\.versions\.toml$/i
+];
+const CONTAINER_MANIFEST_PATTERNS = [
+  /^Dockerfile(?:\..+)?$/i,
+  /^.+\.Dockerfile$/i,
+  /^Containerfile(?:\..+)?$/i,
+  /^(?:docker-)?compose(?:[.-].+)?\.ya?ml$/i,
+  /^\.dockerignore$/i
+];
+const FINGERPRINT_SKIP_DIRS = new Set([
+  'node_modules', '.git', '.venv', 'venv', '__pycache__',
+  'target', 'dist', 'build', '.next', '.devcompass', '.devcompass-backups'
+]);
+
+function collectMatchingFileHashes(projectPath, patterns, { maxDepth = 5, maxFiles = 2000 } = {}) {
+  const root = path.resolve(projectPath);
+  const found = [];
+  let visited = 0;
+
+  function walk(dir, depth) {
+    if (depth > maxDepth || visited >= maxFiles) return;
+    let entries;
+    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+    entries.sort((a, b) => a.name.localeCompare(b.name));
+    for (const entry of entries) {
+      if (visited >= maxFiles) break;
+      const fullPath = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        if (!FINGERPRINT_SKIP_DIRS.has(entry.name)) walk(fullPath, depth + 1);
+      } else if (entry.isFile()) {
+        visited++;
+        if (patterns.some(re => re.test(entry.name))) {
+          const info = hashFileIfExists(fullPath);
+          const rel = path.relative(root, fullPath).replace(/\\/g, '/');
+          found.push(`${rel}:${info?.sha256 || 'missing'}`);
+        }
+      }
+    }
+  }
+
+  walk(root, 0);
+  return found;
+}
 
 const LOCKFILE_CANDIDATES = [
   { file: 'package-lock.json', pm: 'npm' },
@@ -102,7 +163,7 @@ function hashFileIfExists(filePath) {
   }
 }
 
-function computeLockfileAndManifestSignature(projectPath, packageJson, workspacePackages = []) {
+function computeLockfileAndManifestSignature(projectPath, packageJson, workspacePackages = [], extra = {}) {
   let activeLockfile = null;
   let lockfileInfo = null;
   for (const cand of LOCKFILE_CANDIDATES) {
@@ -121,11 +182,18 @@ function computeLockfileAndManifestSignature(projectPath, packageJson, workspace
     pkg: pickRelevantPkgFields(ws?.packageJson)
   }));
   const configInfo = hashFileIfExists(path.join(projectPath, 'devcompass.config.json'));
+  const policyHash = sha256Text(JSON.stringify({
+    scannerVersion: version,
+    configHash: configInfo?.sha256 || null,
+    policy: extra.projectConfig?.policy || null,
+    failOn: extra.projectConfig?.failOn || null,
+    checks: extra.projectConfig?.checks || null
+  }));
 
   const manifestHash = sha256Text(JSON.stringify({
     rootDepsPayload,
     wsPayload,
-    configHash: configInfo?.sha256 || null
+    policyHash
   }));
   const lockfileHash = lockfileInfo?.sha256 || 'none';
   const nodeModulesPath = path.join(projectPath, 'node_modules');
@@ -158,6 +226,18 @@ function computeLockfileAndManifestSignature(projectPath, packageJson, workspace
     }
   }
 
+  const polyglotRecords = collectMatchingFileHashes(projectPath, POLYGLOT_MANIFEST_PATTERNS);
+  const containerRecords = collectMatchingFileHashes(projectPath, CONTAINER_MANIFEST_PATTERNS);
+  for (const [label, extraPath] of [['dockerfile', extra.dockerfile], ['tarball', extra.containerTarball]]) {
+    if (extraPath && typeof extraPath === 'string') {
+      const resolved = path.isAbsolute(extraPath) ? extraPath : path.resolve(projectPath, extraPath);
+      const info = hashFileIfExists(resolved);
+      containerRecords.push(`explicit:${label}:${resolved}:${info?.sha256 || 'missing'}`);
+    }
+  }
+  const polyglotHash = sha256Text(JSON.stringify(polyglotRecords));
+  const containerHash = sha256Text(JSON.stringify(containerRecords));
+
   const depsHash = sha256Text(JSON.stringify({
     manifestHash,
     lockfileName: activeLockfile,
@@ -171,6 +251,10 @@ function computeLockfileAndManifestSignature(projectPath, packageJson, workspace
     lockfileHash,
     manifestHash,
     depsHash,
+    polyglotHash,
+    containerHash,
+    policyHash,
+    scannerVersion: version,
     hasNodeModules
   };
 }
@@ -343,22 +427,29 @@ function isCollectorCacheValid(id, entry, {
   offline = false,
   depsChanged = true,
   sourceChanged = true,
+  polyglotChanged = true,
+  containerChanged = true,
+  policyChanged = false,
   configKey = ''
 } = {}) {
   if (NON_REUSABLE_COLLECTORS.has(id)) return false;
   if (!entry || entry.status !== 'complete' || !Array.isArray(entry.findings)) return false;
+  if (policyChanged) return false;
   if (entry.configKey !== configKey) return false;
   const fetchedAt = Number.isFinite(entry.fetchedAt) ? entry.fetchedAt : entry.savedAtMs;
   if (!Number.isFinite(fetchedAt)) return false;
   if (Number.isFinite(entry.expiresAt) && nowMs > entry.expiresAt) return false;
 
-  if (needsNetwork) {
+  const isOnlineEnriched = needsNetwork || POLYGLOT_SCOPED_COLLECTORS.has(id) || CONTAINER_SCOPED_COLLECTORS.has(id);
+  if (isOnlineEnriched) {
     if (!offline && entry.offline) return false;
     if (nowMs - fetchedAt > ttlMs) return false;
   } else if (nowMs - fetchedAt > Math.max(ttlMs, STATIC_CACHE_TTL_MS)) {
     return false;
   }
 
+  if (POLYGLOT_SCOPED_COLLECTORS.has(id)) return !polyglotChanged;
+  if (CONTAINER_SCOPED_COLLECTORS.has(id)) return !containerChanged;
   if (DEPS_SCOPED_COLLECTORS.has(id)) return !depsChanged;
   if (SOURCE_SCOPED_COLLECTORS.has(id)) return !sourceChanged && !depsChanged;
   return !depsChanged && !sourceChanged;
@@ -386,6 +477,8 @@ module.exports = {
   STATIC_CACHE_TTL_MS,
   DEPS_SCOPED_COLLECTORS,
   SOURCE_SCOPED_COLLECTORS,
+  POLYGLOT_SCOPED_COLLECTORS,
+  CONTAINER_SCOPED_COLLECTORS,
   NON_REUSABLE_COLLECTORS,
   getIncrementalCacheDir,
   getIncrementalCachePath,

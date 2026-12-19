@@ -15,7 +15,10 @@ const { resolveInstalledVersions } = require('../alerts/version-resolver.service
 const { loadDependencyGraph, listInstallScripts } = require('../../core/graph');
 const { loadWorkspacePackages, mergeRootAndWorkspaceDeps } = require('../../core/graph/workspaces');
 const { detectEcosystems } = require('../ecosystems/registry');
+const { findContainerFiles } = require('../container/dockerfile.scanner');
 const { loadProjectConfig, applyIgnores, matchesIgnoreEntry, isIgnoreExpired } = require('../../core/config/project-config');
+const { resolveScanPolicyOptions, resolveRequiredChecks } = require('../../core/config/scan-options');
+const { buildScanPlan } = require('../../core/discovery/scan-plan');
 const {
   DEFAULT_INCREMENTAL_TTL_SECONDS,
   STATIC_CACHE_TTL_MS,
@@ -75,7 +78,7 @@ async function runAnalyze(options = {}) {
     reachableOnly = null,
     onlyDirect = false,
     failOnIncomplete = null,
-    allowIncomplete = false,
+    allowIncomplete = null,
     // Only findings missing from a previously-saved baseline can fail the
     // policy gate.
     baseline = false,
@@ -90,7 +93,12 @@ async function runAnalyze(options = {}) {
     // Also scan detected Python, Go, Rust, and Java ecosystems (--polyglot / --langs)
     includePolyglot = false,
     polyglotLangs = null,
-    summaryFile = null
+    summaryFile = null,
+    jobPolicy = null,
+    zeroConfig = false,
+    comprehensive = false,
+    allowRootScan = false,
+    _entrypoint = 'sdk'
   } = options;
 
   const outputFormat = format || (json ? 'json' : 'console');
@@ -101,18 +109,33 @@ async function runAnalyze(options = {}) {
     let hasPackageJson = true;
     let packageJson = null;
 
+    let hasContainerOnlyRepo = false;
     if (!fs.existsSync(packageJsonPath)) {
       const detectedPoly = fs.existsSync(projectPath)
         ? detectEcosystems(projectPath, { langs: polyglotLangs })
         : [];
-      if (detectedPoly.length === 0) {
+      const detectedContainers = fs.existsSync(projectPath)
+        ? findContainerFiles(projectPath)
+        : { dockerfiles: [], composeFiles: [], dockerignores: [] };
+      const hasContainers = Boolean(
+        includeContainer
+        || containerImage
+        || containerTarball
+        || dockerfile
+        || detectedContainers.dockerfiles.length > 0
+        || detectedContainers.composeFiles.length > 0
+      );
+      if (detectedPoly.length === 0 && !hasContainers) {
         throw new Error('No package.json found in project directory');
       }
       hasPackageJson = false;
-      const firstParsed = detectedPoly[0].adapter.parse(projectPath, detectedPoly[0].files);
+      hasContainerOnlyRepo = detectedPoly.length === 0 && hasContainers;
+      const firstParsed = detectedPoly.length > 0
+        ? detectedPoly[0].adapter.parse(projectPath, detectedPoly[0].files)
+        : null;
       packageJson = {
-        name: firstParsed.projectName || path.basename(projectPath),
-        version: firstParsed.projectVersion || '1.0.0',
+        name: firstParsed?.projectName || path.basename(projectPath),
+        version: firstParsed?.projectVersion || '1.0.0',
         dependencies: {}
       };
     } else {
@@ -126,17 +149,28 @@ async function runAnalyze(options = {}) {
     // Validated before any network call, so a typo fails fast instead of
     // after a full scan (or, worse, matching every finding).
     const projectConfig = loadProjectConfig(projectPath);
-    const effectiveFailOn = validateFailOn(failOn) || projectConfig.failOn.severity;
-    const effectiveFailOnLicenses = failOnLicenses && failOnLicenses.length > 0 ? failOnLicenses : projectConfig.failOn.licenses;
-    const effectiveFailOnUnknownLicense = failOnUnknownLicense !== null
-      ? Boolean(failOnUnknownLicense)
-      : Boolean(projectConfig.policy?.failOnUnknownLicense);
-    const effectiveFailOnInvalidLicense = failOnInvalidLicense !== null
-      ? Boolean(failOnInvalidLicense)
-      : Boolean(projectConfig.policy?.failOnInvalidLicense);
-    const effectiveReachableOnly = reachableOnly !== null
-      ? Boolean(reachableOnly)
-      : Boolean(projectConfig.policy?.reachableOnly);
+    const resolvedPolicy = resolveScanPolicyOptions({
+      failOn,
+      failOnLicenses,
+      failOnUnknownLicense,
+      failOnInvalidLicense,
+      reachableOnly,
+      failOnIncomplete,
+      allowIncomplete,
+      ci,
+      jobPolicy
+    }, projectConfig, { contextSource: _entrypoint });
+    const {
+      effectiveFailOn,
+      effectiveFailOnLicenses,
+      effectiveFailOnUnknownLicense,
+      effectiveFailOnInvalidLicense,
+      effectiveReachableOnly,
+      effectiveFailOnIncomplete,
+      effectiveAllowIncomplete,
+      policyConfigured,
+      origins: policyOrigins
+    } = resolvedPolicy;
     const effectiveIncremental = !noCache && (
       incremental !== null ? Boolean(incremental) : Boolean(projectConfig.cache?.incremental)
     );
@@ -144,19 +178,19 @@ async function runAnalyze(options = {}) {
       ? Math.max(0, cacheTtlSeconds)
       : (Number.isFinite(projectConfig.cache?.ttlSeconds) ? projectConfig.cache.ttlSeconds : DEFAULT_INCREMENTAL_TTL_SECONDS);
     const ttlMs = effectiveTtlSeconds * 1000;
-    const effectiveAllowIncomplete = Boolean(
-      allowIncomplete || (failOnIncomplete === false) || projectConfig.policy?.allowIncomplete
-    );
-    const effectiveFailOnIncomplete = failOnIncomplete !== null && failOnIncomplete !== undefined
-      ? Boolean(failOnIncomplete)
-      : (projectConfig.policy?.failOnIncomplete !== undefined ? Boolean(projectConfig.policy.failOnIncomplete) : null);
-    const policyConfigured = Boolean(
-      effectiveFailOn
-      || effectiveFailOnLicenses.length > 0
-      || effectiveFailOnIncomplete === true
-      || effectiveFailOnUnknownLicense
-      || effectiveFailOnInvalidLicense
-    );
+    const scanPlan = buildScanPlan(projectPath, {
+      ...options,
+      zeroConfig: Boolean(zeroConfig || comprehensive),
+      allowRootScan: Boolean(allowRootScan),
+      _entrypoint
+    }, projectConfig);
+    const isZeroConfig = Boolean(zeroConfig || comprehensive);
+    const effectiveIncludeContainer = isZeroConfig
+      ? scanPlan.effectiveOptions.includeContainer
+      : Boolean(includeContainer || hasContainerOnlyRepo);
+    const effectiveIncludeUnusedCode = isZeroConfig
+      ? scanPlan.effectiveOptions.includeUnusedCode
+      : Boolean(includeUnusedCode);
 
     // Still skipped in silent runs (`fix`, `graph`), which only need the score.
     const wantsEcosystem = includeEcosystem && !quiet;
@@ -169,13 +203,22 @@ async function runAnalyze(options = {}) {
     // direct-dependency behavior instead of reporting nothing.
     const workspacePackages = hasPackageJson ? loadWorkspacePackages(projectPath, packageJson) : [];
     const collectorPackageJson = hasPackageJson ? mergeRootAndWorkspaceDeps(packageJson, workspacePackages) : packageJson;
-    const effectiveIncludePolyglot = Boolean(includePolyglot || polyglotLangs || !hasPackageJson);
-    const effectiveIncludeReachability = hasPackageJson && includeReachability !== false;
+    const hasNonJsPolyglot = !hasPackageJson && !hasContainerOnlyRepo;
+    const effectiveIncludePolyglot = isZeroConfig
+      ? scanPlan.effectiveOptions.includePolyglot
+      : Boolean(includePolyglot || polyglotLangs || hasNonJsPolyglot);
+    const effectiveIncludeReachability = isZeroConfig
+      ? scanPlan.effectiveOptions.includeReachability
+      : (hasPackageJson && includeReachability !== false);
 
     const astCache = createAstProjectCache(projectPath, { useCache: !noCache });
     const prevInc = effectiveIncremental ? loadIncrementalState(projectPath) : null;
-    const lockSig = effectiveIncremental && hasPackageJson
-      ? computeLockfileAndManifestSignature(projectPath, collectorPackageJson, workspacePackages)
+    const lockSig = effectiveIncremental
+      ? computeLockfileAndManifestSignature(projectPath, collectorPackageJson, workspacePackages, {
+        dockerfile,
+        containerTarball,
+        projectConfig
+      })
       : null;
 
     let graph = null;
@@ -204,15 +247,15 @@ async function runAnalyze(options = {}) {
     const wantedCollectors = polyOnlyFilter(resolveEnabledCollectors({
       checksConfig: projectConfig.checks,
       includeEcosystem: wantsEcosystem,
-      includeUnusedCode,
-      includeContainer,
+      includeUnusedCode: effectiveIncludeUnusedCode,
+      includeContainer: effectiveIncludeContainer,
       includePolyglot: effectiveIncludePolyglot
     }));
     const activeCollectors = polyOnlyFilter(resolveEnabledCollectors({
       checksConfig: projectConfig.checks,
       includeEcosystem: wantsEcosystem,
-      includeUnusedCode,
-      includeContainer,
+      includeUnusedCode: effectiveIncludeUnusedCode,
+      includeContainer: effectiveIncludeContainer,
       includePolyglot: effectiveIncludePolyglot,
       offline
     }));
@@ -247,8 +290,8 @@ async function runAnalyze(options = {}) {
       offline,
       noCache,
       wantsEcosystem,
-      includeUnusedCode,
-      includeContainer,
+      includeUnusedCode: effectiveIncludeUnusedCode,
+      includeContainer: effectiveIncludeContainer,
       containerImage,
       containerTarball,
       dockerfile,
@@ -260,23 +303,27 @@ async function runAnalyze(options = {}) {
     });
     const settledResults = runExecution.settledResults;
 
+    const resolvedResults = settledResults;
     const resultById = {};
-    settledResults.forEach((res, i) => {
+    resolvedResults.forEach((res, i) => {
       const collectorDef = activeCollectors[i];
       resultById[collectorDef.id] = res;
       collectorDef.addTo(collector, res.findings);
     });
 
-    const containerFindingsArr = resultById.container?.findings;
-    const containerPackages = [
-      ...(Array.isArray(containerFindingsArr?.osPackages) ? containerFindingsArr.osPackages : []),
-      ...(Array.isArray(containerFindingsArr?.bundledNpmPackages) ? containerFindingsArr.bundledNpmPackages : [])
-    ];
-    const containerSummary = containerFindingsArr?.containerSummary || null;
+    const containerRes = resultById.container;
+    const containerOsPkgs = containerRes?.osPackages || [];
+    const containerBundledPkgs = containerRes?.bundledNpmPackages || [];
+    const containerPackages = Array.isArray(containerRes?.packages)
+      ? containerRes.packages
+      : [...containerOsPkgs, ...containerBundledPkgs];
+    const containerSummary = containerRes?.summary || null;
 
-    const polyglotFindingsArr = resultById.polyglot?.findings;
-    const polyglotPackages = Array.isArray(polyglotFindingsArr?.ecosystemPackages) ? polyglotFindingsArr.ecosystemPackages : [];
-    const polyglotSummary = polyglotFindingsArr?.polyglotSummary || null;
+    const polyglotRes = resultById.polyglot;
+    const polyglotPackages = Array.isArray(polyglotRes?.packages)
+      ? polyglotRes.packages
+      : (Array.isArray(polyglotRes?.ecosystemPackages) ? polyglotRes.ecosystemPackages : []);
+    const polyglotSummary = polyglotRes?.summary || null;
     const bomExtraPackages = [...containerPackages, ...polyglotPackages];
 
     const directDependencies = new Set([
@@ -479,11 +526,67 @@ async function runAnalyze(options = {}) {
       : null;
 
     const SECURITY_COLLECTOR_IDS = new Set(['cve', 'security', 'security-local', 'container', 'polyglot']);
-    const anyCollectorIncomplete = Object.values(incompleteById).some(Boolean) || skippedOffline.length > 0 || Boolean(graph?.incomplete);
+    const checksConfig = projectConfig.checks || {};
+    const { requiredChecks, disabledRequiredChecks } = resolveRequiredChecks({
+      policyConfigured,
+      hasPackageJson,
+      effectiveFailOn,
+      ci,
+      offline,
+      effectiveFailOnLicenses,
+      effectiveFailOnUnknownLicense,
+      effectiveFailOnInvalidLicense,
+      effectiveReachableOnly,
+      graph,
+      includeContainer: effectiveIncludeContainer,
+      effectiveIncludePolyglot,
+      includeReachability,
+      checksConfig
+    });
+    for (const id of disabledRequiredChecks) {
+      incompleteById[id] = true;
+      collectorStatus[id] = { status: COLLECTOR_STATUS.SKIPPED, durationMs: 0, errors: [`Required check "${id}" disabled in devcompass.config.json`] };
+    }
+    if (disabledRequiredChecks.length > 0 && !quiet) {
+      console.error(`\n⚠️  Policy gate warning: required check(s) [${disabledRequiredChecks.join(', ')}] disabled via devcompass.config.json.\n`);
+    }
+    if (disabledRequiredChecks.length > 0) metadata.disabledRequiredChecks = disabledRequiredChecks;
+
+    const anyCollectorIncomplete = Object.values(incompleteById).some(Boolean)
+      || skippedOffline.length > 0
+      || disabledRequiredChecks.length > 0
+      || Boolean(graph?.incomplete);
     const securityCollectorIncomplete = activeCollectors.some(c => SECURITY_COLLECTOR_IDS.has(c.id) && incompleteById[c.id])
       || skippedOffline.some(id => SECURITY_COLLECTOR_IDS.has(id))
+      || disabledRequiredChecks.length > 0
       || Boolean(graph?.incomplete)
       || Boolean(effectiveReachableOnly && incompleteById.reachability);
+
+    const coverageGaps = Array.from(new Set([
+      ...Object.keys(incompleteById).filter(id => incompleteById[id]),
+      ...skippedOffline,
+      ...disabledRequiredChecks,
+      ...(graph?.incomplete ? ['dependency-graph'] : [])
+    ])).sort();
+    metadata.coverage = {
+      required: requiredChecks,
+      complete: !securityCollectorIncomplete && disabledRequiredChecks.length === 0,
+      gaps: coverageGaps,
+      disabledRequiredChecks,
+      offlineSkipped: skippedOffline
+    };
+    metadata.discovery = {
+      packageManagers: scanPlan.discovery.packageManagers,
+      frameworks: scanPlan.discovery.frameworks,
+      typeScript: scanPlan.discovery.typeScript,
+      nonJsEcosystems: scanPlan.discovery.ecosystems.nonJs.map(e => e.id),
+      conflicts: scanPlan.conflicts,
+      limitations: scanPlan.limitations
+    };
+    metadata.scanPlan = {
+      zeroConfig: isZeroConfig,
+      engines: scanPlan.engines
+    };
 
     // Evaluated before rendering so --json output carries the result.
     let policyResult = null;
@@ -523,10 +626,33 @@ async function runAnalyze(options = {}) {
         reachableOnly: effectiveReachableOnly,
         onlyDirect,
         allowIncomplete: effectiveAllowIncomplete,
+        origins: policyOrigins,
+        gaps: coverageGaps,
         matched: policyResult.matched.map(describeMatch),
         exitCode: policyResult.exitCode
       };
     }
+
+    let exitCode = 0;
+    const ciMessages = [];
+    if (ci) {
+      const ciIncompleteCheck = effectiveFailOnIncomplete === true ? anyCollectorIncomplete : securityCollectorIncomplete;
+      const ciFailIncomplete = !effectiveAllowIncomplete && effectiveFailOnIncomplete !== false && ciIncompleteCheck;
+      const passed = healthScore >= ciThreshold;
+      if (ciFailIncomplete && (passed || effectiveFailOnIncomplete === true)) {
+        exitCode = EXIT_CODES.INCOMPLETE;
+        ciMessages.push(`\n❌ CI Check Incomplete: Security scan did not complete${skippedOffline.length > 0 ? ` (skipped: ${skippedOffline.join(', ')})` : ''} (pass --allow-incomplete to ignore)\n`);
+      } else {
+        exitCode = passed ? 0 : 1;
+        ciMessages.push(passed
+          ? `\n✅ CI Check Passed: Health score ${healthScore.toFixed(1)} meets threshold ${ciThreshold}\n`
+          : `\n❌ CI Check Failed: Health score ${healthScore.toFixed(1)} is below threshold ${ciThreshold}\n`);
+      }
+    }
+    if (policyResult && policyResult.exitCode !== EXIT_CODES.PASS) {
+      exitCode = policyResult.exitCode;
+    }
+    metadata.exitCode = exitCode;
 
     if (!noCache) {
       saveAnalysisCache({
@@ -593,31 +719,11 @@ async function runAnalyze(options = {}) {
       }
     }
 
-    // The caller sets the exit code: calling process.exit() here could cut
-    // off piped output, and the status line goes to stderr so that
-    // `analyze --ci --json > out.json` stays valid JSON.
-    let exitCode = 0;
-    if (ci) {
-      const ciIncompleteCheck = effectiveFailOnIncomplete === true ? anyCollectorIncomplete : securityCollectorIncomplete;
-      const ciFailIncomplete = !effectiveAllowIncomplete && effectiveFailOnIncomplete !== false && ciIncompleteCheck;
-      const passed = healthScore >= ciThreshold;
-      if (ciFailIncomplete && (passed || effectiveFailOnIncomplete === true)) {
-        exitCode = EXIT_CODES.INCOMPLETE;
-        if (!silent) {
-          console.error(`\n❌ CI Check Incomplete: Security scan did not complete${skippedOffline.length > 0 ? ` (skipped: ${skippedOffline.join(', ')})` : ''} (pass --allow-incomplete to ignore)\n`);
-        }
-      } else {
-        exitCode = passed ? 0 : 1;
-        if (!silent) {
-          console.error(passed
-            ? `\n✅ CI Check Passed: Health score ${healthScore.toFixed(1)} meets threshold ${ciThreshold}\n`
-            : `\n❌ CI Check Failed: Health score ${healthScore.toFixed(1)} is below threshold ${ciThreshold}\n`);
-        }
-      }
+    for (const msg of ciMessages) {
+      if (!silent) console.error(msg);
     }
 
     if (policyResult) {
-      if (policyResult.exitCode !== EXIT_CODES.PASS) exitCode = policyResult.exitCode;
       if (!silent) printPolicyResult(policyResult, metadata.policy, skippedOffline);
     }
 
@@ -805,11 +911,16 @@ async function executeCollectors({
     containerTarball: containerTarball || null,
     dockerfile: dockerfile || null,
     includePolyglot: Boolean(includePolyglot),
-    polyglotLangs: polyglotLangs || null
+    polyglotLangs: polyglotLangs || null,
+    policyHash: lockSig.policyHash,
+    scannerVersion: lockSig.scannerVersion
   });
 
   const depsChanged = !prevInc || prevInc.depsHash !== lockSig.depsHash;
   const sourceChanged = !prevInc || prevInc.sourceHash !== sourceSig.sourceHash;
+  const polyglotChanged = !prevInc || prevInc.polyglotHash !== lockSig.polyglotHash;
+  const containerChanged = !prevInc || prevInc.containerHash !== lockSig.containerHash;
+  const policyChanged = !prevInc || prevInc.policyHash !== lockSig.policyHash;
   const depDiff = depsChanged && prevInc?.packages ? diffPackageMaps(prevInc.packages, packageMap) : null;
 
   const reusedCollectors = [];
@@ -818,7 +929,7 @@ async function executeCollectors({
 
   const promises = activeCollectors.map(async (collectorDef) => {
     const cachedEntry = prevInc?.collectors?.[collectorDef.id];
-    const skipIncReuse = collectorDef.id === 'container' && Boolean(containerImage || containerTarball);
+    const skipIncReuse = collectorDef.id === 'container' && Boolean(containerImage);
     if (!skipIncReuse && isCollectorCacheValid(collectorDef.id, cachedEntry, {
       nowMs,
       ttlMs,
@@ -826,6 +937,9 @@ async function executeCollectors({
       offline,
       depsChanged,
       sourceChanged,
+      polyglotChanged,
+      containerChanged,
+      policyChanged,
       configKey
     })) {
       reusedCollectors.push(collectorDef.id);
@@ -836,6 +950,13 @@ async function executeCollectors({
         errors: [],
         incomplete: false,
         incompleteReason: null,
+        ...(Array.isArray(cachedEntry.packages) ? { packages: cachedEntry.packages } : {}),
+        ...(Array.isArray(cachedEntry.osPackages) ? { osPackages: cachedEntry.osPackages } : {}),
+        ...(Array.isArray(cachedEntry.bundledNpmPackages) ? { bundledNpmPackages: cachedEntry.bundledNpmPackages } : {}),
+        ...(Array.isArray(cachedEntry.ecosystemPackages) ? { ecosystemPackages: cachedEntry.ecosystemPackages } : {}),
+        ...(Array.isArray(cachedEntry.ecosystems) ? { ecosystems: cachedEntry.ecosystems } : {}),
+        ...(cachedEntry.summary !== undefined ? { summary: cachedEntry.summary } : {}),
+        ...(Array.isArray(cachedEntry.inventories) ? { inventories: cachedEntry.inventories } : {}),
         _reusedFromCache: true
       };
     }
@@ -887,6 +1008,9 @@ async function executeCollectors({
     settledResults,
     depsChanged,
     sourceChanged,
+    polyglotChanged,
+    containerChanged,
+    policyChanged,
     sourceSig,
     packageMap,
     depDiff,
@@ -950,6 +1074,9 @@ function persistIncrementalRun({
       offline,
       depsChanged: runExecution.depsChanged,
       sourceChanged: runExecution.sourceChanged,
+      polyglotChanged: runExecution.polyglotChanged,
+      containerChanged: runExecution.containerChanged,
+      policyChanged: runExecution.policyChanged,
       configKey: runExecution.configKey
     })) {
       nextCollectors[prevId] = prevEntry;
@@ -964,7 +1091,9 @@ function persistIncrementalRun({
         ? (prevEntry?.fetchedAt ?? prevEntry?.savedAtMs)
         : res._fetchedAt;
       const fetchedAt = Number.isFinite(existingFetched) ? existingFetched : saveNowMs;
-      const effectiveCollectorTtl = collectorDef.needsNetwork ? ttlMs : Math.max(ttlMs, STATIC_CACHE_TTL_MS);
+      const effectiveCollectorTtl = (collectorDef.needsNetwork || collectorDef.id === 'container' || collectorDef.id === 'polyglot')
+        ? ttlMs
+        : Math.max(ttlMs, STATIC_CACHE_TTL_MS);
       const existingExpires = res._reusedFromCache ? prevEntry?.expiresAt : res._expiresAt;
       const expiresAt = Number.isFinite(existingExpires) ? existingExpires : (fetchedAt + effectiveCollectorTtl);
       nextCollectors[collectorDef.id] = {
@@ -973,10 +1102,20 @@ function persistIncrementalRun({
         expiresAt,
         savedAtMs: fetchedAt,
         depsHash: lockSig.depsHash,
+        polyglotHash: lockSig.polyglotHash,
+        containerHash: lockSig.containerHash,
+        policyHash: lockSig.policyHash,
         sourceHash: runExecution.sourceSig.sourceHash,
         configKey: runExecution.configKey,
         offline: Boolean(offline),
-        findings: res.findings
+        findings: res.findings,
+        ...(Array.isArray(res.packages) ? { packages: res.packages } : {}),
+        ...(Array.isArray(res.osPackages) ? { osPackages: res.osPackages } : {}),
+        ...(Array.isArray(res.bundledNpmPackages) ? { bundledNpmPackages: res.bundledNpmPackages } : {}),
+        ...(Array.isArray(res.ecosystemPackages) ? { ecosystemPackages: res.ecosystemPackages } : {}),
+        ...(Array.isArray(res.ecosystems) ? { ecosystems: res.ecosystems } : {}),
+        ...(res.summary !== undefined ? { summary: res.summary } : {}),
+        ...(Array.isArray(res.inventories) ? { inventories: res.inventories } : {})
       };
     }
   });
@@ -985,6 +1124,9 @@ function persistIncrementalRun({
     lockfileHash: lockSig.lockfileHash,
     manifestHash: lockSig.manifestHash,
     depsHash: lockSig.depsHash,
+    polyglotHash: lockSig.polyglotHash,
+    containerHash: lockSig.containerHash,
+    policyHash: lockSig.policyHash,
     sourceHash: runExecution.sourceSig.sourceHash,
     packages: runExecution.packageMap,
     graph: dehydrateGraph(graph),

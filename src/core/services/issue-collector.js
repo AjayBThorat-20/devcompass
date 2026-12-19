@@ -298,8 +298,9 @@ class IssueCollector {
   }
 
   addContainerIssues(containerData) {
-    if (!Array.isArray(containerData)) return;
-    containerData.forEach(item => {
+    const items = Array.isArray(containerData) ? containerData : containerData?.findings;
+    if (!Array.isArray(items)) return;
+    items.forEach(item => {
       if (!item || !item.name) return;
       this.pending.push({
         id: item.id,
@@ -322,8 +323,9 @@ class IssueCollector {
   }
 
   addPolyglotIssues(polyglotData) {
-    if (!Array.isArray(polyglotData)) return;
-    polyglotData.forEach(item => {
+    const items = Array.isArray(polyglotData) ? polyglotData : polyglotData?.findings;
+    if (!Array.isArray(items)) return;
+    items.forEach(item => {
       if (!item || !item.name) return;
       this.pending.push({
         id: item.id,

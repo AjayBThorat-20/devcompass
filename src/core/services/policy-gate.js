@@ -190,9 +190,10 @@ function evaluatePolicy(issues, policy = {}) {
   };
   const inScope = issues.filter(issue => {
     if (onlyDirect && !isDirect(issue)) return false;
-    // Conservative: only statically confirmed unreachable (`reachable === false`)
-    // security issues are excluded when --reachable-only is active.
-    if (reachableOnly && issue.type === 'security' && issue.metadata?.reachability?.reachable === false) {
+    // Conservative: only positively verified unreachable issues (`coverageComplete === true`)
+    // are excluded when --reachable-only is active. Uncertainty keeps issues in scope.
+    const reach = issue.metadata?.reachability;
+    if (reachableOnly && issue.type === 'security' && reach?.reachable === false && reach?.coverageComplete === true) {
       return false;
     }
     return true;
@@ -241,15 +242,23 @@ function evaluatePolicy(issues, policy = {}) {
     }
   }
 
-  if (matched.length > 0 && !explicitFailOnIncomplete) {
-    return { matched, exitCode: EXIT_CODES.POLICY_VIOLATION };
+  if (matched.length > 0) {
+    return {
+      matched,
+      incomplete: Boolean(gateIncomplete || incomplete),
+      exitCode: EXIT_CODES.POLICY_VIOLATION
+    };
   }
 
   if (gateIncomplete && shouldFailOnIncomplete) {
-    return { matched, exitCode: EXIT_CODES.INCOMPLETE };
+    return { matched, incomplete: true, exitCode: EXIT_CODES.INCOMPLETE };
   }
 
-  return { matched, exitCode: matched.length > 0 ? EXIT_CODES.POLICY_VIOLATION : EXIT_CODES.PASS };
+  return {
+    matched,
+    incomplete: Boolean(gateIncomplete || incomplete),
+    exitCode: EXIT_CODES.PASS
+  };
 }
 
 module.exports = { evaluatePolicy, validateFailOn, isLicenseBlocked, classifyLicenseStatus, EXIT_CODES, FAIL_ON_LEVELS };

@@ -37,7 +37,14 @@ function normalizeCollectorResult(rawResult, label = 'Check', durationMs = 0) {
       durationMs: Number.isFinite(rawResult.durationMs) ? rawResult.durationMs : durationMs,
       errors,
       incomplete,
-      incompleteReason: rawResult.incompleteReason || errors[0] || (incomplete ? `${label} scan incomplete` : null)
+      incompleteReason: rawResult.incompleteReason || errors[0] || (incomplete ? `${label} scan incomplete` : null),
+      ...(Array.isArray(rawResult.packages) ? { packages: rawResult.packages } : {}),
+      ...(Array.isArray(rawResult.osPackages) ? { osPackages: rawResult.osPackages } : {}),
+      ...(Array.isArray(rawResult.bundledNpmPackages) ? { bundledNpmPackages: rawResult.bundledNpmPackages } : {}),
+      ...(Array.isArray(rawResult.ecosystemPackages) ? { ecosystemPackages: rawResult.ecosystemPackages } : {}),
+      ...(Array.isArray(rawResult.ecosystems) ? { ecosystems: rawResult.ecosystems } : {}),
+      ...(rawResult.summary !== undefined ? { summary: rawResult.summary } : {}),
+      ...(Array.isArray(rawResult.inventories) ? { inventories: rawResult.inventories } : {})
     };
   }
 

@@ -15,21 +15,34 @@ async function collectPolyglotData(projectPath, options = {}) {
       applyConfigIgnores: false
     });
 
-    const issues = Array.isArray(report.findings) ? [...report.findings] : [];
-    issues.ecosystemPackages = report.packages || [];
-    issues.ecosystems = report.ecosystems || [];
-    issues.polyglotSummary = report.summary || null;
-    if (report.incomplete) {
-      issues.incomplete = true;
-      issues.incompleteReason = (report.incompleteReasons || []).join('; ') || 'Multi-language OSV CVE lookup incomplete';
-    }
-    return issues;
+    const findings = Array.isArray(report.findings) ? [...report.findings] : [];
+    const ecosystemPackages = report.packages || [];
+    const incompleteReasons = Array.isArray(report.incompleteReasons) ? report.incompleteReasons : [];
+    return {
+      findings,
+      packages: ecosystemPackages,
+      ecosystemPackages,
+      ecosystems: report.ecosystems || [],
+      summary: report.summary || null,
+      status: report.incomplete ? 'partial' : 'complete',
+      incomplete: Boolean(report.incomplete),
+      incompleteReason: report.incomplete ? (incompleteReasons.join('; ') || 'Multi-language OSV CVE lookup incomplete') : null,
+      errors: report.incomplete ? (incompleteReasons.length > 0 ? incompleteReasons : ['Multi-language OSV CVE lookup incomplete']) : []
+    };
   } catch (error) {
     logger.debug('Polyglot collection failed:', error.message);
-    const failed = [];
-    failed.incomplete = true;
-    failed.incompleteReason = error.message || 'Multi-language collection failed';
-    return failed;
+    const reason = error.message || 'Multi-language collection failed';
+    return {
+      findings: [],
+      packages: [],
+      ecosystemPackages: [],
+      ecosystems: [],
+      summary: null,
+      status: 'failed',
+      incomplete: true,
+      incompleteReason: reason,
+      errors: [reason]
+    };
   }
 }
 
