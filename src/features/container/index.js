@@ -334,12 +334,18 @@ async function analyzeContainer(targetPath = process.cwd(), options = {}) {
     if (hasDistroIdentity && inv.hasSupportedPkgDb === false) {
       incomplete = true;
       const distroName = inv.distro?.prettyName || inv.distro?.id || 'unknown';
-      const isRpmLike = /^(?:rhel|rocky|almalinux|fedora|centos|amzn|ol|opensuse|sles)$/i.test(inv.distro?.id || '');
-      incompleteReasons.push(
-        isRpmLike
-          ? `Detected ${distroName} (${inv.imageTag || inv.source}), which uses RPM packages — no supported OS package database (APK/DPKG) could be scanned`
-          : `Detected ${distroName} (${inv.imageTag || inv.source}), but no supported OS package database (APK/DPKG) was found`
-      );
+      const isRpmLike = /^(?:rhel|rocky|almalinux|fedora|centos|amzn|ol|oracle|opensuse|sles|photon)/i.test(inv.distro?.id || '');
+      let reasonMsg;
+      if (inv.rpmParseError) {
+        reasonMsg = `Detected ${distroName} (${inv.imageTag || inv.source}), but RPM SQLite database failed to parse (${inv.rpmParseError})`;
+      } else if (inv.hasLegacyRpmBdb) {
+        reasonMsg = `Detected ${distroName} (${inv.imageTag || inv.source}), which uses legacy BerkeleyDB RPM Packages — no supported OS package database (APK/DPKG/RPM SQLite) could be scanned`;
+      } else if (isRpmLike) {
+        reasonMsg = `Detected ${distroName} (${inv.imageTag || inv.source}), which uses RPM packages — no supported OS package database (APK/DPKG/RPM SQLite) could be scanned`;
+      } else {
+        reasonMsg = `Detected ${distroName} (${inv.imageTag || inv.source}), but no supported OS package database (APK/DPKG/RPM SQLite) was found`;
+      }
+      incompleteReasons.push(reasonMsg);
     }
     for (const f of inv.configFindings || []) {
       rawFindings.push(buildNormalizedIssue(f));
@@ -504,6 +510,10 @@ async function analyzeContainer(targetPath = process.cwd(), options = {}) {
       source: inv.source,
       imageTag: inv.imageTag,
       distro: inv.distro,
+      hasApkDb: Boolean(inv.hasApkDb),
+      hasDpkgDb: Boolean(inv.hasDpkgDb),
+      hasRpmDb: Boolean(inv.hasRpmDb),
+      hasSupportedPkgDb: Boolean(inv.hasSupportedPkgDb),
       osPackageCount: inv.osPackages.length,
       npmPackageCount: inv.npmPackages.length,
       config: inv.config

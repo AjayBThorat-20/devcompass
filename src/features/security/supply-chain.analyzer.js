@@ -2,6 +2,7 @@
 
 const dynamicSecurity = require('../quality/dynamic-security.service');
 const registryClient = require('../../shared/services/registry-client');
+const githubAdvisoryProvider = require('../cve/github-advisory.provider');
 const { scanInstallScripts, scanManifestSources, scanRegistrySignals } = require('./script-scanner');
 const { scanPackageSources } = require('./source-scanner');
 const { detectDependencyConfusionRisk } = require('./slopsquatting.detector');
@@ -141,10 +142,58 @@ async function analyzeSupplyChain(projectPath, dependencies = {}, options = {}) 
     });
 
     let auditResult = { vulnerabilities: [], summary: { total: 0 } };
-    try {
-      auditResult = await dynamicSecurity.runNpmAudit(projectPath);
-    } catch (error) {
-      logger.debug('[supply-chain] npm audit failed:', error.message);
+    const canUseDirectAdvisoryDb = (options.preferDirectAdvisoryDb ?? (process.env.DEVCOMPASS_USE_ADVISORY_DB === '1' || githubAdvisoryProvider.hasReadySnapshot()))
+      && !options.useNpmAudit;
+
+    if (canUseDirectAdvisoryDb) {
+      const targetList = [];
+      const seenPkgIds = new Set();
+      if (graph && !graph.incomplete && graph.nodes instanceof Map) {
+        for (const node of graph.nodes.values()) {
+          if (!node?.name || !node?.version) continue;
+          const k = `${node.name}@${node.version}`;
+          if (seenPkgIds.has(k)) continue;
+          seenPkgIds.add(k);
+          targetList.push({ name: node.name, version: node.version, ecosystem: 'npm' });
+        }
+      } else {
+        for (const [depName, depVer] of Object.entries(dependencies || {})) {
+          const cleaned = String(depVer || '').replace(/^[^0-9]*/, '');
+          if (cleaned) targetList.push({ name: depName, version: cleaned, ecosystem: 'npm' });
+        }
+      }
+      const directBatch = githubAdvisoryProvider.batchQuery(targetList, 'npm');
+      const directVulns = [];
+      for (const entry of directBatch) {
+        for (const v of entry.vulnerabilities || []) {
+          directVulns.push({
+            package: entry.package,
+            version: entry.version,
+            severity: String(v.severity || 'MEDIUM').toLowerCase(),
+            via: [{ title: v.summary || v.id }],
+            fixAvailable: Array.isArray(v.fixedVersions) && v.fixedVersions.length > 0 ? { version: v.fixedVersions[0], isSemVerMajor: false } : false,
+            source: 'GitHubAdvisoryDB',
+            advisoryId: v.id
+          });
+        }
+      }
+      auditResult = {
+        vulnerabilities: directVulns,
+        source: 'GitHubAdvisoryDB',
+        summary: {
+          total: directVulns.length,
+          critical: directVulns.filter(v => v.severity === 'critical').length,
+          high: directVulns.filter(v => v.severity === 'high').length,
+          moderate: directVulns.filter(v => v.severity === 'moderate' || v.severity === 'medium').length,
+          low: directVulns.filter(v => v.severity === 'low').length
+        }
+      };
+    } else {
+      try {
+        auditResult = await dynamicSecurity.runNpmAudit(projectPath);
+      } catch (error) {
+        logger.debug('[supply-chain] npm audit failed:', error.message);
+      }
     }
 
     const vulnArray = Array.isArray(auditResult.vulnerabilities) ? auditResult.vulnerabilities : [];
@@ -158,12 +207,14 @@ async function analyzeSupplyChain(projectPath, dependencies = {}, options = {}) 
           // Using only the strings in `via` produced descriptions like
           // "body-parser, qs" instead of the actual vulnerability title.
           description: describeVulnerability(vuln.via),
-          reason: 'npm audit flagged this package',
+          reason: vuln.source === 'GitHubAdvisoryDB' ? 'GitHub Advisory DB matched this package' : 'npm audit flagged this package',
           risk: `${severity.toUpperCase()} security vulnerability`,
           action: 'update',
           // fixAvailable can be an object for a fix that needs a major
           // upgrade — truthy, but not a safe fix.
-          autoFixable: isNonBreakingFix(vuln.fixAvailable)
+          autoFixable: isNonBreakingFix(vuln.fixAvailable),
+          ...(vuln.source ? { source: vuln.source } : {}),
+          ...(vuln.advisoryId ? { advisoryId: vuln.advisoryId } : {})
         });
       }
     }

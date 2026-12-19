@@ -16,11 +16,13 @@ const {
   parseOsRelease,
   parseApkInstalled,
   parseDpkgStatus,
+  parseRpmSqliteBuffer,
+  parseRpmManifest,
   mergeOsPackages
 } = require('./os-packages.parser');
 const { buildContainerFinding, isSensitiveSecretAssignment } = require('./dockerfile.scanner');
 
-const MAX_FILE_BYTES = 16 * 1024 * 1024;
+const MAX_FILE_BYTES = 32 * 1024 * 1024;
 
 function normalizeArchivePath(p) {
   return String(p || '')
@@ -294,6 +296,18 @@ function isInterestingImageFile(normPath) {
     || normPath === 'etc/alpine-release'
     || normPath === 'etc/debian_version'
     || normPath === 'etc/redhat-release'
+    || normPath === 'etc/fedora-release'
+    || normPath === 'etc/rocky-release'
+    || normPath === 'etc/almalinux-release'
+    || normPath === 'etc/system-release'
+    || normPath === 'etc/rpm-manifest.json'
+    || normPath === 'var/lib/rpm-manifest.json'
+    || normPath === 'var/lib/rpm/rpmdb.sqlite'
+    || normPath === 'usr/lib/sysimage/rpm/rpmdb.sqlite'
+    || normPath === 'var/lib/rpm/Packages'
+    || normPath === 'usr/lib/sysimage/rpm/Packages'
+    || normPath === 'var/lib/rpm/Packages.db'
+    || normPath === 'usr/lib/sysimage/rpm/installed'
     || normPath === 'lib/apk/db/installed'
     || normPath === 'usr/lib/apk/db/installed'
     || normPath === 'var/lib/dpkg/status'
@@ -418,14 +432,31 @@ function buildInventoryFromVfs(vfs, configJson, sourceLabel, imageTag = null) {
     || '';
   const alpineRelease = vfs.get('etc/alpine-release')?.toString('utf8') || null;
   const debianVersion = vfs.get('etc/debian_version')?.toString('utf8') || null;
-  const redhatRelease = vfs.get('etc/redhat-release')?.toString('utf8') || null;
+  const redhatRelease = vfs.get('etc/redhat-release')?.toString('utf8')
+    || vfs.get('etc/fedora-release')?.toString('utf8')
+    || vfs.get('etc/rocky-release')?.toString('utf8')
+    || vfs.get('etc/almalinux-release')?.toString('utf8')
+    || vfs.get('etc/system-release')?.toString('utf8')
+    || null;
   let distro = parseOsRelease(osReleaseText, { alpineRelease, debianVersion });
   if (distro.id === 'unknown' && redhatRelease) {
+    const trimmedRh = redhatRelease.trim();
+    const inferredId = /fedora/i.test(trimmedRh)
+      ? 'fedora'
+      : (/rocky/i.test(trimmedRh) ? 'rocky' : (/almalinux/i.test(trimmedRh) ? 'almalinux' : 'rhel'));
+    const verMatch = trimmedRh.match(/\brelease\s+(\d+(?:\.\d+)?)/i);
     distro = {
       ...distro,
-      id: 'rhel',
-      prettyName: redhatRelease.trim() || 'Red Hat Enterprise Linux',
-      osvEcosystem: 'Red Hat'
+      id: inferredId,
+      versionId: verMatch?.[1] || '',
+      prettyName: trimmedRh || 'Red Hat Enterprise Linux',
+      osvEcosystem: inferredId === 'fedora'
+        ? (verMatch?.[1] ? `Fedora:${verMatch[1].split('.')[0]}` : 'Fedora')
+        : (inferredId === 'rocky'
+          ? (verMatch?.[1] ? `Rocky Linux:${verMatch[1].split('.')[0]}` : 'Rocky Linux')
+          : (inferredId === 'almalinux'
+            ? (verMatch?.[1] ? `AlmaLinux:${verMatch[1].split('.')[0]}` : 'AlmaLinux')
+            : (verMatch?.[1] ? `Red Hat:${verMatch[1].split('.')[0]}` : 'Red Hat')))
     };
   }
 
@@ -445,7 +476,35 @@ function buildInventoryFromVfs(vfs, configJson, sourceLabel, imageTag = null) {
       pkgLists.push(parseDpkgStatus(buf.toString('utf8'), distro));
     }
   }
-  const hasSupportedPkgDb = hasApkDb || hasDpkgDb;
+
+  let hasRpmDb = false;
+  let rpmParseError = null;
+  const rpmSqliteBuf = vfs.get('var/lib/rpm/rpmdb.sqlite') || vfs.get('usr/lib/sysimage/rpm/rpmdb.sqlite');
+  if (rpmSqliteBuf) {
+    try {
+      pkgLists.push(parseRpmSqliteBuffer(rpmSqliteBuf, distro));
+      hasRpmDb = true;
+    } catch (err) {
+      rpmParseError = err.message;
+    }
+  }
+
+  const rpmManifestBuf = vfs.get('etc/rpm-manifest.json')
+    || vfs.get('var/lib/rpm-manifest.json')
+    || vfs.get('usr/lib/sysimage/rpm/installed');
+  if (!hasRpmDb && rpmManifestBuf) {
+    const manifestPkgs = parseRpmManifest(rpmManifestBuf.toString('utf8'), distro);
+    if (manifestPkgs.length > 0) {
+      pkgLists.push(manifestPkgs);
+      hasRpmDb = true;
+    }
+  }
+
+  const hasLegacyRpmBdb = Boolean(
+    !hasRpmDb
+    && (vfs.has('var/lib/rpm/Packages') || vfs.has('usr/lib/sysimage/rpm/Packages') || vfs.has('var/lib/rpm/Packages.db'))
+  );
+  const hasSupportedPkgDb = hasApkDb || hasDpkgDb || hasRpmDb;
 
   const osPackages = mergeOsPackages(pkgLists);
   const npmPackages = extractNpmPackagesFromVfs(vfs);
@@ -457,6 +516,9 @@ function buildInventoryFromVfs(vfs, configJson, sourceLabel, imageTag = null) {
     distro,
     hasApkDb,
     hasDpkgDb,
+    hasRpmDb,
+    hasLegacyRpmBdb,
+    ...(rpmParseError ? { rpmParseError } : {}),
     hasSupportedPkgDb,
     osPackages,
     npmPackages,
@@ -611,6 +673,18 @@ async function inspectImageDirectory(dirPath, { imageTag = null } = {}) {
     'etc/alpine-release',
     'etc/debian_version',
     'etc/redhat-release',
+    'etc/fedora-release',
+    'etc/rocky-release',
+    'etc/almalinux-release',
+    'etc/system-release',
+    'etc/rpm-manifest.json',
+    'var/lib/rpm-manifest.json',
+    'var/lib/rpm/rpmdb.sqlite',
+    'usr/lib/sysimage/rpm/rpmdb.sqlite',
+    'var/lib/rpm/Packages',
+    'usr/lib/sysimage/rpm/Packages',
+    'var/lib/rpm/Packages.db',
+    'usr/lib/sysimage/rpm/installed',
     'lib/apk/db/installed',
     'usr/lib/apk/db/installed',
     'var/lib/dpkg/status'

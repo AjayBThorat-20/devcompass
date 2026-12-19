@@ -1,9 +1,11 @@
 // src/features/cve/index.js
 
 const chalk = require('chalk');
+const fs = require('fs');
 const DateParser = require('../../shared/utils/date-parser');
 const apiKeyManager = require('./api-key.manager');
 const cacheManager = require('./cache.manager');
+const githubAdvisoryProvider = require('./github-advisory.provider');
 const encryption = require('../../shared/utils/encryption');
 
 async function cveCommand(subcommand, options = {}) {
@@ -12,6 +14,8 @@ async function cveCommand(subcommand, options = {}) {
     case 'key': await handleKeyCommand(options); break;
     case 'test': await testKey(options); break;
     case 'cache': handleCacheCommand(options); break;
+    case 'sync': await handleSyncCommand(options); break;
+    case 'status': handleStatusCommand(options); break;
     default:
       console.log(chalk.red(`\n❌ Unknown subcommand: ${subcommand}\n`));
       showHelp();
@@ -120,7 +124,51 @@ function showHelp() {
   console.log(chalk.bold('COMMANDS:'));
   console.log(`  ${chalk.cyan('key')}      Manage NVD API keys`);
   console.log(`  ${chalk.cyan('test')}     Test NVD API key connection`);
-  console.log(`  ${chalk.cyan('cache')}    Manage vulnerability cache\n`);
+  console.log(`  ${chalk.cyan('cache')}    Manage vulnerability cache`);
+  console.log(`  ${chalk.cyan('sync')}     Sync local GitHub Advisory Database index (CC BY 4.0)`);
+  console.log(`  ${chalk.cyan('status')}   Show local advisory index status & attribution\n`);
+}
+
+async function handleSyncCommand(options = {}) {
+  try {
+    let result;
+    if (options.archive) {
+      if (!fs.existsSync(options.archive)) {
+        throw new Error(`Archive not found: ${options.archive}`);
+      }
+      const generation = await githubAdvisoryProvider.syncFromArchiveStream(fs.createReadStream(options.archive));
+      result = { status: 'updated', generation };
+    } else {
+      result = await githubAdvisoryProvider.syncFromUrl();
+    }
+    if (options.json) {
+      console.log(JSON.stringify(result, null, 2));
+      return;
+    }
+    console.log(chalk.green(`\n✓ Advisory index ${result.status} (generation: ${result.generation?.id}, advisories: ${result.generation?.advisory_count ?? 0})`));
+    console.log(chalk.gray(`  Attribution: ${result.generation?.attribution || ''}\n`));
+  } catch (error) {
+    console.error(chalk.red(`\n❌ Advisory sync failed: ${error.message}\n`));
+    process.exitCode = 1;
+  }
+}
+
+function handleStatusCommand(options = {}) {
+  const status = githubAdvisoryProvider.getStatus();
+  if (options.json) {
+    console.log(JSON.stringify(status, null, 2));
+    return;
+  }
+  console.log(chalk.bold.cyan('\n📦 Local GitHub Advisory Index\n'));
+  console.log(`  Status:       ${status.available ? chalk.green('Active') : chalk.yellow('Not synced')}`);
+  if (status.generation) {
+    console.log(`  Generation:   ${status.generation.id}`);
+    console.log(`  Advisories:   ${status.generation.advisory_count}`);
+    console.log(`  Synced at:    ${status.generation.synced_at}`);
+  }
+  console.log(`  License:      ${status.license}`);
+  console.log(`  Attribution:  ${status.attribution}`);
+  console.log(`  Database:     ${status.dbPath}\n`);
 }
 
 module.exports = cveCommand;
