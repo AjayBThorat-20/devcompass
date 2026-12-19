@@ -17,8 +17,17 @@ const { why } = require('./core/graph/why');
 const { checkPackage, checkPackages } = require('./features/preinstall');
 const { createMcpServer } = require('./features/mcp/server');
 const { analyzeUnusedCode } = require('./features/unused');
-const { analyzeReachability, buildSourceImportGraph } = require('./features/reachability');
+const { analyzeReachability, buildSourceImportGraph, analyzeCrossLangReachability } = require('./features/reachability');
 const { analyzeContainer } = require('./features/container');
+const { discoverRepository } = require('./core/discovery');
+const { buildScanPlan } = require('./core/discovery/scan-plan');
+const { runDoctor } = require('./features/doctor');
+const { runSetup } = require('./features/setup');
+const { evaluateHierarchicalPolicy } = require('./core/config/org-policy');
+const monitor = require('./features/monitor');
+const protect = require('./features/protect');
+const team = require('./features/team');
+const release = require('./features/release');
 const {
   analyzeEcosystems,
   whyEcosystem,
@@ -28,8 +37,22 @@ const {
 
 module.exports = {
   analyze: runAnalyze,
+  discoverRepository,
+  buildScanPlan,
+  runDoctor,
+  runSetup,
+  evaluateHierarchicalPolicy,
+  watchProject: monitor.watchProject,
+  checkWatch: monitor.checkWatch,
+  diffInventories: monitor.diffInventories,
+  runProtectedInstall: protect.runProtectedInstall,
+  createTeamServer: team.createTeamServer,
+  createEvidenceBundle: release.createEvidenceBundle,
+  verifyEvidenceBundle: release.verifyEvidenceBundle,
+  replayEvidenceBundle: release.replayEvidenceBundle,
   analyzeUnusedCode,
   analyzeReachability,
+  analyzeCrossLangReachability,
   analyzeContainer,
   analyzeEcosystems,
   whyEcosystem,

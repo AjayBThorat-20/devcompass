@@ -11,6 +11,11 @@ const {
   analyzeReachability
 } = require('./reachability.analyzer');
 const {
+  analyzeCrossLangReachability,
+  scanPythonFile,
+  scanGoFile
+} = require('./cross-lang.analyzer');
+const {
   renderReachabilityConsole,
   renderReachabilityMarkdown,
   renderReachabilitySarif,
@@ -29,6 +34,9 @@ module.exports = {
   analyzeTargetReachability,
   enrichIssuesWithReachability,
   analyzeReachability,
+  analyzeCrossLangReachability,
+  scanPythonFile,
+  scanGoFile,
   renderReachabilityConsole,
   renderReachabilityMarkdown,
   renderReachabilitySarif,

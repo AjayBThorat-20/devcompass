@@ -51,6 +51,14 @@ require('../src/cli/commands/config.cmd')(program);
 require('../src/cli/commands/clean.cmd')(program);
 require('../src/cli/commands/container.cmd')(program);
 require('../src/cli/commands/polyglot.cmd')(program);
+require('../src/cli/commands/scan.cmd')(program);
+require('../src/cli/commands/doctor.cmd')(program);
+require('../src/cli/commands/setup.cmd')(program);
+require('../src/cli/commands/monitor.cmd')(program);
+require('../src/cli/commands/protect.cmd')(program);
+require('../src/cli/commands/team.cmd')(program);
+require('../src/cli/commands/policy.cmd')(program);
+require('../src/cli/commands/release.cmd')(program);
 
 const cliArgs = process.argv.slice(2);
 const isDefaultAnalyze = cliArgs.length === 0 || (cliArgs.length === 1 && cliArgs[0] === '--verbose');
@@ -59,7 +67,7 @@ if (isDefaultAnalyze) {
   (async () => {
     try {
       const { runAnalyze } = require('../src/features/analyze');
-      const result = await runAnalyze({ mode: 'default' });
+      const result = await runAnalyze({ mode: 'default', zeroConfig: true, comprehensive: true, _entrypoint: 'cli' });
       if (result && result.exitCode !== undefined && result.exitCode !== 0) {
         process.exitCode = result.exitCode;
       }

@@ -22,7 +22,7 @@ const CONFIG_FILENAME = 'devcompass.config.json';
 const TOP_LEVEL_KEYS = ['$schema', 'failOn', 'policy', 'ignore', 'checks', 'cache'];
 const POLICY_KEYS = ['failOnUnknownLicense', 'failOnInvalidLicense', 'reachableOnly', 'failOnIncomplete', 'allowIncomplete'];
 const CACHE_KEYS = ['incremental', 'ttlSeconds'];
-const IGNORE_KEYS = ['id', 'package', 'rule', 'reason', 'expires'];
+const IGNORE_KEYS = ['id', 'package', 'rule', 'reason', 'expires', 'approvedBy'];
 
 const DEFAULT_CONFIG = Object.freeze({
   path: null,
@@ -138,6 +138,9 @@ function validateIgnoreEntry(entry, index) {
   // silently last forever.
   if (entry.expires !== undefined && (typeof entry.expires !== 'string' || Number.isNaN(Date.parse(entry.expires)))) {
     fail(`ignore[${index}].expires must be a date like "2027-01-31" (got ${JSON.stringify(entry.expires)})`);
+  }
+  if (entry.approvedBy !== undefined && typeof entry.approvedBy !== 'string') {
+    fail(`ignore[${index}].approvedBy must be a string`);
   }
   return entry;
 }

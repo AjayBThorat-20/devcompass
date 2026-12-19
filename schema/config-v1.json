@@ -60,7 +60,8 @@
           "package": { "type": "string", "description": "Every finding for this package." },
           "rule": { "type": "string", "description": "With \"package\": only findings of this type or rule id, e.g. \"unused\", \"license\", \"outdated/major\"." },
           "reason": { "type": "string", "description": "Why this is an accepted risk. Required." },
-          "expires": { "type": "string", "format": "date", "description": "ISO date after which this ignore stops applying and the finding comes back." }
+          "expires": { "type": "string", "format": "date", "description": "ISO date after which this ignore stops applying and the finding comes back." },
+          "approvedBy": { "type": "string", "description": "Optional approver identity required under strict organization waiver policies." }
         },
         "required": ["reason"],
         "anyOf": [{ "required": ["id"] }, { "required": ["package"] }],

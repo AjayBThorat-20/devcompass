@@ -16,6 +16,7 @@ module.exports = function registerReachabilityCommand(program) {
     .alias('reach')
     .description('Trace source import graphs and vulnerable-function call reachability')
     .option('-p, --path <path>', 'Project path', process.cwd())
+    .option('--lang <ecosystem>', 'Trace non-JS reachability (e.g. python, go)')
     .option('--symbol <list>', 'Comma-separated function/export names to trace (e.g. template,merge)')
     .option('--json', 'Output JSON report (shorthand for --format json)')
     .option('--format <format>', 'Output format: console, json, sarif, markdown')
@@ -34,7 +35,18 @@ module.exports = function registerReachabilityCommand(program) {
           return;
         }
 
-        const { analyzeReachability, renderReachabilityReport } = require('../../features/reachability');
+        const { analyzeReachability, analyzeCrossLangReachability, renderReachabilityReport } = require('../../features/reachability');
+        if (options.lang && !['js', 'javascript', 'ts', 'typescript', 'npm'].includes(String(options.lang).toLowerCase())) {
+          const syms = options.symbol ? String(options.symbol).split(',').map(s => s.trim()).filter(Boolean) : [];
+          const cross = analyzeCrossLangReachability(options.path, {
+            lang: options.lang,
+            targets: packageArg ? [{ name: packageArg, symbols: syms }] : []
+          });
+          console.log(JSON.stringify(cross, null, 2));
+          if (options.failOnReachable && cross.findings.some(f => f.reachable)) process.exitCode = 1;
+          else if (options.failOnIncomplete && !cross.coverageComplete) process.exitCode = 2;
+          return;
+        }
         const report = await analyzeReachability(options.path, {
           targetPackage: packageArg || null,
           symbols: options.symbol || null,

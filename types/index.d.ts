@@ -43,6 +43,9 @@ export interface AnalyzeOptions {
   includePolyglot?: boolean;
   polyglotLangs?: string | string[] | null;
   includeReachability?: boolean;
+  zeroConfig?: boolean;
+  comprehensive?: boolean;
+  allowRootScan?: boolean;
   offline?: boolean;
   failOn?: FailOnLevel | null;
   failOnLicenses?: string[] | null;
@@ -634,3 +637,34 @@ export function why(
   graph: DependencyGraph,
   packageName: string
 ): Array<{ node: PackageNode; paths: string[][] }>;
+export function discoverRepository(
+  targetPath?: string,
+  options?: { allowRootScan?: boolean; maxDepth?: number; maxEntries?: number; langs?: string | string[] | null }
+): Record<string, unknown>;
+export function buildScanPlan(
+  targetPath?: string,
+  rawOptions?: AnalyzeOptions,
+  projectConfig?: ProjectConfig | null
+): Record<string, unknown>;
+export function runDoctor(
+  options?: { projectPath?: string; checkNetwork?: boolean; fix?: boolean; json?: boolean; silent?: boolean }
+): Promise<Record<string, unknown>>;
+export function runSetup(
+  target?: 'cursor' | 'claude' | 'codex' | 'vscode' | 'ci' | null,
+  options?: { projectPath?: string; scope?: 'project' | 'user'; yes?: boolean; dryRun?: boolean; statusOnly?: boolean; uninstall?: boolean; json?: boolean; silent?: boolean }
+): Promise<Record<string, unknown>>;
+export function analyzeCrossLangReachability(
+  projectPath?: string,
+  options?: { ecosystem?: string; lang?: string; targets?: Array<{ name: string; version?: string; symbols?: string[] }> }
+): Record<string, unknown>;
+export function evaluateHierarchicalPolicy(
+  options?: { projectPath?: string; orgPolicy?: Record<string, unknown> | string | null; teamPolicy?: Record<string, unknown> | string | null; cliOptions?: Record<string, unknown> }
+): Record<string, unknown>;
+export function watchProject(projectPath?: string, options?: { name?: string; offline?: boolean }): Promise<Record<string, unknown>>;
+export function checkWatch(projectPath?: string, options?: { offline?: boolean; failOnDrift?: boolean; webhookUrl?: string | null }): Promise<Record<string, unknown>>;
+export function diffInventories(prevSnapshot: Record<string, unknown>, currentSnapshot: Record<string, unknown>): Record<string, unknown>;
+export function runProtectedInstall(pm: 'npm' | 'pnpm' | 'yarn' | 'bun', pmArgs?: string[], options?: Record<string, unknown>): Promise<Record<string, unknown>>;
+export function createTeamServer(options?: { host?: string; port?: number; bearerToken?: string | null }): { start: () => Promise<Record<string, unknown>>; stop: () => Promise<void> };
+export function createEvidenceBundle(projectPath?: string, options?: { offline?: boolean; failOn?: FailOnLevel | null; outputPath?: string | null; hmacSecret?: string | null }): Promise<Record<string, unknown>>;
+export function verifyEvidenceBundle(bundle: Record<string, unknown>, options?: { hmacSecret?: string | null }): { valid: boolean; errors: string[]; bundleDigest?: string };
+export function replayEvidenceBundle(bundle: Record<string, unknown>, policyOverride?: Record<string, unknown> | null): Record<string, unknown>;
