@@ -1,6 +1,6 @@
 {
   "name": "devcompass",
-  "version": "6.0.2",
+  "version": "7.0.0",
   "description": "CLI, MCP server, and GitHub Action for multi-language dependency security (Python, Go, Rust, Java + npm/pnpm/yarn/bun), container security (Dockerfiles, Compose, OCI/Docker image tarballs & OS CVEs), pre-install screening, incremental scanning, AST CVE reachability, unused code analysis, OSV/KEV/EPSS, SBOM/VEX & SARIF export, license compliance, and verified auto-fix.",
   "bin": {
     "devcompass": "bin/devcompass.js"
@@ -31,7 +31,9 @@
     "test:aggressive": "node test/integration/aggressive-suite.js",
     "test:integration": "bash test/integration/test-complete-suite.sh",
     "benchmark": "node scripts/benchmark.js",
-    "prepublishOnly": "npm run lint && npm test"
+    "docs:sync": "node scripts/sync-docs-metrics.js --write",
+    "docs:check": "node scripts/sync-docs-metrics.js --check",
+    "prepublishOnly": "npm run lint && npm run docs:check && npm test"
   },
   "keywords": [
     "dependencies",

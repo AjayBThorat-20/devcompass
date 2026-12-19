@@ -199,20 +199,19 @@ else
     test_result "Process manager missing"
 fi
 
-# Test 3.5: Async Executor
+# Test 3.5: Cross-spawn Command Execution Helper
 echo ""
-echo "Test 3.5: Async Executor (Non-blocking)"
-if [ -f "src/shared/utils/async-executor.js" ]; then
+echo "Test 3.5: Shell-Safe Process Execution"
+if [ -f "src/shared/utils/run-npm.js" ]; then
     node -e "
-    const AsyncExecutor = require('./src/shared/utils/async-executor');
-    const executor = new AsyncExecutor();
-    executor.exec('echo', ['test'], { timeout: 1000 })
+    const { execCommand } = require('./src/shared/utils/run-npm');
+    execCommand(process.execPath, ['-e', 'process.exit(0)'], { timeout: 2000 })
         .then(() => process.exit(0))
         .catch(() => process.exit(1));
     " 2>/dev/null
-    test_result "Async executor working"
+    test_result "Shell-safe exec helper working"
 else
-    test_result "Async executor missing"
+    test_result "run-npm helper missing"
 fi
 
 # Test 3.6: Session Locks

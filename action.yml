@@ -47,8 +47,8 @@ inputs:
     description: Comma-separated language filter for polyglot scanning (e.g. python,go,rust,java)
     default: ''
   version:
-    description: DevCompass npm version or dist-tag to run (e.g. 6.0.2, 6, latest)
-    default: '6.0.2'
+    description: DevCompass npm version or dist-tag to run (e.g. 7.0.0, 7, latest)
+    default: '7.0.0'
   sarif:
     description: Upload results to GitHub code scanning
     default: 'true'

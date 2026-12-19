@@ -7,6 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Versions before 4.0.0: see [docs/archive/CHANGELOG-1.x-3.x.md](docs/archive/CHANGELOG-1.x-3.x.md).
 
+## [7.0.0] - 2026-12-19
+
+### Added
+
+- **Zero-Config Discovery, `scan`, `discover`, `doctor` & Guided `setup` (`src/core/discovery/`, `src/features/doctor/`, `src/features/setup/`, `src/cli/commands/scan.cmd.js`)**:
+  - Bare `devcompass` invocations and `devcompass scan [path]` run a unified `ScanPlan` (`buildScanPlan()`) auto-discovering JS/TS manifests/lockfiles, lockfile conflicts, workspaces, frameworks, Dockerfiles/Compose containers, Python/Go/Rust/Java ecosystems, and skipped symlinks while guarding against accidental `/` or `$HOME` scans (`--allow-root-scan`).
+  - Added read-only `devcompass discover [path]`, read-only-by-default `devcompass doctor [path]` (checking Node/PM tools, `oxc-parser`, `better-sqlite3`, local advisory index & `0700`/`0600` permissions with opt-in `--fix` and `--check-network`), `devcompass config --explain`, and reversible `devcompass setup <cursor|claude|codex|vscode|ci>` (`--yes` confirmation, workspace `--allowed-root` binding, `--status` live MCP handshake check, `--uninstall`).
+- **Direct GitHub Advisory Database Provider & Native Linux RPM Container Support (`src/features/cve/github-advisory.provider.js`, `snapshot-store.js`, `range-matcher.js`, `src/features/container/os-packages.parser.js`)**:
+  - Added `devcompass cve sync|status [--archive <path>]` ingesting CC BY 4.0 GitHub Advisory JSON/`.tar.gz` records into atomic SQLite snapshot generations with semver, PEP 440 PyPI, and Go interval matching — enabling fast offline CVE resolution and retiring legacy `npm audit` noise cleanly when synced.
+  - Added native Linux RPM SQLite (`rpmdb.sqlite`), binary RPM header blobs (`parseRpmHeaderBlob`), and RPM manifest inventory parsing in container scans (`pkg:rpm/...`), keeping legacy BerkeleyDB `Packages` images marked `incomplete: true`.
+- **Volume II Platform Commands (`monitor`, `protect`, `reachability --lang`, `policy`, `team`, `release`)**:
+  - `devcompass monitor <watch|check|list|unwatch>` (`src/features/monitor/index.js`, `~/.devcompass/monitor.db`) for baseline drift tracking, CISA KEV promotions, `--fail-on-drift`, and validated HTTPS webhooks.
+  - `devcompass protect <run|shim|history>` (`src/features/protect/index.js`, `~/.devcompass/install-audit.jsonl`) for guarded `npm`/`pnpm`/`yarn`/`bun` installs and `bash`/`zsh`/`powershell` shell shims.
+  - Cross-language source reachability (`src/features/reachability/cross-lang.analyzer.js`, `devcompass reachability --lang python|go`) with dynamic reflection fallback to `unknown`.
+  - Hierarchical org policy engine (`src/core/config/org-policy.js`, `devcompass policy check|explain`) enforcing non-overridable org → team → project floors and `approvedBy` / max-expiry waiver rules (`schema/config-v1.json`).
+  - Self-hosted team posture server (`src/features/team/index.js`, `~/.devcompass/team.db`, `devcompass team publish|list|summary|serve`) with localhost binding, timing-safe Bearer auth, payload bounds, and XSS-escaped HTML dashboard.
+  - Release Evidence Bundles (`src/features/release/index.js`, `devcompass release bundle|verify|replay`) sealing canonical SHA-256 + optional HMAC-SHA256 digests over scan, CycloneDX, SARIF, SPDX, and advisory snapshots with offline deterministic policy replay.
+- **Public API & Verification**:
+  - Exported `discoverRepository`, `buildScanPlan`, `runDoctor`, `runSetup`, `evaluateHierarchicalPolicy`, `watchProject`, `checkWatch`, `diffInventories`, `runProtectedInstall`, `createTeamServer`, `createEvidenceBundle`, `verifyEvidenceBundle`, `replayEvidenceBundle`, and `analyzeCrossLangReachability` in `src/index.js` + `types/index.d.ts`.
+  - Added automated README metric & Exit Codes table verification (`npm run docs:sync` / `docs:check` via `scripts/sync-docs-metrics.js` wired into `.github/workflows/ci.yml`), expanded unit tests (`step32`–`step36`), and upgraded `test/integration/aggressive-suite.js` with 20x parallel CLI SQLite concurrency checks.
+
+### Fixed & Hardened
+
+- Unified tri-state policy option resolution & MCP/API parity (`src/core/config/scan-options.js`), coverage gap reporting, conservative `--reachable-only` (`coverageComplete === true`), separated `verifyTargetedVulnerabilities` buckets (`fix/index.js`), multi-PM (`yarn.lock`, `pnpm-lock.yaml`, `bun.lock`) integrity + occurrence verification and mid-install rollback in `devcompass check`, MCP framing/timeout/concurrency/`allowedRoots` bounds, `BackupRestorer` allowlist & `cleanOldBackups` exclusion, non-fabricated uncached AI context (`healthScore: null`), `0700`/`0600` home/DB permissions + `--*-stdin` secret helpers (`read-secret.js`), stored DB key priority, and removal of deprecated `async-executor.js`.
+
 ## [6.0.2] - 2026-12-17
 
 ### Security & Reliability

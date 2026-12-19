@@ -7,8 +7,10 @@
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
-const { spawnSync } = require('child_process');
+const { spawn, spawnSync } = require('child_process');
 const assert = require('assert');
+const Database = require('better-sqlite3');
+const { version: PKG_VERSION } = require('../../package.json');
 
 const CLI_PATH = path.resolve(__dirname, '../../bin/devcompass.js');
 const TEST_HOME = path.join(os.tmpdir(), `devcompass-agg-home-${Date.now()}`);
@@ -253,8 +255,12 @@ async function main() {
     const parsed = JSON.parse(res.stdout);
     assert.strictEqual(parsed.version, '2.1.0');
     assert.strictEqual(parsed.$schema, 'https://json.schemastore.org/sarif-2.1.0.json');
-    assert(Array.isArray(parsed.runs));
-    assert(parsed.runs[0].tool.driver.name === 'DevCompass');
+    assert(Array.isArray(parsed.runs) && parsed.runs.length === 1);
+    const run = parsed.runs[0];
+    assert.strictEqual(run.tool.driver.name, 'DevCompass');
+    assert(typeof run.tool.driver.version === 'string');
+    assert(Array.isArray(run.tool.driver.rules));
+    assert(Array.isArray(run.results));
   });
 
   test('Format: CycloneDX 1.5 SBOM output conforms to CycloneDX schema and includes PURLs', () => {
@@ -264,8 +270,14 @@ async function main() {
     const parsed = JSON.parse(res.stdout);
     assert.strictEqual(parsed.bomFormat, 'CycloneDX');
     assert.strictEqual(parsed.specVersion, '1.5');
-    assert(Array.isArray(parsed.components));
+    assert(typeof parsed.serialNumber === 'string' && parsed.serialNumber.startsWith('urn:uuid:'));
+    assert(parsed.metadata && parsed.metadata.component && parsed.metadata.component.name);
+    assert(typeof parsed.metadata.timestamp === 'string');
+    assert(Array.isArray(parsed.dependencies));
+    assert(Array.isArray(parsed.components) && parsed.components.length > 0);
+    assert(parsed.components.every(c => c.name && c.type === 'library'));
     assert(parsed.components.some(c => String(c.purl).startsWith('pkg:npm/')));
+    if (parsed.vulnerabilities !== undefined) assert(Array.isArray(parsed.vulnerabilities));
   });
 
   test('Format: SPDX 2.3 SBOM output and --no-cache behave cleanly', () => {
@@ -275,6 +287,10 @@ async function main() {
     const spdx = JSON.parse(spdxRes.stdout);
     assert.strictEqual(spdx.spdxVersion, 'SPDX-2.3');
     assert.strictEqual(spdx.dataLicense, 'CC0-1.0');
+    assert.strictEqual(spdx.SPDXID, 'SPDXRef-DOCUMENT');
+    assert(spdx.creationInfo && typeof spdx.creationInfo.created === 'string');
+    assert(Array.isArray(spdx.packages) && spdx.packages.length > 0);
+    assert(Array.isArray(spdx.relationships) && spdx.relationships.length > 0);
     assert(spdx.packages.some(p => p.externalRefs?.[0]?.referenceLocator?.startsWith('pkg:npm/')));
   });
 
@@ -286,16 +302,25 @@ async function main() {
     assert.match(res.stdout, /\*\*Health score:\*\*/);
   });
 
-  test('Format: JSON output contains no console bleed on stdout', () => {
+  test('Format: JSON output validates against analysis-result-v1 schema with no console bleed', () => {
     const p1 = ensureSimpleProject(TEST_HOME);
     const res = runCLI(['analyze', '-p', p1, '--json', '--offline']);
     assert.strictEqual(res.code, 0);
-    let parsed;
-    assert.doesNotThrow(() => {
-      parsed = JSON.parse(res.stdout);
-    }, 'stdout should be strictly parseable JSON without log contamination');
-    assert.strictEqual(typeof parsed.healthScore, 'number');
+    const parsed = JSON.parse(res.stdout);
+    assert.strictEqual(parsed.schemaVersion, 1);
+    assert.strictEqual(parsed.version, PKG_VERSION);
+    assert(!Number.isNaN(Date.parse(parsed.timestamp)), 'timestamp must be valid ISO date-time');
+    assert(parsed.project && typeof parsed.project.name === 'string');
+    assert(typeof parsed.healthScore === 'number' && parsed.healthScore >= 0 && parsed.healthScore <= 10);
+    assert(parsed.summary && typeof parsed.summary.total === 'number');
     assert(Array.isArray(parsed.issues));
+    for (const issue of parsed.issues) {
+      assert(issue.id && issue.ruleId && issue.name && issue.type && issue.severity && issue.confidence);
+      assert(['security', 'license', 'quality', 'outdated', 'unused'].includes(issue.type));
+      assert(['CRITICAL', 'HIGH', 'MEDIUM', 'LOW'].includes(issue.severity));
+      assert(['high', 'medium', 'low'].includes(issue.confidence));
+    }
+    assert(parsed.metadata && typeof parsed.metadata === 'object');
   });
 
   // --- SUITE 4: Graph Engine, Cycles & Pathfinding ---
@@ -406,29 +431,56 @@ async function main() {
   // --- SUITE 6: High Concurrency & Parallel Execution Stress ---
   console.log('\n\x1b[34m[Suite 6] High Concurrency & Parallel Execution Stress\x1b[0m');
 
-  await runAsyncTest('Concurrency: 20 concurrent devcompass CLI invocations do not lock or corrupt SQLite DB', async () => {
+  await runAsyncTest('Concurrency: 20 genuinely parallel devcompass CLI processes do not lock or corrupt SQLite DB', async () => {
     const p1 = ensureSimpleProject(TEST_HOME);
+    const spawnEnv = { ...process.env, HOME: TEST_HOME, DEVCOMPASS_HOME: path.join(TEST_HOME, '.devcompass'), DEBUG: undefined };
     const tasks = Array.from({ length: 20 }, (_, i) => {
       return new Promise((resolve, reject) => {
-        const child = spawnSync(process.execPath, [CLI_PATH, 'analyze', '-p', p1, '--json', '--offline'], {
-          env: { ...process.env, HOME: TEST_HOME },
-          encoding: 'utf8',
-          timeout: 25000
+        const child = spawn(process.execPath, [CLI_PATH, 'analyze', '-p', p1, '--json', '--offline'], {
+          env: spawnEnv,
+          stdio: ['ignore', 'pipe', 'pipe']
         });
-        if (child.status !== 0) {
-          reject(new Error(`Process ${i} failed with exit code ${child.status}: ${child.stderr}`));
-        } else {
+        let stdout = '';
+        let stderr = '';
+        const timer = setTimeout(() => {
+          child.kill('SIGKILL');
+          reject(new Error(`Process ${i} timed out`));
+        }, 30000);
+        child.stdout.on('data', d => { stdout += d.toString('utf8'); });
+        child.stderr.on('data', d => { stderr += d.toString('utf8'); });
+        child.on('error', err => {
+          clearTimeout(timer);
+          reject(err);
+        });
+        child.on('close', code => {
+          clearTimeout(timer);
+          if (code !== 0) {
+            reject(new Error(`Process ${i} failed with exit code ${code}: ${stderr}`));
+            return;
+          }
           try {
-            JSON.parse(child.stdout);
-            resolve();
+            const doc = JSON.parse(stdout);
+            assert.strictEqual(doc.schemaVersion, 1);
+            resolve(doc);
           } catch (e) {
             reject(new Error(`Process ${i} output corrupt JSON: ${e.message}`));
           }
-        }
+        });
       });
     });
 
-    await Promise.all(tasks);
+    const docs = await Promise.all(tasks);
+    assert.strictEqual(docs.length, 20);
+    const historyDbPath = path.join(TEST_HOME, '.devcompass', 'history.db');
+    if (fs.existsSync(historyDbPath)) {
+      const db = new Database(historyDbPath, { readonly: true });
+      try {
+        const integrity = db.pragma('integrity_check', { simple: true });
+        assert.strictEqual(integrity, 'ok', `SQLite integrity_check failed: ${integrity}`);
+      } finally {
+        db.close();
+      }
+    }
   });
 
   test('Container: Dockerfile secret assignment is redacted and enforces --fail-on critical exit 1 in SARIF', () => {

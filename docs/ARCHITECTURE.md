@@ -12,21 +12,9 @@ bin/devcompass.js  →  src/cli/commands/*.cmd.js  →  src/features/<name>/  �
      (entry)              (commander wiring)          (business logic)        (engine)      (infra)
 ```
 
-- **`bin/devcompass.js`** — the executable. Registers one commander command per
-  file in `src/cli/commands/`, invokes async commands via
-  `program.parseAsync(process.argv)`, plus a special case: run with **no arguments**
-  and it skips commander entirely and calls
-  `require('../src/features/analyze').runAnalyze({ mode: 'default' })`
-  directly.
-- **`src/cli/commands/*.cmd.js`** — thin commander.js wiring only. Each file
-  exports `function registerXCommand(program) { ... }`. Feature modules are
-  `require`d *inside* the `.action()` handler (not at file top), so command
-  registration stays cheap even though there are 21 commands.
-- **`src/features/<name>/`** — one directory per feature (`analyze`, `container`, `ecosystems`, `preinstall`,
-  `reachability`, `unused`, `mcp`, `fix`, `cve`, `history`, `graph`, `ai`, `config`,
-  `backup`, `clean`, `security`, `quality`, `alerts`). This is where the actual logic lives. A `.cmd.js` file
-  only ever imports its feature's `index.js` (or `<name>.command.js`) — never
-  reaches into another feature's internals directly.
+- **`bin/devcompass.js`** — the executable. Registers 30 top-level commands across 29 files in `src/cli/commands/`, invokes async commands via `program.parseAsync(process.argv)`, plus a special case: run with **no arguments** (or `--verbose` alone) and it invokes `require('../src/features/analyze').runAnalyze({ mode: 'default', zeroConfig: true, comprehensive: true, _entrypoint: 'cli' })` using the shared `ScanPlan`.
+- **`src/cli/commands/*.cmd.js`** — thin commander.js wiring only. Each file exports `function registerXCommand(program) { ... }` (plus `scan.cmd.js` exporting `discover` and `scan`). Feature modules are `require`d *inside* the `.action()` handler (not at file top), keeping command registration cheap across all 30 commands.
+- **`src/features/<name>/`** — one directory per feature (`analyze`, `container`, `doctor`, `ecosystems`, `monitor`, `preinstall`, `protect`, `reachability`, `release`, `setup`, `team`, `unused`, `mcp`, `fix`, `cve`, `history`, `graph`, `ai`, `config`, `backup`, `clean`, `security`, `quality`, `alerts`). A `.cmd.js` file only ever imports its feature's `index.js` (or `<name>.command.js`) — never reaches into another feature's internals directly.
 - **`src/core/`** — the shared analysis engine: issue model, severity scoring,
   health score, ranking, risk classification. Feature-agnostic; features feed
   it data, it doesn't know about CLI commands.
@@ -45,7 +33,13 @@ bin/devcompass.js        CLI entrypoint, command registration, no-args→analyze
 src/cli/commands/*.cmd.js   commander definitions, one file per top-level command
 
 src/core/
-  config/project-config.js  project-level config loader (devcompass.config.json), ignore filters
+  config/
+    project-config.js      project-level config loader (devcompass.config.json), ignore filters
+    org-policy.js          non-overridable org -> team -> project policy floors & waiver validation
+    scan-options.js        tri-state CLI/SDK/MCP policy parity & required-check resolver
+  discovery/
+    index.js               read-only repository, lockfile conflict, framework, container & symlink discovery
+    scan-plan.js           unified ScanPlan builder shared by bare CLI, scan, analyze, SDK & MCP
   graph/
     index.js               dependency graph loader (package-lock.json v2/v3 + workspaces, delegates yarn/pnpm/bun)
     lockfiles.js           zero-dependency parsers for yarn.lock, pnpm-lock.yaml, bun.lock
@@ -66,12 +60,13 @@ src/core/
   utils/
     severity.js             severity level constants + comparison helpers
 
-src/index.js                public programmatic API entrypoint (exports analyze, analyzeUnusedCode, checkPackage, createMcpServer, why, etc.)
+src/index.js                public programmatic API entrypoint (exports analyze, discoverRepository, buildScanPlan, runDoctor, runSetup, evaluateHierarchicalPolicy, watchProject, checkWatch, runProtectedInstall, createTeamServer, createEvidenceBundle, verifyEvidenceBundle, replayEvidenceBundle, analyzeCrossLangReachability, etc.)
 types/index.d.ts            TypeScript declarations for the public API
 schema/                     JSON schemas: config-v1.json, analysis-result-v1.json
 
 src/shared/
   utils/            http-client (built-in fetch), logger, backup-manager/-restorer,
+                     devcompass-home (0700/0600 permissions), read-secret (--*-stdin/TTY),
                      encryption, output-manager, analysis-cache, ast-cache, file-cache,
                      rate-limiter, semver-validator, circuit-breaker, run-npm,
                      process-manager, constants, ...
@@ -82,11 +77,18 @@ src/features/<name>/
   *.database.js                  better-sqlite3 schema + queries (singleton), where applicable
   *-loader.js / *-saver.js / *.service.js   business logic on top of the DB
   collectors/ | renderers/       analyze-specific: data gathering vs. output formatting (console/json/sarif/markdown/cyclonedx/sbom/spdx)
-  mcp/                           stdio JSON-RPC 2.0 MCP server (`server.js`) and 9 tool/resource handlers (`tools.js`)
-  container/                     Dockerfile/Compose auditor (`dockerfile.scanner.js`), OS distro/APK/DPKG parser (`os-packages.parser.js`), streaming tar/OCI/rootfs inspector (`image.tar.js`), & OS CVE + BOM orchestrator (`index.js`)
+  mcp/                           stdio JSON-RPC 2.0 MCP server (`server.js`, bounded framing/concurrency/allowedRoots) and 9 tool/resource handlers (`tools.js`)
+  container/                     Dockerfile/Compose auditor (`dockerfile.scanner.js`), OS distro/APK/DPKG/RPM SQLite parser (`os-packages.parser.js`), streaming tar/OCI/rootfs inspector (`image.tar.js`), & OS CVE + BOM orchestrator (`index.js`)
+  cve/                           OSV/NVD/KEV/EPSS clients + Direct GitHub Advisory DB snapshot provider (`github-advisory.provider.js`, `snapshot-store.js`, `range-matcher.js`)
+  doctor/                        environment, parser, advisory & permission diagnostics (`index.js`)
   ecosystems/                    extensible multi-language registry (`registry.js`), zero-dep adapters (`adapters/{python,go,rust,java}.adapter.js`), & polyglot OSV + BOM/why orchestrator (`index.js`)
-  preinstall/                    pre-install package protection (`preinstall.checker.js`, `package-spec.js`, `index.js`)
-  reachability/                  AST source import graph & vulnerable-function call tracer (`source-graph.builder.js`, `vulnerable-symbols.js`, `reachability.analyzer.js`, `renderers.js`)
+  monitor/                       continuous drift & KEV monitoring DB + HTTPS webhooks (`index.js`)
+  preinstall/                    multi-PM full-tree pre-install vetting & rollback (`tree-resolver.js`, `preinstall.checker.js`, `package-spec.js`, `index.js`)
+  protect/                       guarded PM install wrapper & JSONL install ledger + shell shims (`index.js`)
+  reachability/                  JS/TS `oxc-parser` AST import/call graph (`source-graph.builder.js`, `reachability.analyzer.js`) + Python/Go cross-lang reachability (`cross-lang.analyzer.js`)
+  release/                       canonical SHA-256 + HMAC Release Evidence Bundles & deterministic replay (`index.js`)
+  setup/                         guided reversible setup adapters for Cursor/Claude/Codex/VS Code/CI (`index.js`)
+  team/                          self-hosted org posture SQLite store & localhost Bearer HTTP dashboard (`index.js`)
   unused/                        complete unused code scanner (`ast-code.scanner.js` oxc AST + `knip.runner.js` + `unused.analyzer.js` + `renderers.js`)
   migrations/ | utils/           fix-specific: registry.js/usage-scanner.js/ai-migrator.js
                                   (--migrate-syntax codemods), package-diff.js
@@ -220,12 +222,15 @@ better-sqlite3, four independent lazy-initialized single-file databases, all glo
 `.devcompass/` directory that `shared/utils/output-manager.js` manages for
 cache/backups/graphs/reports per analyzed project):
 
-| DB file | Feature | Purpose |
+| DB / Ledger file | Feature | Purpose |
 |---|---|---|
-| `~/.devcompass/history.db` | `features/history/history.database.js` | `snapshots` / `packages` / `dependencies` tables — every `analyze` run's results, for `history`/`compare`/`timeline` |
-| `~/.devcompass/cve.db` | `features/cve/database.js` | `vulnerability_cache` (per name+version+ecosystem, versioned/expiring) + `api_keys` |
+| `~/.devcompass/history.db` | `features/history/history.database.js` | `snapshots` / `packages` / `dependencies` tables — every `analyze`/`scan` run's results, for `history`/`compare`/`timeline` |
+| `~/.devcompass/cve.db` | `features/cve/database.js` & `snapshot-store.js` | `vulnerability_cache`, `api_keys`, and atomic GitHub Advisory DB snapshot generations (`cve sync`) |
 | `~/.devcompass/ai.db` | `features/ai/ai.database.js` | `llm_providers`, `ai_conversations`, `ai_usage` (monthly cost/token tracking) |
 | `~/.devcompass/config.db` | `features/config/config.database.js` | generic key/value store (`config` table), used by CLI settings and the GitHub token manager |
+| `~/.devcompass/monitor.db` | `features/monitor/index.js` | `watches` & `drift_events` tables — continuous drift & KEV promotion history |
+| `~/.devcompass/team.db` | `features/team/index.js` | `team_reports` table — self-hosted org posture snapshots & localhost server state |
+| `~/.devcompass/install-audit.jsonl` | `features/protect/index.js` | append-only guarded package install audit ledger (`0600`) |
 
 All are opened lazily in WAL mode on first query, respect `DEVCOMPASS_HOME`,
 support tuned pragmas (`history.database.js`: `synchronous=NORMAL`, `cache_size=10000`,
@@ -324,6 +329,7 @@ mode, which printed "not yet available" and has been removed along with
 ## Testing
 
 - `npm run lint` → runs `scripts/lint.js` (syntax checks via `node --check`, JSON validation, LF/no-BOM checks, and banned legacy-API guards).
+- `npm run docs:check` → runs `scripts/sync-docs-metrics.js --check` to ensure README JS/JSON/aggressive counts and Exit Codes match live repo state (`npm run docs:sync` updates them).
 - `npm test` → `node --test test/unit/*.test.js` (Node's built-in test runner). Flat
   directory, **not** mirrored 1:1 to `src/` — files are named for the
   behavior/regression under test (e.g. `cve-installed-version.test.js`,
@@ -332,7 +338,7 @@ mode, which printed "not yet available" and has been removed along with
   worth testing (a prior bug, an easy-to-miss edge case) — follow that
   convention for new tests.
 - `npm run test:coverage` → `c8` coverage verification with `--lines 85` threshold across `src/**` (excluding static `src/dashboard/**` assets).
-- `npm run test:aggressive` → offline fuzzing, policy/baseline gates, SARIF/SBOM format checks, cycle pathfinding, traversal guards, and 20x concurrent CLI stress suite.
+- `npm run test:aggressive` → offline fuzzing, policy/baseline gates, SARIF/CycloneDX/SPDX schema checks, container/polyglot gates, cycle pathfinding, traversal guards, and 20x parallel SQLite stress suite (`26` checks).
 - Manual/integration coverage lives in shell scripts under `test/integration/`
   (`test-all-commands.sh`, `test-production-scenarios.sh`,
   `test-complete-suite.sh`, etc.), run against fixture projects generated by
@@ -359,7 +365,7 @@ mode, which printed "not yet available" and has been removed along with
 4. Add `src/cli/commands/<name>.cmd.js`: `program.command(...)`, lazy-require
    the feature inside `.action()`, use the `parseIntOption` wrapper for any
    numeric flags.
-5. Register it in `bin/devcompass.js` alongside the other 20
+5. Register it in `bin/devcompass.js` alongside the other 28
    `require('../src/cli/commands/...')(program)` calls.
 6. Add a `test/unit/<behavior>.test.js` for the non-obvious logic, and update
    the README command reference + CHANGELOG for user-facing behavior (per the

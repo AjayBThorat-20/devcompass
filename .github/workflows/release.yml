@@ -52,17 +52,35 @@ jobs:
             const sha = process.env.COMMIT_SHA || process.env.GITHUB_SHA;
             const raw = execFileSync('gh', ['api', \`repos/\${repo}/commits/\${sha}/check-runs\`, '--paginate'], { encoding: 'utf8' });
             const runs = JSON.parse(raw).check_runs || [];
-            const ciRuns = runs.filter(r => r.name && (r.name.startsWith('test ') || r.name === 'version-guard' || r.name === 'integration-smoke'));
-            if (ciRuns.length === 0) {
-              console.error('::error::No completed CI check-runs found for commit ' + sha + '; wait for CI to pass before tagging.');
+            const requiredChecks = [
+              'version-guard',
+              'integration-smoke',
+              'test (ubuntu-latest, 20)',
+              'test (ubuntu-latest, 20.19.0)',
+              'test (ubuntu-latest, 22)',
+              'test (ubuntu-latest, 22.12.0)',
+              'test (ubuntu-latest, 24)',
+              'test (windows-latest, 22)',
+              'test (windows-latest, 24)',
+              'test (macos-latest, 24)'
+            ];
+            const byName = new Map();
+            for (const r of runs) {
+              if (r?.name) byName.set(r.name, r);
+            }
+            const missing = requiredChecks.filter(name => !byName.has(name));
+            if (missing.length > 0) {
+              console.error('::error::Missing required CI check-runs for ' + sha + ': ' + missing.join(', '));
               process.exit(1);
             }
-            const bad = ciRuns.filter(r => r.status !== 'completed' || (r.conclusion !== 'success' && r.conclusion !== 'skipped'));
+            const bad = requiredChecks
+              .map(name => byName.get(name))
+              .filter(r => r.status !== 'completed' || r.conclusion !== 'success');
             if (bad.length > 0) {
-              console.error('::error::CI checks not passing for ' + sha + ': ' + bad.map(b => b.name + '=' + b.status + '/' + b.conclusion).join(', '));
+              console.error('::error::Required CI checks not passing for ' + sha + ': ' + bad.map(b => b.name + '=' + b.status + '/' + b.conclusion).join(', '));
               process.exit(1);
             }
-            console.log('Verified ' + ciRuns.length + ' passing CI check-run(s) for ' + sha);
+            console.log('Verified all ' + requiredChecks.length + ' required CI check-runs passed for ' + sha);
           "
 
       - name: Run full lint, coverage, aggressive suite & pack check
@@ -71,6 +89,7 @@ jobs:
   publish:
     needs: verify
     runs-on: ubuntu-latest
+    environment: npm-release
     permissions:
       contents: write   # create the GitHub Release
       id-token: write   # npm trusted publishing (OIDC)

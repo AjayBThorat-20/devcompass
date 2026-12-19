@@ -1,6 +1,6 @@
 # 🧭 DevCompass
 
-Check packages BEFORE you install (`devcompass check`), audit Dockerfiles & container images (`devcompass container`), scan Python, Go, Rust & Java ecosystems (`devcompass polyglot`), prove which vulnerabilities your JS/TS source actually reaches (`devcompass reachability`), expose security tools to AI coding agents over MCP (`devcompass mcp`), and audit `npm`, `pnpm`, `yarn`, and `bun` trees for known vulnerabilities (OSV, npm audit, CISA KEV, EPSS), supply-chain risks, risky licenses, unused code, and outdated packages — with SARIF/CycloneDX+VEX/SPDX export, a GitHub Action CI gate, and verified auto-fix.
+Run zero-config scans (`devcompass` / `devcompass scan`), sync local CC BY 4.0 GitHub Advisory DB snapshots (`devcompass cve sync`), check packages BEFORE installing (`devcompass check` / `devcompass protect`), audit Dockerfiles & Linux RPM/APK/DPKG container images (`devcompass container`), scan Python, Go, Rust & Java ecosystems (`devcompass polyglot`), prove JS/TS + Python/Go CVE reachability (`devcompass reachability`), expose 9 hardened security tools to AI coding agents over MCP (`devcompass mcp` / `devcompass setup`), monitor baseline/KEV drift (`devcompass monitor`), enforce org policy floors (`devcompass policy`), host team posture dashboards (`devcompass team`), seal deterministic Release Evidence Bundles (`devcompass release`), and audit `npm`, `pnpm`, `yarn`, and `bun` trees — with SARIF/CycloneDX+VEX/SPDX export, a GitHub Action CI gate, and verified auto-fix.
 
 [![CI](https://github.com/AjayBThorat-20/devcompass/actions/workflows/ci.yml/badge.svg)](https://github.com/AjayBThorat-20/devcompass/actions/workflows/ci.yml)
 [![CodeQL](https://github.com/AjayBThorat-20/devcompass/actions/workflows/codeql.yml/badge.svg)](https://github.com/AjayBThorat-20/devcompass/actions/workflows/codeql.yml)
@@ -14,25 +14,35 @@ Check packages BEFORE you install (`devcompass check`), audit Dockerfiles & cont
 
 ## Requirements
 
-Node.js 20.19+ or 22.12+ (DevCompass `require()`s ESM-only dependencies such as `open` and `knip`, which need the built-in `require(esm)` support those versions added; Node 21 and 22.0–22.11 aren't supported). Whole-tree dependency graphs support `package-lock.json` (including npm workspaces), `pnpm-lock.yaml`, `yarn.lock` (v1 & Berry), and text `bun.lock` (see Limitations).
+Node.js `20.19+` or `22.12+` (DevCompass `require()`s ESM-only dependencies such as `open` and `knip`, which need the built-in `require(esm)` support those versions added; Node 21 and 22.0–22.11 aren't supported). Whole-tree dependency graphs support `package-lock.json` (including npm workspaces), `pnpm-lock.yaml`, `yarn.lock` (v1 & Berry), and text `bun.lock` (see Limitations).
+
+| OS | CI-Verified Node Versions | Notes |
+|---|---|---|
+| Linux (`ubuntu-latest`) | `20.19.0`, `20.x`, `22.12.0`, `22.x`, `24.x` | Full floor and LTS coverage |
+| Windows (`windows-latest`) | `22.x`, `24.x` | Node `20` excluded on Windows Server 2025 CI due to missing `better-sqlite3` v115 prebuild / VS18 `node-gyp` build toolchain |
+| macOS (`macos-latest`) | `24.x` | Gated on Node `24` in CI; Node `20`/`22` validated on Linux/Windows |
 
 ## Quick start
 
 ```bash
-npx devcompass analyze
+npx devcompass discover   # read-only discovery: ecosystems, containers, conflicts & ScanPlan
+npx devcompass scan       # zero-config comprehensive scan (or run bare `npx devcompass`)
+npx devcompass doctor     # read-only check of Node/PMs, native parsers, advisories & 0700/0600 storage
 ```
 
-Pin it for your team:
+Sync local advisories & pin for your team / MCP agents:
 
 ```bash
 npm install --save-dev devcompass
-npx devcompass analyze
+npx devcompass cve sync             # local CC BY 4.0 GitHub Advisory DB snapshot
+npx devcompass setup cursor --yes   # guided MCP config (cursor | claude | codex | vscode | ci)
 ```
 
-Screen packages BEFORE installing (slopsquatting, install hooks, KEV CVEs, typosquats, license gates):
+Screen packages BEFORE installing (multi-PM lockfile integrity, slopsquatting, install hooks, KEV CVEs, typosquats, license gates):
 
 ```bash
 npx devcompass check express lodash --install
+npx devcompass protect run npm install express
 ```
 
 ## Pre-install protection & MCP server
@@ -53,10 +63,11 @@ Run DevCompass as a zero-dependency **Model Context Protocol (MCP)** stdio serve
 
 ```bash
 devcompass mcp --print-config   # print ready-to-paste mcpServers JSON
-devcompass mcp                  # start stdio JSON-RPC 2.0 MCP server
+devcompass mcp --allowed-root /path/to/repo --timeout 60000 --max-concurrent 4
+devcompass setup cursor         # preview MCP/CI integration (add --yes to apply, --status to verify handshake)
 ```
 
-Exposes 9 tools (`devcompass_check_package`, `devcompass_analyze`, `devcompass_container`, `devcompass_polyglot`, `devcompass_unused_code`, `devcompass_reachability`, `devcompass_why`, `devcompass_fix_plan`, `devcompass_check_config`) and 2 schema resources (`devcompass://schema/analysis-result-v1`, `devcompass://schema/config-v1`) supporting MCP `2025-03-26` and `2024-11-05` with strict stdout framing.
+Exposes 9 tools (`devcompass_check_package`, `devcompass_analyze`, `devcompass_container`, `devcompass_polyglot`, `devcompass_unused_code`, `devcompass_reachability`, `devcompass_why`, `devcompass_fix_plan`, `devcompass_check_config`) and 2 schema resources (`devcompass://schema/analysis-result-v1`, `devcompass://schema/config-v1`) supporting MCP `2025-03-26` and `2024-11-05` with transport-isolated stdout, `8 KiB` header / `2 MiB` frame caps, canonical `allowedRoots` symlink containment, concurrency queue bounds, and strict `-32602` validation. `devcompass check` also verifies SRI integrity hashes & duplicate occurrences across `npm`, `pnpm`, `yarn`, and `bun` lockfiles with mid-install rollback recovery.
 
 ## Multi-language ecosystems (Python, Go, Rust, Java + Custom)
 
@@ -87,14 +98,16 @@ devcompass analyze --container --fail-on high     # include container & OS CVEs 
 Prove whether vulnerable packages and specific vulnerable functions are actually imported and called from live project entrypoints (and transitive `node_modules` hops / monorepo workspaces):
 
 ```bash
-devcompass reachability                         # map CVEs across source import & call graphs
+devcompass reachability                         # map CVEs across JS/TS source import & call graphs
 devcompass reach lodash --symbol template       # check if a specific package/function is invoked
+devcompass reach pyyaml --lang python --symbol load        # Python cross-lang reachability
+devcompass reach gopkg.in/yaml.v3 --lang go --symbol Unmarshal # Go cross-lang reachability
 devcompass reachability --fail-on-reachable --format sarif > reachability.sarif
-devcompass analyze --fail-on high --reachable-only   # gate CI only on reachable CVEs
+devcompass analyze --fail-on high --reachable-only   # gate CI only on reachable CVEs when coverageComplete
 devcompass why qs --reach                            # combine lockfile paths with source callers
 ```
 
-Classifies issues into `function-reachable`, `package-reachable`, `function-not-reached`, `not-imported`, or `unknown` using OSV `ecosystem_specific` metadata, curated rules (`data/vulnerable-symbols.json`), and `oxc-parser` call-graph tracing — feeding SARIF `codeFlows` and CycloneDX 1.5 VEX (`exploitable` vs `code_not_reachable`) automatically.
+Classifies JS/TS issues (`oxc-parser` + OSV `ecosystem_specific` + `data/vulnerable-symbols.json`) and Python/Go sources (`cross-lang.analyzer.js`, falling back to `unknown` on dynamic reflection) conservatively into `function-reachable`, `package-reachable`, `function-not-reached`, `not-imported`, or `unknown` — feeding SARIF `codeFlows` and CycloneDX 1.5 VEX (`exploitable` vs `code_not_reachable`) automatically.
 
 ## Complete unused code analysis
 
@@ -146,7 +159,7 @@ devcompass analyze --unused-code              # include dead files/exports/funct
     sarif_file: devcompass.sarif
 ```
 
-`--fail-on <critical|high|medium|low|kev>` exits 1 when a finding at or above that severity exists — the recommended way to gate CI, since it targets a specific kind of finding rather than an aggregate score. Add `--reachable-only` to ignore statically proven unreachable CVEs (`not-imported` / `function-not-reached`), `--fail-on-license <SPDX-ids>` (e.g. `GPL-3.0,AGPL-3.0`), `--fail-on-unknown-license`, or `--fail-on-invalid-license` to enforce strict license compliance, or `--baseline` (after `devcompass baseline save`) so an existing project can adopt a gate without fixing every pre-existing finding first. Gated runs (`--fail-on`, `--fail-on-license`, `--ci`) fail closed with exit code `2` whenever a security collector or lockfile graph is incomplete/skipped unless `--allow-incomplete` is passed. `--format <sarif|markdown|json|cyclonedx|sbom|spdx>` (or `--json`) provides CI-ready output for GitHub security alerts, PR summaries, or CycloneDX 1.5 (+ VEX) / SPDX 2.3 SBOM export; `--no-cache` bypasses `~/.devcompass/cache`; `--offline` runs local-only checks; `--ci --threshold <score>` (the older health-score gate) still works too. Or use the official [`action.yml`](action.yml): `uses: AjayBThorat-20/devcompass@v6.0.2` with `fail-on: high` (and `pr-comment: 'true'` for sticky PR comments).
+`--fail-on <critical|high|medium|low|kev>` exits 1 when a finding at or above that severity exists — the recommended way to gate CI, since it targets a specific kind of finding rather than an aggregate score. Add `--reachable-only` to ignore statically proven unreachable CVEs (`not-imported` / `function-not-reached`), `--fail-on-license <SPDX-ids>` (e.g. `GPL-3.0,AGPL-3.0`), `--fail-on-unknown-license`, or `--fail-on-invalid-license` to enforce strict license compliance, or `--baseline` (after `devcompass baseline save`) so an existing project can adopt a gate without fixing every pre-existing finding first. Gated runs (`--fail-on`, `--fail-on-license`, `--ci`) fail closed with exit code `2` whenever a security collector or lockfile graph is incomplete/skipped unless `--allow-incomplete` is passed. `--format <sarif|markdown|json|cyclonedx|sbom|spdx>` (or `--json`) provides CI-ready output for GitHub security alerts, PR summaries, or CycloneDX 1.5 (+ VEX) / SPDX 2.3 SBOM export; `--no-cache` bypasses `~/.devcompass/cache`; `--offline` runs local-only checks; `--ci --threshold <score>` (the older health-score gate) still works too. Or use the official [`action.yml`](action.yml): `uses: AjayBThorat-20/devcompass@v7.0.0` with `fail-on: high` (and `pr-comment: 'true'` for sticky PR comments).
 
 A project-level `devcompass.config.json` can set the same `failOn` policy, strict `policy` flags (`failOnUnknownLicense`, `failOnInvalidLicense`, `failOnIncomplete`, `allowIncomplete`, `reachableOnly`), incremental cache defaults (`cache: { incremental, ttlSeconds }`), an `ignore` list (each entry needs a `reason`), and per-check toggles — see the [docs](https://devcompass.ajaythorat.com) for the schema. For faster repeat CI/local scans, pass `devcompass analyze --incremental` (or `--cache-ttl <seconds>`) to reuse unchanged dependency/source collectors, diff lockfile changes cleanly, and hit the per-file `oxc-parser` AST cache (`--no-incremental` forces a full collector run).
 
@@ -166,25 +179,43 @@ devcompass backup list        # find the backup to restore if you need to roll b
 
 ## Other commands
 
+- `devcompass discover [path]` / `devcompass scan [path]` — inspect project ecosystems/conflicts/limitations read-only or run zero-config comprehensive scans (`--allow-root-scan` overrides `/` and `$HOME` safety guards)
+- `devcompass doctor [path]` — read-only checks for Node, PM tools, `oxc-parser`, advisory snapshots, and `0700`/`0600` local permissions (`--fix` opt-in, `--check-network`)
+- `devcompass setup <cursor|claude|codex|vscode|ci>` — preview/apply pinned MCP or GitHub Actions configs cleanly (`--yes`, `--status` live handshake, `--uninstall`)
+- `devcompass monitor <watch|check|list|unwatch>` — continuous inventory drift & KEV promotion tracking in `~/.devcompass/monitor.db` (`--fail-on-drift`, validated HTTPS `--webhook`)
+- `devcompass protect <run|shim|history>` — guarded `npm`/`pnpm`/`yarn`/`bun` install wrapper logging to `~/.devcompass/install-audit.jsonl` + opt-in `bash`/`zsh`/`powershell` shell shims
+- `devcompass policy <check|explain>` — evaluate non-overridable organization → team → project policy floors (`minFailOn`, `requiresStrict`, `bannedLicenses`, `approvedBy` waivers)
+- `devcompass team <publish|list|summary|serve>` — self-hosted org posture tracking in `~/.devcompass/team.db` (`0600`) + localhost HTTP dashboard/API with Bearer auth & XSS escaping
+- `devcompass release <bundle|verify|replay>` — create SHA-256 + optional HMAC-SHA256 evidence bundles (analysis, CycloneDX, SARIF, SPDX, advisory index) and replay policies offline deterministically
 - `devcompass baseline save` / `show` — snapshot today's findings so `analyze --baseline --fail-on high` only fails on new ones
-- `devcompass container [target]` — audit Dockerfiles, Compose YAML, OCI/Docker image tarballs, rootfs dirs & OS CVEs (`alias: docker`; also `analyze --container`, `--image`, `--container-tarball`)
+- `devcompass container [target]` — audit Dockerfiles, Compose YAML, OCI/Docker image tarballs, rootfs dirs & OS CVEs incl. `rpmdb.sqlite` (`alias: docker`; also `analyze --container`, `--image`, `--container-tarball`)
 - `devcompass polyglot [target]` — scan Python, Go, Rust, Java, and registered custom ecosystems (`aliases: lang, ecosystems`; also `analyze --polyglot`, `--langs`, or `analyze` in non-JS directories)
 - `devcompass why <package>` — show every path from the project root to an installed package across `npm`/`pnpm`/`yarn`/`bun` AND Python/Go/Rust/Java lockfiles (`--lang`, `--reach`)
-- `devcompass reachability [package]` — trace source import graphs and vulnerable-function call sites (`alias: reach`)
+- `devcompass reachability [package]` — trace JS/TS (`oxc-parser`) and Python/Go (`--lang python|go`) source imports and call sites (`alias: reach`)
 - `devcompass graph` — interactive dependency graph (5 layouts), `--open` to view in a browser
 - `devcompass snapshot` / `compare` / `history` / `timeline` — track the health score over time
-- `devcompass cve` — manage the optional NVD API key and CVE cache
-- `devcompass llm` — configure an AI provider
-- `devcompass config` — view/set configuration
-- `devcompass clean` — clear cached output
+- **`devcompass cve`**: sync CC BY 4.0 GitHub Advisory DB snapshots (`cve sync|status [--archive <path>]`), manage optional NVD API keys (`--api-key-stdin`), and manage CVE cache
+- **`devcompass llm`**: configure an AI provider (`--token-stdin` recommended)
+- **`devcompass config`**: explain validated `devcompass.config.json` & policy origins (`--explain`), view/set GitHub tokens (`--github-token-stdin` or `GITHUB_TOKEN`)
+- **`devcompass clean`**: clear cached output
+
+## Exit Codes
+
+| Exit Code | Meaning |
+| --- | --- |
+| `0` | Scan completed and passed all active thresholds / policy gates (or no policy active). |
+| `1` | Policy violation (`--fail-on`, `--fail-on-license`, `--fail-on-unknown-license`, `--fail-on-invalid-license`, `--fail-on-unused`, `--threshold`, pre-install block, or rollback). |
+| `2` | Scan or verification could not confirm completeness (offline skipped checks, unreachable registry/advisory service, unsupported lockfile/RPM BerkeleyDB database, or incomplete remediation rescan under strict mode). |
+| `3` | Invalid CLI usage, conflicting policy flags (`--fail-on-incomplete` + `--allow-incomplete`), invalid `devcompass.config.json`, or runtime provider error. |
 
 ## Limitations
 
 - Whole-tree OSV analysis, `devcompass why`, and `devcompass graph` support `package-lock.json` (v2/v3 including workspaces), `pnpm-lock.yaml`, `yarn.lock`, and text `bun.lock`. Monorepo workspaces (`package.json` `workspaces` and `pnpm-workspace.yaml`) aggregate member dependencies automatically. Binary `bun.lockb` and npm v1 lockfiles report `incomplete` and fall back to direct dependencies.
+- Container OS inventory supports Alpine APK, Debian/Ubuntu/Distroless DPKG, and RPM SQLite databases (`rpmdb.sqlite` / RPM manifests) natively; legacy BerkeleyDB `Packages` images flag `incomplete` unless exported with `rpmdb.sqlite` or a structured manifest.
 - `npm audit` (HIGH and CRITICAL findings) applies to npm projects only; automated `devcompass fix` supports `npm`, `pnpm`, `yarn`, and `bun`.
 - Unused-dependency and typosquat detection are heuristics (static-import analysis and name-similarity checks) — check before acting on them, especially before removing a package.
 - Package names and versions are sent to OSV, the npm registry and GitHub. Source code is never uploaded. AI features are optional and off by default.
-- API keys/tokens saved via `devcompass config`/`devcompass cve key` are stored locally, obfuscated, not strongly encrypted — prefer environment variables (`GITHUB_TOKEN`, `OPENAI_API_KEY`, etc.), especially in CI.
+- Local state (`~/.devcompass`) uses `0700` directory / `0600` file permissions where supported and salted `scrypt` + AES-256-GCM obfuscation, yet remains local to the host user — prefer environment variables (`GITHUB_TOKEN`, `OPENAI_API_KEY`, etc.) or `--*-stdin` flags in CI and shared environments.
 
 ## Programmatic API & TypeScript
 
@@ -193,11 +224,25 @@ DevCompass also exports its core engine with shipped declarations ([`types/index
 ```js
 const {
   analyze,
+  discoverRepository,
+  buildScanPlan,
+  runDoctor,
+  runSetup,
+  evaluateHierarchicalPolicy,
+  watchProject,
+  checkWatch,
+  diffInventories,
+  runProtectedInstall,
+  createTeamServer,
+  createEvidenceBundle,
+  verifyEvidenceBundle,
+  replayEvidenceBundle,
   analyzeContainer,
   analyzeEcosystems,
   whyEcosystem,
   registerEcosystemAdapter,
   analyzeReachability,
+  analyzeCrossLangReachability,
   buildSourceImportGraph,
   analyzeUnusedCode,
   checkPackage,
@@ -209,26 +254,31 @@ const {
   loadDependencyGraph
 } = require('devcompass');
 
+const plan = buildScanPlan('.', { zeroConfig: true });
 const gate = await checkPackage('express@^4.18.0', { offline: false });
 const poly = await analyzeEcosystems('.', { langs: 'python,rust', failOn: 'high' });
 const container = await analyzeContainer('.', { tarball: './image.tar.gz', failOn: 'critical' });
 const reach = await analyzeReachability('.', { targetPackage: 'lodash', symbols: ['template'], offline: true });
+const xreach = analyzeCrossLangReachability('./py-service', { lang: 'python', targets: [{ name: 'pyyaml', symbols: ['load'] }] });
 const unused = await analyzeUnusedCode('.', { ignoreTests: true });
 const result = await analyze({ projectPath: '.', offline: true });
 const policy = evaluatePolicy(result.issues, { failOn: 'high', reachableOnly: true });
+const bundle = await createEvidenceBundle('.', { failOn: 'high' });
+const replay = replayEvidenceBundle(bundle);
 ```
 
 ## Testing & Verification
 
 ```bash
-npm run lint             # zero-dependency syntax, JSON, LF, and safety checks (261 JS, 10 JSON)
-npm run test:coverage    # 477 unit tests via node:test + c8 (--lines 85 gate; 89.59% line coverage)
-npm run test:aggressive  # 26 fuzzing, policy-gate, container, polyglot, SARIF/SBOM, traversal, and concurrency checks
+npm run lint             # zero-dependency syntax, JSON, LF, and safety checks (288 JS, 10 JSON)
+npm run docs:check       # verify synced README metrics & Exit Codes table
+npm run test:coverage    # 495 unit tests via node:test + c8 (--lines 85 gate; 493 passing tests, 88.13% line coverage)
+npm run test:aggressive  # 26 fuzzing, policy-gate, container, polyglot, SARIF/SBOM, traversal, and 20x concurrency checks
 npm run benchmark        # reproducible 2,000-node JS, 400-pkg Py/Rs/Go, container tar, AST cache & incremental benchmarks
 ```
 
 Measured offline benchmark (`npm run benchmark -- --json`, Node `v24.23.0`, `linux-x64`, 2,000 nodes / 3,949 edges, 101 source files):
-`loadDependencyGraph`: 19.51 ms · `why` (100 queries): 11.79 ms · `evaluatePolicy` (2,000 SPDX checks): 2.16 ms · SARIF 2.1.0 (50 findings): 4.91 ms · CycloneDX 1.5 (2,000 nodes): 10.42 ms · SPDX 2.3 (2,000 nodes): 8.19 ms · SQLite CVE cache (`getMany` 2,000 pkgs): 0.32 ms · `buildSourceImportGraph` (101 files cold → warm): 60.2 ms → 2.07 ms · `analyze --incremental` (2,000 nodes cold → warm): 511.48 ms → 16.59 ms · `scanContainerConfigs`: 3.5 ms · `inspectImageTarball` (200 OS pkgs): 8.76 ms · `detect+parseEcosystems` (400 Py/Rs/Go): 5.66 ms.
+`loadDependencyGraph`: 21.39 ms · `why` (100 queries): 13.42 ms · `evaluatePolicy` (2,000 SPDX checks): 2.33 ms · SARIF 2.1.0 (50 findings): 4.85 ms · CycloneDX 1.5 (2,000 nodes): 7.39 ms · SPDX 2.3 (2,000 nodes): 7.66 ms · SQLite CVE cache (`getMany` 2,000 pkgs): 1.13 ms · `buildSourceImportGraph` (101 files cold → warm): 79.74 ms → 2.24 ms · `analyze --incremental` (2,000 nodes cold → warm): 548.09 ms → 21.06 ms · `scanContainerConfigs`: 3.9 ms · `inspectImageTarball` (200 OS pkgs): 9.84 ms · `detect+parseEcosystems` (400 Py/Rs/Go): 5.81 ms.
 
 ## Documentation
 

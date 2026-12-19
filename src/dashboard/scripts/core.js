@@ -11,7 +11,7 @@
   };
 
   function init() {
-    console.log('🚀 DevCompass Dashboard v6.0.2 initializing...');
+    console.log('🚀 DevCompass Dashboard v7.0.0 initializing...');
 
     if (typeof window.graphData === 'undefined' || !window.graphData) {
       console.error('No graph data available');
@@ -204,7 +204,7 @@
   }
 
   window.DevCompass = {
-    version: '6.0.2',
+    version: '7.0.0',
     get graphData() { return window.graphData; },
     get clusters() { return window.clusters; },
     get currentLayout() { return window.currentLayout; },

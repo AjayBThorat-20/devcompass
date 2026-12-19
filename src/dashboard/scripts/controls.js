@@ -196,7 +196,7 @@ function exportJSON() {
   }
 
   const exportData = {
-    version: '6.0.2',
+    version: '7.0.0',
     timestamp: new Date().toISOString(),
     nodes: window.graphData.nodes,
     links: window.graphData.links,
