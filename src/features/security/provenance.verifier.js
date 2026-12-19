@@ -621,12 +621,22 @@ function verifyAttestationBundle(bundleResponse, options = {}) {
     && !incomplete
     && status === 'verified'
   );
-  const verified = resolvedTrustMaterial ? complete : (status === 'verified');
+  const signatureVerified = Boolean(
+    signatureValid
+    && matchedSubject
+    && digestMatched
+    && !repoMismatch
+    && !incomplete
+  );
+  // Machine-readable `verified` NEVER claims true unless the full trust chain
+  // (Fulcio root + CT + Rekor + signer identity + digest) succeeded.
+  const verified = complete;
 
   return {
     present: true,
     verified,
     complete,
+    signatureVerified,
     signatureValid,
     chainTrusted,
     identityMatched,

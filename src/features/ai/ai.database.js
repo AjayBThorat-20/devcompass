@@ -3,7 +3,7 @@
 const Database = require('better-sqlite3');
 const path = require('path');
 const fs = require('fs');
-const { getDevCompassHome } = require('../../shared/utils/devcompass-home');
+const { getDevCompassHome, ensureSecureDir, secureFilePermissions } = require('../../shared/utils/devcompass-home');
 const processManager = require('../../shared/utils/process-manager');
 
 const ALLOWED_UPDATE_FIELDS = new Set(['api_key', 'model', 'base_url', 'is_active', 'max_tokens', 'temperature']);
@@ -15,9 +15,10 @@ class AIDatabase {
 
   get db() {
     if (!this._db) {
-      const dbDir = getDevCompassHome();
-      if (!fs.existsSync(dbDir)) fs.mkdirSync(dbDir, { recursive: true });
-      this._db = new Database(path.join(dbDir, 'ai.db'));
+      const dbDir = ensureSecureDir(getDevCompassHome());
+      const dbPath = path.join(dbDir, 'ai.db');
+      this._db = new Database(dbPath);
+      secureFilePermissions(dbPath, 0o600);
       this._db.pragma('journal_mode = WAL');
       this.initSchema();
     }

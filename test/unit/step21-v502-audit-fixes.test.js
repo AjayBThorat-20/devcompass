@@ -208,7 +208,7 @@ describe('Step 21: Third audit fixes (verification, advisories, strict licenses,
         verify: true,
         verifyVulnerabilities: true,
         analyzeOverride: async () => (++call === 1
-          ? { healthScore: 3.9, issues, metadata: { scanIncomplete: { cve: false } } }
+          ? { healthScore: 3.9, issues, metadata: { collectorStatus: { cve: { status: 'complete' } }, scanIncomplete: { cve: false } } }
           : {
             healthScore: 4.5,
             issues: [{
@@ -220,7 +220,7 @@ describe('Step 21: Third audit fixes (verification, advisories, strict licenses,
               severity: 'HIGH',
               advisoryIds: ['GHSA-1111']
             }],
-            metadata: { scanIncomplete: { cve: false } }
+            metadata: { collectorStatus: { cve: { status: 'complete' } }, scanIncomplete: { cve: false } }
           }),
         executorOverride: {
           results: {

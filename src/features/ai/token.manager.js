@@ -1,7 +1,7 @@
 // src/features/ai/token.manager.js
 
 const aiDatabase = require('./ai.database');
-const { encrypt, decrypt, maskToken } = require('../../shared/utils/encryption');
+const { encrypt, decrypt, decryptWithStatus, maskToken } = require('../../shared/utils/encryption');
 
 const OpenAIProvider = require('./providers/openai.provider');
 const AnthropicProvider = require('./providers/anthropic.provider');
@@ -87,7 +87,21 @@ class TokenManager {
     instance.id = providerConfig.id;
     instance.provider = providerConfig.provider;
     instance.config = providerConfig;
-    instance._getDecryptedKey = () => process.env[ENV_API_KEYS[config.provider]] || decrypt(config.api_key);
+    instance._getDecryptedKey = () => {
+      if (config.api_key) {
+        const res = decryptWithStatus(config.api_key);
+        if (res.plaintext) {
+          if (res.usedLegacyKey && config.provider) {
+            try {
+              const upgraded = encrypt(res.plaintext);
+              if (upgraded) aiDatabase.updateProvider(config.provider, { api_key: upgraded });
+            } catch { /* best-effort re-encryption */ }
+          }
+          return res.plaintext;
+        }
+      }
+      return process.env[ENV_API_KEYS[config.provider]] || null;
+    };
 
     return instance;
   }

@@ -3,7 +3,7 @@
 const Database = require('better-sqlite3');
 const path = require('path');
 const fs = require('fs');
-const { getDevCompassHome } = require('../../shared/utils/devcompass-home');
+const { getDevCompassHome, ensureSecureDir, secureFilePermissions } = require('../../shared/utils/devcompass-home');
 const processManager = require('../../shared/utils/process-manager');
 
 const CACHE_VERSION = 5;
@@ -11,11 +11,11 @@ let _db = null;
 
 function getDb() {
   if (_db) return _db;
-  const dbDir = getDevCompassHome();
+  const dbDir = ensureSecureDir(getDevCompassHome());
   const dbPath = path.join(dbDir, 'cve.db');
-  if (!fs.existsSync(dbDir)) fs.mkdirSync(dbDir, { recursive: true });
 
   _db = new Database(dbPath);
+  secureFilePermissions(dbPath, 0o600);
   _db.pragma('journal_mode = WAL');
 
   _db.exec(`

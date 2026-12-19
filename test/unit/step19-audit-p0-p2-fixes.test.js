@@ -115,7 +115,8 @@ describe('Step 19: source-code audit P0/P1/P2 & CI fixes', () => {
         verify: true,
         analyzeOverride: async () => ({
           healthScore: 5.0,
-          issues: [{ id: 'vuln:minimist@1.2.5:GHSA-1', ruleId: 'vuln', type: 'security', name: 'minimist', version: '1.2.5', severity: 'HIGH', confidence: 'high', safeFix: true, fix: 'Update to 1.2.8' }]
+          issues: [{ id: 'vuln:minimist@1.2.5:GHSA-1', ruleId: 'vuln', type: 'security', name: 'minimist', version: '1.2.5', severity: 'HIGH', confidence: 'high', safeFix: true, fix: 'Update to 1.2.8' }],
+          metadata: { collectorStatus: { cve: { status: 'complete' } }, scanIncomplete: { cve: false } }
         }),
         executorOverride: {
           results: { successful: [], failed: [{ success: false, action: 'update', package: 'minimist', error: 'EACCES' }], skipped: [] },
@@ -132,13 +133,17 @@ describe('Step 19: source-code audit P0/P1/P2 & CI fixes', () => {
       assert.equal(process.exitCode, 1);
 
       process.exitCode = origExitCode;
+      let callNoVerify = 0;
       const noVerifyRes = await runFix({
         projectPath: dir,
         skipConfirm: true,
         verify: false,
         analyzeOverride: async () => ({
-          healthScore: 5.0,
-          issues: [{ id: 'vuln:minimist@1.2.5:GHSA-1', ruleId: 'vuln', type: 'security', name: 'minimist', version: '1.2.5', severity: 'HIGH', confidence: 'high', safeFix: true, fix: 'Update to 1.2.8' }]
+          healthScore: ++callNoVerify === 1 ? 5.0 : 10.0,
+          issues: callNoVerify === 1
+            ? [{ id: 'vuln:minimist@1.2.5:GHSA-1', ruleId: 'vuln', type: 'security', name: 'minimist', version: '1.2.5', severity: 'HIGH', confidence: 'high', safeFix: true, fix: 'Update to 1.2.8' }]
+            : [],
+          metadata: { collectorStatus: { cve: { status: 'complete' } }, scanIncomplete: { cve: false } }
         }),
         executorOverride: {
           results: { successful: [{ success: true, action: 'update', package: 'minimist' }], failed: [], skipped: [] },

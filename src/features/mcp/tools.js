@@ -74,6 +74,7 @@ const TOOL_DEFINITIONS = [
         failOnUnknownLicense: { type: 'boolean' },
         failOnInvalidLicense: { type: 'boolean' },
         failOnIncomplete: { type: 'boolean' },
+        allowIncomplete: { type: 'boolean' },
         baseline: { type: 'boolean' }
       }
     }
@@ -223,37 +224,124 @@ const RESOURCE_DEFINITIONS = [
   }
 ];
 
-let silenceDepth = 0;
-let savedConsole = null;
-let savedStdoutWrite = null;
-
-async function withSuppressedStdout(fn) {
-  if (silenceDepth === 0) {
-    savedConsole = { log: console.log, info: console.info, warn: console.warn };
-    savedStdoutWrite = process.stdout.write;
-    console.log = () => {};
-    console.info = () => {};
-    console.warn = () => {};
-    process.stdout.write = (chunk, encoding, cb) => {
-      if (typeof encoding === 'function') encoding();
-      else if (typeof cb === 'function') cb();
-      return true;
-    };
+function canonicalizeForContainment(targetPath) {
+  const abs = path.resolve(targetPath);
+  if (fs.existsSync(abs)) {
+    return fs.realpathSync(abs);
   }
-  silenceDepth++;
-  try {
-    return await fn();
-  } finally {
-    silenceDepth--;
-    if (silenceDepth === 0) {
-      console.log = savedConsole.log;
-      console.info = savedConsole.info;
-      console.warn = savedConsole.warn;
-      process.stdout.write = savedStdoutWrite;
-      savedConsole = null;
-      savedStdoutWrite = null;
+  const missingParts = [];
+  let cursor = abs;
+  while (cursor && !fs.existsSync(cursor)) {
+    const parent = path.dirname(cursor);
+    if (parent === cursor) break;
+    missingParts.unshift(path.basename(cursor));
+    cursor = parent;
+  }
+  const baseReal = fs.existsSync(cursor) ? fs.realpathSync(cursor) : path.resolve(cursor || '/');
+  return path.join(baseReal, ...missingParts);
+}
+
+function isWithinRoots(targetPath, roots) {
+  if (!Array.isArray(roots) || roots.length === 0) return true;
+  const realTarget = canonicalizeForContainment(targetPath);
+  return roots.some((root) => {
+    const realRoot = canonicalizeForContainment(root);
+    return realTarget === realRoot || realTarget.startsWith(realRoot + path.sep);
+  });
+}
+
+function resolveAllowedPath(rawPath, allowedRoots, label = 'projectPath', fallbackDir = null) {
+  const candidate = rawPath ? path.resolve(String(rawPath)) : path.resolve(fallbackDir || allowedRoots?.[0] || process.cwd());
+  if (Array.isArray(allowedRoots) && allowedRoots.length > 0 && !isWithinRoots(candidate, allowedRoots)) {
+    const err = new Error(`Invalid argument "${label}": path "${candidate}" resolves outside allowed MCP workspace roots`);
+    err.code = -32602;
+    throw err;
+  }
+  return candidate;
+}
+
+function matchesSchemaType(value, propSchema) {
+  if (!propSchema) return true;
+  if (Array.isArray(propSchema.oneOf)) {
+    return propSchema.oneOf.some(branch => matchesSchemaType(value, branch));
+  }
+  if (propSchema.type === 'string') return typeof value === 'string';
+  if (propSchema.type === 'boolean') return typeof value === 'boolean';
+  if (propSchema.type === 'integer') {
+    if (!Number.isInteger(value)) return false;
+    if (propSchema.minimum !== undefined && value < propSchema.minimum) return false;
+    if (propSchema.maximum !== undefined && value > propSchema.maximum) return false;
+    return true;
+  }
+  if (propSchema.type === 'number') {
+    if (typeof value !== 'number' || !Number.isFinite(value)) return false;
+    if (propSchema.minimum !== undefined && value < propSchema.minimum) return false;
+    if (propSchema.maximum !== undefined && value > propSchema.maximum) return false;
+    return true;
+  }
+  if (propSchema.type === 'array') {
+    if (!Array.isArray(value)) return false;
+    if (propSchema.minItems !== undefined && value.length < propSchema.minItems) return false;
+    if (propSchema.items) {
+      return value.every(item => matchesSchemaType(item, propSchema.items));
+    }
+    return true;
+  }
+  if (propSchema.type === 'object') {
+    return value !== null && typeof value === 'object' && !Array.isArray(value);
+  }
+  return true;
+}
+
+function validateToolArgs(name, args) {
+  const toolDef = TOOL_DEFINITIONS.find(t => t.name === name);
+  if (!toolDef) {
+    const err = new Error(`Unknown tool: ${name}`);
+    err.code = -32602;
+    throw err;
+  }
+  if (args === null || typeof args !== 'object' || Array.isArray(args)) {
+    const err = new Error(`Invalid arguments for ${name}: expected JSON object`);
+    err.code = -32602;
+    throw err;
+  }
+  const schema = toolDef.inputSchema || {};
+  const properties = schema.properties || {};
+  const required = schema.required || [];
+
+  for (const reqKey of required) {
+    if (args[reqKey] === undefined || args[reqKey] === null) {
+      const err = new Error(`Missing required argument "${reqKey}" for ${name}`);
+      err.code = -32602;
+      throw err;
     }
   }
+
+  for (const [key, val] of Object.entries(args)) {
+    if (val === undefined) continue;
+    const propSchema = properties[key];
+    if (!propSchema) {
+      const err = new Error(`Unknown argument "${key}" for ${name}`);
+      err.code = -32602;
+      throw err;
+    }
+    if (!matchesSchemaType(val, propSchema)) {
+      const err = new Error(`Invalid type or constraint for argument "${key}" in ${name}`);
+      err.code = -32602;
+      throw err;
+    }
+    if (Array.isArray(propSchema.enum) && !propSchema.enum.includes(val)) {
+      const err = new Error(`Invalid value "${val}" for argument "${key}" in ${name} (expected: ${propSchema.enum.join(', ')})`);
+      err.code = -32602;
+      throw err;
+    }
+  }
+}
+
+// Legacy helper retained as a concurrency-safe pass-through: stdio JSON-RPC isolation
+// is owned at the transport layer in createMcpServer() without global monkeypatching races.
+async function withSuppressedStdout(fn) {
+  return await fn();
 }
 
 function summarizeCheckText(report) {
@@ -278,8 +366,16 @@ function summarizeAnalyzeText(res) {
   ].join('\n');
 }
 
-async function handleToolCall(name, args = {}) {
-  const projectPath = args.projectPath ? path.resolve(args.projectPath) : process.cwd();
+async function handleToolCall(name, args = {}, context = {}) {
+  validateToolArgs(name, args);
+  const envRoots = process.env.DEVCOMPASS_MCP_ALLOWED_ROOTS
+    ? process.env.DEVCOMPASS_MCP_ALLOWED_ROOTS.split(path.delimiter).map(p => p.trim()).filter(Boolean)
+    : null;
+  const allowedRoots = Array.isArray(context.allowedRoots) && context.allowedRoots.length > 0
+    ? context.allowedRoots
+    : envRoots;
+  const projectPath = resolveAllowedPath(args.projectPath, allowedRoots, 'projectPath', allowedRoots?.[0] || process.cwd());
+  const nestedAllowedRoots = allowedRoots || [projectPath];
 
   if (name === 'devcompass_check_package') {
     if (!Array.isArray(args.packages) || args.packages.length === 0) {
@@ -319,7 +415,7 @@ async function handleToolCall(name, args = {}) {
       includeUnusedCode: !!args.includeUnusedCode,
       includeContainer: Boolean(args.includeContainer || args.containerImage || args.containerTarball),
       containerImage: args.containerImage || null,
-      containerTarball: args.containerTarball || null,
+      containerTarball: args.containerTarball ? resolveAllowedPath(path.resolve(projectPath, args.containerTarball), nestedAllowedRoots, 'containerTarball', projectPath) : null,
       includePolyglot: Boolean(args.includePolyglot || args.polyglotLangs),
       polyglotLangs: args.polyglotLangs || null,
       includeReachability: args.includeReachability !== false,
@@ -328,8 +424,10 @@ async function handleToolCall(name, args = {}) {
       failOnLicenses: Array.isArray(args.failOnLicenses) ? args.failOnLicenses : null,
       failOnUnknownLicense: typeof args.failOnUnknownLicense === 'boolean' ? args.failOnUnknownLicense : null,
       failOnInvalidLicense: typeof args.failOnInvalidLicense === 'boolean' ? args.failOnInvalidLicense : null,
-      failOnIncomplete: !!args.failOnIncomplete,
-      baseline: !!args.baseline
+      failOnIncomplete: typeof args.failOnIncomplete === 'boolean' ? args.failOnIncomplete : null,
+      allowIncomplete: typeof args.allowIncomplete === 'boolean' ? args.allowIncomplete : null,
+      baseline: !!args.baseline,
+      _entrypoint: 'mcp'
     });
     return {
       content: [{ type: 'text', text: `${summarizeAnalyzeText(res)}\n\n${JSON.stringify(res, null, 2)}` }],
@@ -410,8 +508,8 @@ async function handleToolCall(name, args = {}) {
 
   if (name === 'devcompass_container') {
     const report = await analyzeContainer(projectPath, {
-      dockerfile: args.dockerfile || null,
-      tarball: args.tarball || null,
+      dockerfile: args.dockerfile ? resolveAllowedPath(path.resolve(projectPath, args.dockerfile), nestedAllowedRoots, 'dockerfile', projectPath) : null,
+      tarball: args.tarball ? resolveAllowedPath(path.resolve(projectPath, args.tarball), nestedAllowedRoots, 'tarball', projectPath) : null,
       image: args.image || null,
       offline: Boolean(args.offline),
       useCache: !args.noCache,
@@ -457,7 +555,8 @@ async function handleToolCall(name, args = {}) {
       saveHistory: false,
       offline: !!args.offline
     });
-    const pkg = JSON.parse(fs.readFileSync(path.join(projectPath, 'package.json'), 'utf8'));
+    const pkgPath = path.join(projectPath, 'package.json');
+    const pkg = fs.existsSync(pkgPath) ? JSON.parse(fs.readFileSync(pkgPath, 'utf8')) : {};
     const directDependencies = new Set(Object.keys({ ...pkg.dependencies, ...pkg.devDependencies, ...pkg.optionalDependencies }));
     let directPackageIds = null;
     const graph = await loadDependencyGraph(projectPath).catch(() => null);
@@ -493,9 +592,8 @@ async function handleToolCall(name, args = {}) {
   throw err;
 }
 
-async function callTool(name, args = {}, { suppressStdout = true } = {}) {
-  if (!suppressStdout) return handleToolCall(name, args);
-  return withSuppressedStdout(() => handleToolCall(name, args));
+async function callTool(name, args = {}, options = {}) {
+  return handleToolCall(name, args, options || {});
 }
 
 function readResource(uri) {

@@ -117,8 +117,8 @@ describe('Step 20: Section 5 remediation, TypeScript AST, SPDX edges, benchmark 
         verify: true,
         verifyVulnerabilities: true,
         analyzeOverride: async () => (++call1 === 1
-          ? { healthScore: 5.0, issues: [vulnIssue], metadata: { scanIncomplete: { cve: false } } }
-          : { healthScore: 5.5, issues: [vulnIssue], metadata: { scanIncomplete: { cve: false } } }),
+          ? { healthScore: 5.0, issues: [vulnIssue], metadata: { collectorStatus: { cve: { status: 'complete' } }, scanIncomplete: { cve: false } } }
+          : { healthScore: 5.5, issues: [vulnIssue], metadata: { collectorStatus: { cve: { status: 'complete' } }, scanIncomplete: { cve: false } } }),
         executorOverride: makeExecutor(),
         verifyRunner: async () => ({ passed: true, code: 0 }),
         rollbackInstallRunner: async () => { rollbackInstalled = true; }
@@ -140,8 +140,8 @@ describe('Step 20: Section 5 remediation, TypeScript AST, SPDX edges, benchmark 
         verify: true,
         verifyVulnerabilities: true,
         analyzeOverride: async () => (++call2 === 1
-          ? { healthScore: 5.0, issues: [vulnIssue], metadata: { scanIncomplete: { cve: false } } }
-          : { healthScore: 10.0, issues: [], metadata: { scanIncomplete: { cve: false } } }),
+          ? { healthScore: 5.0, issues: [vulnIssue], metadata: { collectorStatus: { cve: { status: 'complete' } }, scanIncomplete: { cve: false } } }
+          : { healthScore: 10.0, issues: [], metadata: { collectorStatus: { cve: { status: 'complete' } }, scanIncomplete: { cve: false } } }),
         executorOverride: makeExecutor(),
         verifyRunner: async () => ({ passed: true, code: 0 })
       }));

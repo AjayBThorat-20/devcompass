@@ -113,8 +113,13 @@ async function restoreBackup(backupRestorer, projectPath, options) {
 
   console.log(chalk.bold('\nStep 1: Creating backup of current state...\n'));
   const backupManager = new BackupManager(projectPath);
-  const currentBackupPath = await backupManager.createBackup('Before restore');
-  if (currentBackupPath) console.log(chalk.green(`✓ Current state backed up: ${path.basename(currentBackupPath)}\n`));
+  const currentBackupPath = await backupManager.createBackup('Before restore', { excludeName: backupName });
+  if (!currentBackupPath) {
+    console.error(chalk.red('\n❌ Aborting restore: failed to create pre-restore safety backup of current state.\n'));
+    process.exitCode = 1;
+    return;
+  }
+  console.log(chalk.green(`✓ Current state backed up: ${path.basename(currentBackupPath)}\n`));
 
   console.log(chalk.bold('Step 2: Restoring from backup...\n'));
   const result = await backupRestorer.restore(backupName);

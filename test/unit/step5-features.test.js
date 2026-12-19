@@ -357,10 +357,17 @@ test('runFix --verify rolls back package.json and lockfile when test verificatio
   const origExitCode = process.exitCode;
 
   try {
-    const fakeAnalyze = async () => ({
-      healthScore: 6.5,
-      issues: [{ id: 'vuln:minimist@1.2.5:GHSA-x', ruleId: 'vuln', type: 'security', name: 'minimist', version: '1.2.5', severity: 'HIGH', confidence: 'high', safeFix: true, fix: 'Update minimist to 1.2.8' }]
-    });
+    const fakeAnalyze = async () => {
+      const currentPkg = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'));
+      const issues = currentPkg.dependencies?.minimist === '1.2.5'
+        ? [{ id: 'vuln:minimist@1.2.5:GHSA-x', ruleId: 'vuln', type: 'security', name: 'minimist', version: '1.2.5', severity: 'HIGH', confidence: 'high', safeFix: true, fix: 'Update minimist to 1.2.8' }]
+        : [];
+      return {
+        healthScore: issues.length > 0 ? 6.5 : 10,
+        issues,
+        metadata: { collectorStatus: { cve: { status: 'complete' } }, scanIncomplete: { cve: false } }
+      };
+    };
     const fakeExecutor = {
       results: { successful: [], failed: [], skipped: [] },
       async executeActions(actions) {

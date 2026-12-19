@@ -3,7 +3,7 @@
 const Database = require('better-sqlite3');
 const path = require('path');
 const fs = require('fs');
-const { getDevCompassHome } = require('../../shared/utils/devcompass-home');
+const { getDevCompassHome, ensureSecureDir, secureFilePermissions } = require('../../shared/utils/devcompass-home');
 const logger = require('../../shared/utils/logger').default;
 const processManager = require('../../shared/utils/process-manager');
 
@@ -14,11 +14,11 @@ class HistoryDatabase {
 
   connect() {
     if (this.db) return this.db;
-    const dbDir = getDevCompassHome();
-    if (!fs.existsSync(dbDir)) fs.mkdirSync(dbDir, { recursive: true });
+    const dbDir = ensureSecureDir(getDevCompassHome());
     this.dbPath = path.join(dbDir, 'history.db');
     try {
       this.db = new Database(this.dbPath, { verbose: process.env.DEBUG ? (msg) => logger.debug(msg) : null });
+      secureFilePermissions(this.dbPath, 0o600);
       this.initialize();
       this.optimizeDatabase();
       return this.db;

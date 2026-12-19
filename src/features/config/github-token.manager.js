@@ -46,7 +46,16 @@ class GitHubTokenManager {
       const row = db.prepare('SELECT value, encrypted FROM config WHERE key = ?').get('github_token');
       if (!row) return null;
       if (row.encrypted === 1) {
-        try { return encryption.decrypt(row.value); } catch (error) { logger.debug('Failed to decrypt GitHub token:', error.message); return null; }
+        try {
+          const res = encryption.decryptWithStatus(row.value);
+          if (res.plaintext && res.usedLegacyKey) {
+            try { this.saveToken(res.plaintext); } catch { /* best-effort re-encryption */ }
+          }
+          return res.plaintext;
+        } catch (error) {
+          logger.debug('Failed to decrypt GitHub token:', error.message);
+          return null;
+        }
       }
       return row.value;
     } catch (error) {

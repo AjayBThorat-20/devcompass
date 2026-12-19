@@ -14,17 +14,19 @@ function getSystemPrompt(type = 'qa') { return SYSTEM_PROMPTS[type] || SYSTEM_PR
 
 function buildAnalysisContext(context, question) {
   const analysis = context.analysis || {};
+  const hasAnalysis = analysis.hasAnalysis !== false && Number.isFinite(analysis.healthScore);
   return `
 You are DevCompass AI.
 
 IMPORTANT:
 - ONLY discuss findings explicitly listed below
 - DO NOT invent packages
-- DO NOT speculate
+- DO NOT speculate${!hasAnalysis ? '\n- No recent analysis cache exists; tell the user to run `devcompass analyze` first and do not claim the project is healthy or issue-free' : ''}
 
 PROJECT: ${context.project?.name || 'unknown'} v${context.project?.version || 'unknown'}
-Health Score: ${analysis.healthScore ?? 0}/10
-Total Issues: ${analysis.totalIssues || 0}
+Analysis Status: ${hasAnalysis ? `Cached scan (${analysis.analyzedAt || 'timestamp unavailable'})` : 'No cached analysis available'}
+Health Score: ${hasAnalysis ? `${analysis.healthScore}/10` : 'Unavailable (no scan run yet)'}
+Total Issues: ${hasAnalysis ? (analysis.totalIssues ?? 0) : 'Unknown'}
 
 OUTDATED:
 ${(analysis.outdatedPackages || []).slice(0, MAX_ISSUES_PER_CATEGORY).map(pkg => `- ${pkg.name}: ${pkg.current} → ${pkg.latest}`).join('\n') || 'None'}

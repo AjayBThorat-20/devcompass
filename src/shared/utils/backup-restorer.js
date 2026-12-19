@@ -3,6 +3,16 @@
 const fs = require('fs');
 const path = require('path');
 
+const ALLOWED_RESTORE_FILES = new Set([
+  'package.json',
+  'package-lock.json',
+  'npm-shrinkwrap.json',
+  'pnpm-lock.yaml',
+  'yarn.lock',
+  'bun.lock',
+  'bun.lockb'
+]);
+
 class BackupRestorer {
   constructor(projectPath) {
     this.projectPath = projectPath;
@@ -47,9 +57,14 @@ class BackupRestorer {
       if (!backupInfo) return { success: false, error: 'Backup not found' };
 
       const realProjectRoot = fs.realpathSync(this.projectPath);
+      const declaredFiles = Array.isArray(backupInfo.metadata?.filesBackedUp)
+        ? new Set(backupInfo.metadata.filesBackedUp)
+        : null;
       const filesRestored = [];
       for (const [filename, filepath] of Object.entries(backupInfo.files)) {
         if (!filename || filename === '.' || filename === '..' || filename.includes('/') || filename.includes('\\')) continue;
+        if (!ALLOWED_RESTORE_FILES.has(filename)) continue;
+        if (declaredFiles && !declaredFiles.has(filename)) continue;
         const targetPath = path.resolve(this.projectPath, filename);
         const rel = path.relative(this.projectPath, targetPath);
         if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) continue;

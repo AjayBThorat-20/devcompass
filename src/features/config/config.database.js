@@ -3,16 +3,17 @@
 const Database = require('better-sqlite3');
 const path = require('path');
 const fs = require('fs');
-const { getDevCompassHome } = require('../../shared/utils/devcompass-home');
+const { getDevCompassHome, ensureSecureDir, secureFilePermissions } = require('../../shared/utils/devcompass-home');
 const processManager = require('../../shared/utils/process-manager');
 
 let _db = null;
 
 function initDatabase() {
   if (_db) return _db;
-  const configDir = getDevCompassHome();
-  if (!fs.existsSync(configDir)) fs.mkdirSync(configDir, { recursive: true });
-  const db = new Database(path.join(configDir, 'config.db'));
+  const configDir = ensureSecureDir(getDevCompassHome());
+  const dbPath = path.join(configDir, 'config.db');
+  const db = new Database(dbPath);
+  secureFilePermissions(dbPath, 0o600);
   db.pragma('journal_mode = WAL');
   db.exec(`
     CREATE TABLE IF NOT EXISTS config (

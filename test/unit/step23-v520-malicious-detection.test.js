@@ -402,7 +402,11 @@ describe('Step 23: v5.2.0 Advanced malicious package detection', () => {
       integrity: sri,
       declaredRepoUrl: 'git+https://github.com/myorg/proven-pkg.git'
     });
-    assert.equal(okRes.verified, true);
+    assert.equal(okRes.verified, false);
+    assert.equal(okRes.complete, false);
+    assert.equal(okRes.signatureVerified, true);
+    assert.equal(okRes.signatureValid, true);
+    assert.equal(okRes.chainTrusted, false);
     assert.equal(okRes.status, 'verified');
     assert.equal(okRes.normalizedSourceRepo, 'github.com/myorg/proven-pkg');
     assert.equal(okRes.tlogIndex, '424242');

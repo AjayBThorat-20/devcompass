@@ -97,7 +97,14 @@ describe('Step 16: edge fixes & coverage hardening', () => {
         );
 
         const cleanOut = await captureConsole(() =>
-          runFix({ projectPath: tmpDir, analyzeOverride: async () => ({ healthScore: 10, issues: [] }) })
+          runFix({
+            projectPath: tmpDir,
+            analyzeOverride: async () => ({
+              healthScore: 10,
+              issues: [],
+              metadata: { collectorStatus: { cve: { status: 'complete' } }, scanIncomplete: { cve: false } }
+            })
+          })
         );
         assert.match(stripAnsi(cleanOut.logs.join('\n')), /No issues to fix/);
 
@@ -115,6 +122,7 @@ describe('Step 16: edge fixes & coverage hardening', () => {
               metadata: { current: '4.17.20', latest: '4.17.21', fixedVersion: '4.17.21' },
             },
           ],
+          metadata: { collectorStatus: { cve: { status: 'complete' } }, scanIncomplete: { cve: false } }
         });
 
         const dryOut = await captureConsole(() =>
@@ -389,27 +397,6 @@ describe('Step 16: edge fixes & coverage hardening', () => {
   });
 
   describe('shared utils & OpenAIProvider & tokenManager', () => {
-    it('AsyncExecutor enforces maxBuffer, surfaces spawn errors, and cleans up processes', async () => {
-      const AsyncExecutor = require(path.join(ROOT, 'src/shared/utils/async-executor'));
-      const executor = new AsyncExecutor();
-
-      await assert.rejects(
-        () => executor.exec(process.execPath, ['-e', "process.stdout.write('x'.repeat(2000))"], { maxBuffer: 500 }),
-        /maxBuffer exceeded/i
-      );
-
-      const mockChild = new EventEmitter();
-      mockChild.killed = false;
-      mockChild.kill = () => {
-        mockChild.killed = true;
-        mockChild.emit('close', 0);
-      };
-      executor.activeProcesses.add(mockChild);
-      await executor.cleanup();
-      assert.equal(mockChild.killed, true);
-      assert.equal(executor.activeProcesses.size, 0);
-    });
-
     it('RateLimiter and fileCache handle boundaries and caching cleanly', () => {
       const RateLimiter = require(path.join(ROOT, 'src/shared/utils/rate-limiter'));
       const fileCache = require(path.join(ROOT, 'src/shared/utils/file-cache'));

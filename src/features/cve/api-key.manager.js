@@ -24,7 +24,12 @@ class APIKeyManager {
   getAPIKey(service) {
     try {
       const result = db.prepare('SELECT api_key FROM api_keys WHERE service = ? AND is_active = 1').get(service);
-      return result ? encryption.decrypt(result.api_key) : null;
+      if (!result) return null;
+      const res = encryption.decryptWithStatus(result.api_key);
+      if (res.plaintext && res.usedLegacyKey) {
+        try { this.setAPIKey(service, res.plaintext); } catch { /* best-effort re-encryption */ }
+      }
+      return res.plaintext;
     } catch (error) {
       logger.debug('Error getting API key:', error.message);
       return null;

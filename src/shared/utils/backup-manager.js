@@ -68,7 +68,7 @@ class BackupManager {
 
       fs.writeFileSync(path.join(backupPath, 'metadata.json'), JSON.stringify({ timestamp: new Date().toISOString(), reason, filesBackedUp: backedUpFiles, projectVersion, devcompassVersion, ...metadata }, null, 2));
 
-      await this.cleanOldBackups(5);
+      await this.cleanOldBackups(5, { excludeName: metadata.excludeName || null });
       printGitignoreTipIfNeeded(this.projectPath);
       return backupPath;
     } catch (error) {
@@ -77,11 +77,12 @@ class BackupManager {
     }
   }
 
-  async cleanOldBackups(keepCount = 5) {
+  async cleanOldBackups(keepCount = 5, { excludeName = null } = {}) {
     try {
-      const backups = await this.listBackups();
+      const backups = (await this.listBackups()).filter(b => b.name !== excludeName);
       backups.sort((a, b) => new Date(a.metadata.timestamp).getTime() - new Date(b.metadata.timestamp).getTime());
-      const toDelete = backups.length - keepCount;
+      const effectiveKeep = excludeName ? Math.max(0, keepCount - 1) : keepCount;
+      const toDelete = backups.length - effectiveKeep;
       if (toDelete > 0) {
         for (let i = 0; i < toDelete; i++) {
           const targetPath = this.resolveBackupPath(backups[i].name);

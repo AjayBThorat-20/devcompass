@@ -16,7 +16,20 @@ async function buildContext(projectPath) {
     if (!fs.existsSync(packageJsonPath)) return buildEmptyContext(projectPath);
 
     const packageJson = JSON.parse(fs.readFileSync(packageJsonPath, 'utf8'));
-    return { project: { name: packageJson.name || 'unknown', version: packageJson.version || '1.0.0', path: projectPath }, analysis: { healthScore: 8.0, totalIssues: 0, outdatedPackages: [], majorVersionRisks: [], securityIssues: [], deprecatedPackages: [], topIssues: [] } };
+    return {
+      project: { name: packageJson.name || 'unknown', version: packageJson.version || '1.0.0', path: projectPath },
+      analysis: {
+        hasAnalysis: false,
+        analyzedAt: null,
+        healthScore: null,
+        totalIssues: null,
+        outdatedPackages: [],
+        majorVersionRisks: [],
+        securityIssues: [],
+        deprecatedPackages: [],
+        topIssues: []
+      }
+    };
   } catch (error) {
     logger.debug('Context builder failed:', error.message);
     return buildEmptyContext(projectPath);
@@ -42,12 +55,35 @@ function buildFromCache(cache) {
 
   return {
     project: { name: cache.projectName || 'unknown', version: cache.version || '1.0.0', path: cache.metadata?.projectPath || process.cwd() },
-    analysis: { healthScore: cache.healthScore ?? 8.0, totalIssues: issues.length, outdatedPackages, majorVersionRisks, securityIssues, deprecatedPackages, topIssues }
+    analysis: {
+      hasAnalysis: true,
+      analyzedAt: cache.savedAt || cache.timestamp || null,
+      healthScore: Number.isFinite(cache.healthScore) ? cache.healthScore : null,
+      totalIssues: issues.length,
+      outdatedPackages,
+      majorVersionRisks,
+      securityIssues,
+      deprecatedPackages,
+      topIssues
+    }
   };
 }
 
 function buildEmptyContext(projectPath) {
-  return { project: { name: 'unknown', version: '1.0.0', path: projectPath }, analysis: { healthScore: 8.0, totalIssues: 0, outdatedPackages: [], majorVersionRisks: [], securityIssues: [], deprecatedPackages: [], topIssues: [] } };
+  return {
+    project: { name: 'unknown', version: '1.0.0', path: projectPath },
+    analysis: {
+      hasAnalysis: false,
+      analyzedAt: null,
+      healthScore: null,
+      totalIssues: null,
+      outdatedPackages: [],
+      majorVersionRisks: [],
+      securityIssues: [],
+      deprecatedPackages: [],
+      topIssues: []
+    }
+  };
 }
 
 module.exports = { buildContext, MAX_CONTEXT_TOKENS };

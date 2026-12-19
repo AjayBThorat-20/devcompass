@@ -156,8 +156,9 @@ test('SARIF suppressions, CycloneDX VEX analysis, and expiring-ignore metadata w
   });
   assert.equal(bom.vulnerabilities.length, 1);
   assert.deepEqual(bom.vulnerabilities[0].analysis, {
-    state: 'not_affected',
-    detail: 'Mitigated: internal tool with no untrusted CLI flags'
+    state: 'in_triage',
+    response: ['will_not_fix'],
+    detail: 'Accepted risk (devcompass.config.json ignore): Mitigated: internal tool with no untrusted CLI flags'
   });
 
   // Expiring-soon warning via CLI offline analyze

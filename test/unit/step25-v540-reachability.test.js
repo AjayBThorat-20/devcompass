@@ -447,11 +447,12 @@ describe('Step 25: v5.4.0 Vulnerability Reachability', () => {
       assert.equal(lastStep.location.physicalLocation.artifactLocation.uri, 'src/index.js');
       assert.equal(lastStep.location.physicalLocation.region.startLine, 3);
 
-      // CycloneDX emits VEX analysis states (exploitable vs not_affected + code_not_reachable)
+      // CycloneDX emits VEX analysis states (in_triage for static reachability vs not_affected + code_not_reachable)
       const bom = buildCycloneDxBom(issues, { projectName: 'reach-e2e', projectVersion: '1.0.0' });
       const cdxLodash = bom.vulnerabilities.find(v => v.id === 'GHSA-35jh-r3h4-6jhm');
       const cdxYaml = bom.vulnerabilities.find(v => v.id === 'GHSA-8j8c-7jfh-h6hx');
-      assert.equal(cdxLodash.analysis.state, 'exploitable');
+      assert.equal(cdxLodash.analysis.state, 'in_triage');
+      assert.match(cdxLodash.analysis.detail, /exploitability not proven/i);
       assert.equal(cdxYaml.analysis.state, 'not_affected');
       assert.equal(cdxYaml.analysis.justification, 'code_not_reachable');
 
