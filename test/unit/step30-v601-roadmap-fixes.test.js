@@ -137,7 +137,11 @@ describe('Step 30 (v6.0.1): Security fail-closed, verification, cache, reachabil
         fallbackPublicKey: pubPem
       }
     );
-    assert.equal(goodRes.verified, true);
+    assert.equal(goodRes.verified, false);
+    assert.equal(goodRes.complete, false);
+    assert.equal(goodRes.signatureValid, true);
+    assert.equal(goodRes.signatureVerified, true);
+    assert.equal(goodRes.chainTrusted, false);
     assert.equal(goodRes.trustChainChecked, false);
     assert.equal(goodRes.incomplete, false);
 
@@ -155,7 +159,7 @@ describe('Step 30 (v6.0.1): Security fail-closed, verification, cache, reachabil
         incomplete: false,
         license: 'MIT',
         provenance: true,
-        provenanceVerified: true,
+        provenanceVerified: false,
         provenanceDetails: goodRes,
         installScripts: [],
         vulnerabilities: [],
@@ -198,7 +202,17 @@ describe('Step 30 (v6.0.1): Security fail-closed, verification, cache, reachabil
         projectPath: dir,
         silent: true,
         install: true,
-        installRunner: async (bin, args) => calls.push({ bin, args })
+        installRunner: async (bin, args, cwd) => {
+          calls.push({ bin, args });
+          fs.writeFileSync(path.join(cwd, 'package.json'), JSON.stringify({ name: 'p002a', version: '1.0.0', dependencies: { 'clean-lib': '2.4.1' } }));
+          fs.writeFileSync(path.join(cwd, 'package-lock.json'), JSON.stringify({
+            lockfileVersion: 3,
+            packages: {
+              '': { name: 'p002a', version: '1.0.0', dependencies: { 'clean-lib': '2.4.1' } },
+              'node_modules/clean-lib': { version: '2.4.1' }
+            }
+          }));
+        }
       });
       assert.equal(resRemote.installed, false);
       assert.equal(resRemote.verdict, 'block');
@@ -218,7 +232,17 @@ describe('Step 30 (v6.0.1): Security fail-closed, verification, cache, reachabil
         queryOsv: async () => ({ vulnerabilities: [] }),
         annotateExploits: async v => v,
         checkTyposquat: async () => null,
-        installRunner: async (bin, args) => calls.push({ bin, args })
+        installRunner: async (bin, args, cwd) => {
+          calls.push({ bin, args });
+          fs.writeFileSync(path.join(cwd, 'package.json'), JSON.stringify({ name: 'p002a', version: '1.0.0', dependencies: { 'clean-lib': '2.4.1' } }));
+          fs.writeFileSync(path.join(cwd, 'package-lock.json'), JSON.stringify({
+            lockfileVersion: 3,
+            packages: {
+              '': { name: 'p002a', version: '1.0.0', dependencies: { 'clean-lib': '2.4.1' } },
+              'node_modules/clean-lib': { version: '2.4.1' }
+            }
+          }));
+        }
       });
       assert.equal(resClean.installed, true);
       assert.deepEqual(calls[0], { bin: 'npm', args: ['install', '--ignore-scripts', 'clean-lib@2.4.1'] });
@@ -227,11 +251,28 @@ describe('Step 30 (v6.0.1): Security fail-closed, verification, cache, reachabil
     }
   });
 
-  it('P0-03: incremental cache enforces expiresAt/fetchedAt without extending TTL and excludes container/polyglot', () => {
-    const { isCollectorCacheValid, NON_REUSABLE_COLLECTORS } = require(path.join(ROOT, 'src/core/services/incremental-cache'));
+  it('P0-03: incremental cache enforces expiresAt/fetchedAt without extending TTL and invalidates polyglot/container on manifest edits', () => {
+    const { isCollectorCacheValid, POLYGLOT_SCOPED_COLLECTORS, CONTAINER_SCOPED_COLLECTORS } = require(path.join(ROOT, 'src/core/services/incremental-cache'));
 
-    assert.equal(NON_REUSABLE_COLLECTORS.has('container'), true);
-    assert.equal(NON_REUSABLE_COLLECTORS.has('polyglot'), true);
+    assert.equal(CONTAINER_SCOPED_COLLECTORS.has('container'), true);
+    assert.equal(POLYGLOT_SCOPED_COLLECTORS.has('polyglot'), true);
+
+    assert.equal(isCollectorCacheValid('polyglot', {
+      status: 'complete',
+      fetchedAt: 1000,
+      savedAtMs: 1000,
+      expiresAt: 5000,
+      configKey: 'cfg',
+      offline: false,
+      findings: [],
+      packages: []
+    }, {
+      nowMs: 4000,
+      ttlMs: 10000,
+      needsNetwork: false,
+      polyglotChanged: true,
+      configKey: 'cfg'
+    }), false);
 
     const baseEntry = {
       status: 'complete',

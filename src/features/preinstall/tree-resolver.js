@@ -12,8 +12,16 @@ const path = require('path');
 const spawn = require('cross-spawn');
 const { DEFAULT_REGISTRY_URL, resolveRegistryConfig } = require('../../shared/services/registry-client');
 const { parsePackageSpec } = require('./package-spec');
+const { parseYarnLock, parsePnpmLock, parseBunLock, stripJsonCommentsAndTrailingCommas } = require('../../core/graph/lockfiles');
 
 const LOCKFILE_NAMES = ['package-lock.json', 'npm-shrinkwrap.json', 'pnpm-lock.yaml', 'yarn.lock', 'bun.lock', 'bun.lockb'];
+
+const PM_LOCKFILES = {
+  npm: ['package-lock.json', 'npm-shrinkwrap.json'],
+  pnpm: ['pnpm-lock.yaml'],
+  yarn: ['yarn.lock'],
+  bun: ['bun.lock', 'bun.lockb']
+};
 
 function extractPkgNameFromLockPath(pkgPath) {
   if (!pkgPath) return null;
@@ -22,32 +30,51 @@ function extractPkgNameFromLockPath(pkgPath) {
   return tail || null;
 }
 
-function collectV1Dependencies(depsObj, outMap, direct = true) {
+function recordOccurrence(occurrences, occ) {
+  if (!occurrences.has(occ.id)) occurrences.set(occ.id, []);
+  occurrences.get(occ.id).push(occ);
+}
+
+function collectV1Dependencies(depsObj, outMap, direct = true, occurrences = new Map(), parentPath = '') {
   if (!depsObj || typeof depsObj !== 'object') return;
   for (const [name, info] of Object.entries(depsObj)) {
     if (!info || typeof info !== 'object' || !info.version) continue;
     const id = `${name}@${info.version}`;
+    const pkgPath = parentPath ? `${parentPath}/node_modules/${name}` : `node_modules/${name}`;
+    const occ = {
+      id,
+      name,
+      version: info.version,
+      path: pkgPath,
+      integrity: info.integrity || null,
+      resolved: info.resolved || null,
+      direct,
+      dev: Boolean(info.dev),
+      optional: Boolean(info.optional)
+    };
+    recordOccurrence(occurrences, occ);
     if (!outMap.has(id)) {
       outMap.set(id, {
-        id,
-        name,
-        version: info.version,
-        integrity: info.integrity || null,
-        resolved: info.resolved || null,
-        direct,
-        dev: Boolean(info.dev),
-        optional: Boolean(info.optional)
+        ...occ,
+        occurrences: occurrences.get(id)
       });
+    } else {
+      const existing = outMap.get(id);
+      if (direct) existing.direct = true;
+      if (!info.dev) existing.dev = false;
+      if (!info.optional) existing.optional = false;
+      if (!existing.integrity && info.integrity) existing.integrity = info.integrity;
     }
     if (info.dependencies) {
-      collectV1Dependencies(info.dependencies, outMap, false);
+      collectV1Dependencies(info.dependencies, outMap, false, occurrences, pkgPath);
     }
   }
 }
 
-function parseLockfileNodes(lockObj) {
+function parseLockfileNodesWithOccurrences(lockObj) {
   const nodes = new Map();
-  if (!lockObj || typeof lockObj !== 'object') return nodes;
+  const occurrences = new Map();
+  if (!lockObj || typeof lockObj !== 'object') return { nodes, occurrences };
 
   if (lockObj.packages && typeof lockObj.packages === 'object') {
     const rootEntry = lockObj.packages[''] || {};
@@ -64,34 +91,167 @@ function parseLockfileNodes(lockObj) {
       if (!name) continue;
       const id = `${name}@${entry.version}`;
       const isTopLevel = !pkgPath.slice(pkgPath.indexOf('node_modules/') + 'node_modules/'.length).includes('node_modules/');
+      const direct = Boolean(isTopLevel && directNames.has(name));
+      const occ = {
+        id,
+        name,
+        version: entry.version,
+        path: pkgPath,
+        integrity: entry.integrity || null,
+        resolved: entry.resolved || null,
+        direct,
+        dev: Boolean(entry.dev),
+        optional: Boolean(entry.optional)
+      };
+      recordOccurrence(occurrences, occ);
       if (!nodes.has(id)) {
         nodes.set(id, {
-          id,
-          name,
-          version: entry.version,
-          integrity: entry.integrity || null,
-          resolved: entry.resolved || null,
-          direct: Boolean(isTopLevel && directNames.has(name)),
-          dev: Boolean(entry.dev),
-          optional: Boolean(entry.optional)
+          ...occ,
+          occurrences: occurrences.get(id)
         });
+      } else {
+        const existing = nodes.get(id);
+        if (direct) existing.direct = true;
+        if (!entry.dev) existing.dev = false;
+        if (!entry.optional) existing.optional = false;
+        if (!existing.integrity && entry.integrity) existing.integrity = entry.integrity;
       }
     }
   } else if (lockObj.dependencies && typeof lockObj.dependencies === 'object') {
-    collectV1Dependencies(lockObj.dependencies, nodes, true);
+    collectV1Dependencies(lockObj.dependencies, nodes, true, occurrences, '');
   }
 
-  return nodes;
+  return { nodes, occurrences };
 }
 
-function readLockfileNodes(projectPath) {
-  const lockPath = path.join(projectPath, 'package-lock.json');
-  if (!fs.existsSync(lockPath)) return { exists: false, nodes: new Map(), raw: null };
+function parseLockfileNodes(lockObj) {
+  return parseLockfileNodesWithOccurrences(lockObj).nodes;
+}
+
+function buildOccurrencesFromGraphNodes(graphNodes) {
+  const occurrences = new Map();
+  for (const [id, node] of graphNodes.entries()) {
+    const paths = Array.isArray(node.paths) && node.paths.length > 0 ? node.paths : [`node_modules/${node.name}`];
+    const list = [];
+    for (const p of paths) {
+      list.push({
+        id,
+        name: node.name,
+        version: node.version,
+        path: p,
+        integrity: node.integrity || null,
+        resolved: null,
+        direct: Boolean(node.direct),
+        dev: Boolean(node.dev),
+        optional: Boolean(node.optional)
+      });
+    }
+    occurrences.set(id, list);
+    node.occurrences = list;
+  }
+  return occurrences;
+}
+
+function readRootManifest(projectPath) {
   try {
-    const raw = JSON.parse(fs.readFileSync(lockPath, 'utf8'));
-    return { exists: true, nodes: parseLockfileNodes(raw), raw };
+    const pkgPath = path.join(projectPath, 'package.json');
+    if (fs.existsSync(pkgPath)) {
+      return JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
+    }
+  } catch { /* ignore invalid root package.json here */ }
+  return {};
+}
+
+function readLockfileNodes(projectPath, packageManager = null) {
+  const normalizedPm = packageManager && PM_LOCKFILES[packageManager] ? packageManager : null;
+  const candidates = normalizedPm ? PM_LOCKFILES[normalizedPm] : LOCKFILE_NAMES;
+  let foundFile = null;
+  for (const name of candidates) {
+    if (fs.existsSync(path.join(projectPath, name))) {
+      foundFile = name;
+      break;
+    }
+  }
+
+  if (!foundFile) {
+    return {
+      exists: false,
+      file: candidates[0],
+      packageManager: normalizedPm,
+      nodes: new Map(),
+      occurrences: new Map(),
+      raw: null
+    };
+  }
+
+  const lockPath = path.join(projectPath, foundFile);
+
+  if (foundFile === 'package-lock.json' || foundFile === 'npm-shrinkwrap.json') {
+    try {
+      const raw = JSON.parse(fs.readFileSync(lockPath, 'utf8'));
+      const { nodes, occurrences } = parseLockfileNodesWithOccurrences(raw);
+      return { exists: true, file: foundFile, packageManager: 'npm', nodes, occurrences, raw };
+    } catch (err) {
+      return { exists: true, file: foundFile, packageManager: 'npm', nodes: new Map(), occurrences: new Map(), raw: null, error: err.message };
+    }
+  }
+
+  if (foundFile === 'bun.lockb') {
+    return {
+      exists: true,
+      file: foundFile,
+      packageManager: 'bun',
+      nodes: new Map(),
+      occurrences: new Map(),
+      raw: null,
+      error: 'Binary bun.lockb cannot be statically inspected without text bun.lock'
+    };
+  }
+
+  try {
+    const content = fs.readFileSync(lockPath, 'utf8');
+    const rootPkg = readRootManifest(projectPath);
+
+    if (foundFile === 'pnpm-lock.yaml') {
+      const parsed = parsePnpmLock(content, rootPkg);
+      if (!parsed) {
+        if (/^\s*lockfileVersion\s*:/m.test(content)) {
+          return { exists: true, file: foundFile, packageManager: 'pnpm', nodes: new Map(), occurrences: new Map(), raw: content };
+        }
+        return { exists: true, file: foundFile, packageManager: 'pnpm', nodes: new Map(), occurrences: new Map(), raw: null, error: 'Invalid or unparseable pnpm-lock.yaml' };
+      }
+      const occurrences = buildOccurrencesFromGraphNodes(parsed.nodes);
+      return { exists: true, file: foundFile, packageManager: 'pnpm', nodes: parsed.nodes, occurrences, raw: content };
+    }
+
+    if (foundFile === 'yarn.lock') {
+      const parsed = parseYarnLock(content, rootPkg);
+      if (!parsed) {
+        if (/#\s*yarn lockfile|__metadata\s*:|lockfileVersion/i.test(content) || !content.trim()) {
+          return { exists: true, file: foundFile, packageManager: 'yarn', nodes: new Map(), occurrences: new Map(), raw: content };
+        }
+        return { exists: true, file: foundFile, packageManager: 'yarn', nodes: new Map(), occurrences: new Map(), raw: null, error: 'Invalid or unparseable yarn.lock' };
+      }
+      const occurrences = buildOccurrencesFromGraphNodes(parsed.nodes);
+      return { exists: true, file: foundFile, packageManager: 'yarn', nodes: parsed.nodes, occurrences, raw: content };
+    }
+
+    if (foundFile === 'bun.lock') {
+      const rawJson = JSON.parse(stripJsonCommentsAndTrailingCommas(content));
+      const parsed = parseBunLock(content, rootPkg);
+      if (!parsed) {
+        if (rawJson && typeof rawJson === 'object' && (!rawJson.packages || Object.keys(rawJson.packages).length === 0)) {
+          return { exists: true, file: foundFile, packageManager: 'bun', nodes: new Map(), occurrences: new Map(), raw: rawJson };
+        }
+        return { exists: true, file: foundFile, packageManager: 'bun', nodes: new Map(), occurrences: new Map(), raw: null, error: 'Invalid or unparseable bun.lock' };
+      }
+      const occurrences = buildOccurrencesFromGraphNodes(parsed.nodes);
+      return { exists: true, file: foundFile, packageManager: 'bun', nodes: parsed.nodes, occurrences, raw: rawJson };
+    }
+
+    return { exists: true, file: foundFile, packageManager: normalizedPm, nodes: new Map(), occurrences: new Map(), raw: null, error: `Unsupported lockfile: ${foundFile}` };
   } catch (err) {
-    return { exists: true, nodes: new Map(), raw: null, error: err.message };
+    return { exists: true, file: foundFile, packageManager: normalizedPm, nodes: new Map(), occurrences: new Map(), raw: null, error: err.message };
   }
 }
 
@@ -174,12 +334,13 @@ async function resolveDependencyTree(rawSpecs, options = {}) {
     const resolverFn = lockfileResolver || defaultLockfileResolver;
     await resolverFn({ tempDir, specs: registrySpecs, registryUrl, timeout, projectPath });
 
-    const resolvedLock = readLockfileNodes(tempDir);
+    const resolvedLock = readLockfileNodes(tempDir, 'npm');
     if (!resolvedLock.exists || resolvedLock.error) {
       return {
         ok: false,
         error: resolvedLock.error || 'Pre-install resolution did not produce package-lock.json',
         nodes: [],
+        occurrences: new Map(),
         expectedIntegrities: new Map(),
         registryUrl
       };
@@ -187,13 +348,18 @@ async function resolveDependencyTree(rawSpecs, options = {}) {
 
     const nodes = Array.from(resolvedLock.nodes.values());
     const expectedIntegrities = new Map();
-    for (const node of nodes) {
-      if (node.integrity) expectedIntegrities.set(node.id, node.integrity);
+    for (const [id, occList] of resolvedLock.occurrences.entries()) {
+      for (const occ of occList) {
+        if (occ.integrity && !expectedIntegrities.has(id)) {
+          expectedIntegrities.set(id, occ.integrity);
+        }
+      }
     }
 
     return {
       ok: true,
       nodes,
+      occurrences: resolvedLock.occurrences,
       expectedIntegrities,
       registryUrl,
       lockfile: resolvedLock.raw
@@ -215,52 +381,135 @@ async function resolveDependencyTree(rawSpecs, options = {}) {
 
 function verifyInstalledLockfileIntegrities({
   projectPath,
+  packageManager = null,
   expectedIntegrities = new Map(),
   screenedIds = new Set(),
-  preExistingNodes = new Map()
+  expectedOccurrences = new Map(),
+  preExistingNodes = new Map(),
+  preExistingOccurrences = new Map()
 } = {}) {
-  const after = readLockfileNodes(projectPath);
+  const after = readLockfileNodes(projectPath, packageManager);
   if (!after.exists) {
-    return { ok: true, checked: false, mismatches: [] };
+    const lockName = after.file || 'lockfile';
+    return {
+      ok: false,
+      checked: true,
+      reason: 'missing-lockfile',
+      mismatches: [{
+        id: lockName,
+        reason: 'missing-lockfile',
+        detail: `Expected ${lockName} was not found after install`
+      }]
+    };
   }
   if (after.error) {
     return {
       ok: false,
       checked: true,
-      mismatches: [{ id: 'package-lock.json', reason: 'unreadable-lockfile', detail: after.error }]
+      reason: 'unreadable-lockfile',
+      mismatches: [{ id: after.file || 'lockfile', reason: 'unreadable-lockfile', detail: after.error }]
     };
   }
 
   const mismatches = [];
   for (const [id, node] of after.nodes.entries()) {
     const expected = expectedIntegrities instanceof Map ? expectedIntegrities.get(id) : expectedIntegrities?.[id];
-    if (expected && node.integrity && node.integrity !== expected) {
-      mismatches.push({
-        id,
-        reason: 'integrity-mismatch',
-        expected,
-        actual: node.integrity
-      });
-      continue;
-    }
-    if (expected && !node.integrity) {
-      mismatches.push({
-        id,
-        reason: 'missing-integrity',
-        expected,
-        actual: null
-      });
-      continue;
-    }
+    const occList = (after.occurrences instanceof Map ? after.occurrences.get(id) : null) || [node];
+    const preOccList = (preExistingOccurrences instanceof Map ? preExistingOccurrences.get(id) : null) || [];
+    const prePaths = new Map(preOccList.filter(o => o?.path).map(o => [o.path, o]));
+    const wasPreExisting = preExistingNodes instanceof Map && preExistingNodes.has(id);
 
-    if (screenedIds instanceof Set && screenedIds.size > 0) {
-      const wasPreExisting = preExistingNodes instanceof Map && preExistingNodes.has(id);
-      if (!screenedIds.has(id) && !wasPreExisting) {
+    for (const occ of occList) {
+      if (expected && occ.integrity && occ.integrity !== expected) {
         mismatches.push({
           id,
-          reason: 'unscreened-package-added',
-          actual: node.integrity || null
+          ...(occ.path ? { path: occ.path } : {}),
+          reason: 'integrity-mismatch',
+          expected,
+          actual: occ.integrity
         });
+        continue;
+      }
+      if (expected && !occ.integrity) {
+        mismatches.push({
+          id,
+          ...(occ.path ? { path: occ.path } : {}),
+          reason: 'missing-integrity',
+          expected,
+          actual: null
+        });
+        continue;
+      }
+
+      if (screenedIds instanceof Set && screenedIds.size > 0) {
+        if (!screenedIds.has(id) && !wasPreExisting) {
+          mismatches.push({
+            id,
+            ...(occ.path ? { path: occ.path } : {}),
+            reason: 'unscreened-package-added',
+            actual: occ.integrity || null
+          });
+          continue;
+        }
+        if (wasPreExisting && !screenedIds.has(id)) {
+          const priorOcc = occ.path ? prePaths.get(occ.path) : preExistingNodes.get(id);
+          const priorIntegrity = priorOcc?.integrity || preExistingNodes.get(id)?.integrity || null;
+          if (priorIntegrity && occ.integrity && occ.integrity !== priorIntegrity) {
+            mismatches.push({
+              id,
+              ...(occ.path ? { path: occ.path } : {}),
+              reason: 'preexisting-integrity-changed',
+              expected: priorIntegrity,
+              actual: occ.integrity
+            });
+          }
+        }
+      }
+    }
+  }
+
+  // Symmetric check: every screened package and expected occurrence must exist in the resulting lockfile
+  if (screenedIds instanceof Set) {
+    for (const id of screenedIds) {
+      if (!after.nodes.has(id)) {
+        mismatches.push({
+          id,
+          reason: 'missing-screened-package',
+          detail: `Screened package ${id} missing from post-install ${after.file || 'lockfile'}`
+        });
+      }
+    }
+  }
+
+  if (expectedOccurrences instanceof Map) {
+    for (const [id, expectedItems] of expectedOccurrences.entries()) {
+      const expectedList = Array.isArray(expectedItems) ? expectedItems : [];
+      if (expectedList.length === 0) continue;
+      const actualList = (after.occurrences instanceof Map ? after.occurrences.get(id) : null) || [];
+      if (actualList.length === 0 && !after.nodes.has(id)) {
+        if (!(screenedIds instanceof Set && screenedIds.has(id))) {
+          mismatches.push({
+            id,
+            reason: 'missing-expected-package',
+            detail: `Expected package ${id} missing from post-install ${after.file || 'lockfile'}`
+          });
+        }
+        continue;
+      }
+      for (const expOcc of expectedList) {
+        if (!expOcc?.integrity) continue;
+        const match = expOcc.path
+          ? actualList.find(a => a.path === expOcc.path)
+          : null;
+        if (match && match.integrity && match.integrity !== expOcc.integrity && !(expectedIntegrities instanceof Map && expectedIntegrities.has(id))) {
+          mismatches.push({
+            id,
+            path: expOcc.path,
+            reason: 'integrity-mismatch',
+            expected: expOcc.integrity,
+            actual: match.integrity
+          });
+        }
       }
     }
   }
@@ -268,7 +517,7 @@ function verifyInstalledLockfileIntegrities({
   return { ok: mismatches.length === 0, checked: true, mismatches };
 }
 
-function snapshotInstallFiles(projectPath) {
+function snapshotInstallFiles(projectPath, packageManager = null) {
   const files = new Map();
   const existed = new Set();
   for (const rel of ['package.json', ...LOCKFILE_NAMES]) {
@@ -278,12 +527,30 @@ function snapshotInstallFiles(projectPath) {
       files.set(rel, fs.readFileSync(abs));
     }
   }
-  const preExistingLock = readLockfileNodes(projectPath);
+  const preExistingLock = readLockfileNodes(projectPath, packageManager);
   return {
     files,
     existed,
-    preExistingNodes: preExistingLock.nodes
+    preExistingNodes: preExistingLock.nodes,
+    preExistingOccurrences: preExistingLock.occurrences,
+    packageManager: packageManager || preExistingLock.packageManager || null
   };
+}
+
+function getFrozenRollbackArgs(packageManager, snapshot) {
+  if (packageManager === 'pnpm' && snapshot?.existed?.has('pnpm-lock.yaml')) {
+    return ['install', '--frozen-lockfile', '--ignore-scripts'];
+  }
+  if (packageManager === 'yarn' && snapshot?.existed?.has('yarn.lock')) {
+    return ['install', '--frozen-lockfile', '--ignore-scripts'];
+  }
+  if (packageManager === 'bun' && (snapshot?.existed?.has('bun.lock') || snapshot?.existed?.has('bun.lockb'))) {
+    return ['install', '--frozen-lockfile', '--ignore-scripts'];
+  }
+  if (packageManager === 'npm' && (snapshot?.existed?.has('package-lock.json') || snapshot?.existed?.has('npm-shrinkwrap.json'))) {
+    return ['ci', '--ignore-scripts'];
+  }
+  return ['install', '--ignore-scripts'];
 }
 
 async function restoreInstallFiles(projectPath, snapshot, { packageManager = 'npm', rollbackRunner = null } = {}) {
@@ -302,15 +569,25 @@ async function restoreInstallFiles(projectPath, snapshot, { packageManager = 'np
     manifestRestored = false;
   }
 
+  let dependencyRollbackExact = null;
+  let error = null;
   if (typeof rollbackRunner === 'function') {
-    await rollbackRunner(packageManager, ['install', '--ignore-scripts'], projectPath);
+    try {
+      const args = getFrozenRollbackArgs(packageManager, snapshot);
+      await rollbackRunner(packageManager, args, projectPath);
+      dependencyRollbackExact = args.includes('ci') || args.includes('--frozen-lockfile');
+    } catch (rbErr) {
+      dependencyRollbackExact = false;
+      error = rbErr.message || 'Rollback package manager command failed';
+    }
   }
-  return { manifestRestored };
+  return { manifestRestored, dependencyRollbackExact, ...(error ? { error } : {}) };
 }
 
 module.exports = {
   LOCKFILE_NAMES,
   parseLockfileNodes,
+  parseLockfileNodesWithOccurrences,
   readLockfileNodes,
   resolveDependencyTree,
   verifyInstalledLockfileIntegrities,

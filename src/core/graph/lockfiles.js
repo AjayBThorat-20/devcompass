@@ -89,7 +89,7 @@ function buildGraphFromRootDeps({ packageManager, rootSpecs, resolveEdgeTarget, 
   const edgeKeys = new Set();
   const roots = [];
 
-  function ensureNode(id, name, version, { direct = false, dev = true, optional = true, license = null, hasInstallScript = false, paths = [] } = {}) {
+  function ensureNode(id, name, version, { direct = false, dev = true, optional = true, license = null, hasInstallScript = false, paths = [], integrity = null } = {}) {
     if (!nodes.has(id)) {
       nodes.set(id, {
         id,
@@ -100,7 +100,8 @@ function buildGraphFromRootDeps({ packageManager, rootSpecs, resolveEdgeTarget, 
         dev: !!dev,
         optional: !!optional,
         hasInstallScript: !!hasInstallScript,
-        license: license || null
+        license: license || null,
+        integrity: integrity || null
       });
     }
     const node = nodes.get(id);
@@ -114,6 +115,7 @@ function buildGraphFromRootDeps({ packageManager, rootSpecs, resolveEdgeTarget, 
     if (!optional) node.optional = false;
     if (license && !node.license) node.license = license;
     if (hasInstallScript) node.hasInstallScript = true;
+    if (integrity && !node.integrity) node.integrity = integrity;
     return node;
   }
 
@@ -142,7 +144,8 @@ function buildGraphFromRootDeps({ packageManager, rootSpecs, resolveEdgeTarget, 
       optional: isOptional,
       license: details.license || target.license || null,
       hasInstallScript: details.hasInstallScript || target.hasInstallScript || false,
-      paths: details.paths || target.paths || (isDirect ? [`node_modules/${target.name}`] : [])
+      paths: details.paths || target.paths || (isDirect ? [`node_modules/${target.name}`] : []),
+      integrity: details.integrity || target.integrity || null
     });
 
     addEdge(parentId, id);
@@ -241,7 +244,7 @@ function parseYarnLock(content, rootPkg = {}) {
       }
       if (!trimmed.endsWith(':')) continue;
       currentSpecs = splitYarnHeaderSpecs(trimmed);
-      currentEntry = { version: null, dependencies: {}, optionalDependencies: {} };
+      currentEntry = { version: null, integrity: null, dependencies: {}, optionalDependencies: {} };
       continue;
     }
 
@@ -256,6 +259,11 @@ function parseYarnLock(content, rootPkg = {}) {
       const match = trimmed.match(/^version(?::\s*|\s+)(.+)$/);
       if (match) {
         currentEntry.version = unquote(match[1]);
+        continue;
+      }
+      const integMatch = trimmed.match(/^integrity(?::\s*|\s+)(.+)$/);
+      if (integMatch) {
+        currentEntry.integrity = unquote(integMatch[1]);
       }
       continue;
     }
@@ -305,6 +313,7 @@ function parseYarnLock(content, rootPkg = {}) {
         key: `${depName}@${resolved.version}`,
         name: depName,
         version: resolved.version,
+        integrity: resolved.integrity || null,
         dependencies: resolved.dependencies,
         optionalDependencies: resolved.optionalDependencies,
         paths: candidatePaths
@@ -412,6 +421,7 @@ function parsePnpmLock(content, rootPkg = {}) {
             key: currentPkgKey,
             name: parsed.name,
             version: parsed.version,
+            integrity: null,
             dependencies: {},
             optionalDependencies: {},
             dev: false,
@@ -431,6 +441,16 @@ function parsePnpmLock(content, rootPkg = {}) {
           currentPkgSubSection = trimmed.slice(0, -1);
           continue;
         }
+        if (trimmed.startsWith('resolution:')) {
+          const inlineIntegrity = trimmed.match(/integrity:\s*([^},\s]+)/);
+          if (inlineIntegrity && topSection === 'packages') {
+            packageMeta.get(currentPkgKey).integrity = unquote(inlineIntegrity[1]);
+            currentPkgSubSection = null;
+          } else {
+            currentPkgSubSection = 'resolution';
+          }
+          continue;
+        }
         currentPkgSubSection = null;
         if (topSection === 'packages') {
           const pkg = packageMeta.get(currentPkgKey);
@@ -438,6 +458,15 @@ function parsePnpmLock(content, rootPkg = {}) {
           else if (trimmed === 'optional: true') pkg.optional = true;
           else if (trimmed === 'requiresBuild: true') pkg.hasInstallScript = true;
           else if (trimmed.startsWith('hasBin:') && trimmed.includes('true')) pkg.hasInstallScript = false; // bin != install script
+        }
+        continue;
+      }
+
+      if (indent >= 6 && currentPkgSubSection === 'resolution') {
+        const colonIdx = trimmed.indexOf(':');
+        if (colonIdx !== -1 && unquote(trimmed.slice(0, colonIdx)) === 'integrity' && topSection === 'packages') {
+          const val = unquote(trimmed.slice(colonIdx + 1));
+          if (val) packageMeta.get(currentPkgKey).integrity = val;
         }
         continue;
       }
@@ -520,6 +549,7 @@ function parsePnpmLock(content, rootPkg = {}) {
         key: pkgMatch?.key || `${depName}@${rawVer}`,
         name: depName,
         version: cleanVer,
+        integrity: pkgMatch?.integrity || null,
         hasInstallScript: !!pkgMatch?.hasInstallScript,
         paths: candidatePaths,
         dependencies: snapMatch?.dependencies || pkgMatch?.dependencies || {},
@@ -650,6 +680,7 @@ function parseBunLock(content, rootPkg = {}) {
             key: candidateKey,
             name: parsed.name,
             version: parsed.version,
+            integrity: (typeof tuple[3] === 'string' && tuple[3]) || meta.integrity || null,
             dependencies: meta.dependencies || {},
             optionalDependencies: meta.optionalDependencies || {},
             hasInstallScript: !!(meta.hasInstallScript || trustedDeps.has(parsed.name)),

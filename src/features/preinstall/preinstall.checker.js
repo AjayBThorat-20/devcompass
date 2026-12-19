@@ -696,9 +696,12 @@ async function checkPackageBeforeInstall(rawSpec, options = {}) {
     license: licenseStatus.expression,
     integrity: supplyChain.integrity || null,
     provenance: Boolean(supplyChain.hasProvenance),
-    provenanceVerified: provenanceDetails?.verified ?? null,
+    provenanceVerified: provenanceDetails ? Boolean(provenanceDetails.complete) : null,
+    provenanceTrusted: provenanceDetails ? Boolean(provenanceDetails.complete) : null,
+    provenanceStatus: provenanceDetails?.status || (supplyChain.hasProvenance ? 'declared' : 'missing'),
     ...(provenanceDetails?.present ? {
       signatureValid: provenanceDetails.signatureValid,
+      signatureVerified: Boolean(provenanceDetails.signatureVerified),
       chainTrusted: provenanceDetails.chainTrusted,
       identityMatched: provenanceDetails.identityMatched,
       digestMatched: provenanceDetails.digestMatched,
@@ -740,12 +743,20 @@ async function checkPackagesBeforeInstall(rawSpecs, options = {}) {
   }
 
   const expectedIntegrities = new Map();
+  const expectedOccurrences = new Map();
   const screenedIds = new Set();
   for (const item of results) {
     if (item?.package && item?.version && item.version !== 'unknown') {
       const id = `${item.package}@${item.version}`;
       screenedIds.add(id);
       if (item.integrity) expectedIntegrities.set(id, item.integrity);
+      expectedOccurrences.set(id, [{
+        id,
+        name: item.package,
+        version: item.version,
+        path: `node_modules/${item.package}`,
+        integrity: item.integrity || null
+      }]);
     }
   }
 
@@ -805,6 +816,9 @@ async function checkPackagesBeforeInstall(rawSpecs, options = {}) {
           }
           expectedIntegrities.set(id, node.integrity);
         }
+        const nodeOccs = (treeRes.occurrences instanceof Map && treeRes.occurrences.get(id))
+          || (Array.isArray(node.occurrences) ? node.occurrences : [{ id, name: node.name, version: node.version, path: node.path || null, integrity: node.integrity || null }]);
+        expectedOccurrences.set(id, nodeOccs);
         if (!screenedIds.has(id)) {
           toScreen.push({ ...node, id });
         }
@@ -860,7 +874,7 @@ async function checkPackagesBeforeInstall(rawSpecs, options = {}) {
   };
 
   Object.defineProperty(report, '_internal', {
-    value: { expectedIntegrities, screenedIds },
+    value: { expectedIntegrities, expectedOccurrences, screenedIds },
     enumerable: false,
     configurable: true
   });

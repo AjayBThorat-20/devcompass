@@ -28,7 +28,7 @@ function renderCheckReport(report) {
       item.license ? `license: ${item.license}` : null,
       item.provenanceDetails?.complete === true
         ? 'provenance: verified (Sigstore TUF + Rekor)'
-        : (item.provenanceVerified === true
+        : ((item.provenanceDetails?.signatureVerified === true || item.provenanceDetails?.signatureValid === true || item.provenanceVerified === true)
             ? 'provenance: signature valid, trust chain not checked'
             : (item.provenance ? 'provenance: declared' : null)),
       item.tarballScanned ? 'source: scanned' : null
@@ -102,9 +102,7 @@ async function runCheck(packages, options = {}) {
 
   const report = await checkPackagesBeforeInstall(packages, { projectPath, install, allowRemote, ...checkOpts });
 
-  if (json) {
-    console.log(JSON.stringify(report, null, 2));
-  } else if (!silent) {
+  if (!json && !silent) {
     renderCheckReport(report);
   }
 
@@ -117,7 +115,9 @@ async function runCheck(packages, options = {}) {
         const why = report.incomplete ? 'pre-install scan was incomplete' : `pre-install check failed (verdict: ${report.verdict}, exit ${report.exitCode})`;
         console.error(chalk.red(`❌ Refusing install because ${why}.\n`));
       }
-      return { ...report, installed: false, installCommand: null };
+      const refusedResult = { ...report, installed: false, installCommand: null };
+      if (json) console.log(JSON.stringify(refusedResult, null, 2));
+      return refusedResult;
     }
 
     const pm = detectPackageManager(projectPath) || 'npm';
@@ -127,44 +127,92 @@ async function runCheck(packages, options = {}) {
 
     if (dryRun) {
       if (!json && !silent) console.log(chalk.yellow(`⚠️  Dry run — would execute: ${installCommand}\n`));
-      return { ...report, installed: false, dryRun: true, installCommand };
+      const dryResult = { ...report, installed: false, dryRun: true, installCommand };
+      if (json) console.log(JSON.stringify(dryResult, null, 2));
+      return dryResult;
     }
 
-    const snapshot = snapshotInstallFiles(projectPath);
-    if (installRunner) await installRunner(bin, args, projectPath);
-    else runPackageManager(bin, args, { cwd: projectPath });
+    const snapshot = snapshotInstallFiles(projectPath, bin);
+    const rollbackRunnerFn = checkOpts.rollbackRunner || (installRunner ? null : (pmBin, rbArgs, rbCwd) => runPackageManager(pmBin, rbArgs, { cwd: rbCwd }));
 
-    const integrityCheck = verifyInstalledLockfileIntegrities({
-      projectPath,
-      expectedIntegrities: report._internal?.expectedIntegrities,
-      screenedIds: report._internal?.screenedIds,
-      preExistingNodes: snapshot.preExistingNodes
-    });
-    if (!integrityCheck.ok) {
-      await restoreInstallFiles(projectPath, snapshot, {
+    try {
+      if (installRunner) await installRunner(bin, args, projectPath);
+      else runPackageManager(bin, args, { cwd: projectPath });
+    } catch (installErr) {
+      const rollbackRes = await restoreInstallFiles(projectPath, snapshot, {
         packageManager: bin,
-        rollbackRunner: checkOpts.rollbackRunner || (installRunner ? null : (pmBin, rbArgs, rbCwd) => runPackageManager(pmBin, rbArgs, { cwd: rbCwd }))
+        rollbackRunner: rollbackRunnerFn
       });
+      const recovery = {
+        attempted: true,
+        manifestRestored: Boolean(rollbackRes.manifestRestored),
+        dependencyRollbackExact: rollbackRes.dependencyRollbackExact ?? null,
+        ...(rollbackRes.error ? { error: rollbackRes.error } : {})
+      };
       if (!json && !silent) {
-        console.error(chalk.red(`❌ Post-install lockfile integrity check failed (${integrityCheck.mismatches.map(m => `${m.id}: ${m.reason}`).join(', ')}) — rolled back install.\n`));
+        console.error(chalk.red(`❌ Package install failed (${installErr.message || 'install error'}) — ${recovery.manifestRestored ? 'restored snapshot manifests' : 'manifest rollback failed'}.\n`));
       }
-      return {
+      const failedResult = {
         ...report,
         installed: false,
-        rolledBack: true,
-        integrityMismatch: true,
-        mismatches: integrityCheck.mismatches,
+        installFailed: true,
+        installError: installErr.message || 'Package install failed',
+        rolledBack: Boolean(recovery.manifestRestored),
+        recovery,
         verdict: 'block',
         exitCode: 1,
         installCommand
       };
+      if (json) console.log(JSON.stringify(failedResult, null, 2));
+      return failedResult;
+    }
+
+    const integrityCheck = verifyInstalledLockfileIntegrities({
+      projectPath,
+      packageManager: bin,
+      expectedIntegrities: report._internal?.expectedIntegrities,
+      screenedIds: report._internal?.screenedIds,
+      expectedOccurrences: report._internal?.expectedOccurrences,
+      preExistingNodes: snapshot.preExistingNodes,
+      preExistingOccurrences: snapshot.preExistingOccurrences
+    });
+    if (!integrityCheck.ok) {
+      const rollbackRes = await restoreInstallFiles(projectPath, snapshot, {
+        packageManager: bin,
+        rollbackRunner: rollbackRunnerFn
+      });
+      const recovery = {
+        attempted: true,
+        manifestRestored: Boolean(rollbackRes.manifestRestored),
+        dependencyRollbackExact: rollbackRes.dependencyRollbackExact ?? null,
+        ...(rollbackRes.error ? { error: rollbackRes.error } : {})
+      };
+      if (!json && !silent) {
+        console.error(chalk.red(`❌ Post-install lockfile integrity check failed (${integrityCheck.mismatches.map(m => `${m.id}: ${m.reason}`).join(', ')}) — ${recovery.manifestRestored ? 'rolled back install' : 'rollback failed'}.\n`));
+      }
+      const mismatchResult = {
+        ...report,
+        installed: false,
+        rolledBack: Boolean(recovery.manifestRestored),
+        recovery,
+        integrityMismatch: true,
+        mismatches: integrityCheck.mismatches,
+        ...(integrityCheck.reason ? { reason: integrityCheck.reason } : {}),
+        verdict: 'block',
+        exitCode: 1,
+        installCommand
+      };
+      if (json) console.log(JSON.stringify(mismatchResult, null, 2));
+      return mismatchResult;
     }
 
     installed = true;
     if (!json && !silent) console.log(chalk.green(`✔ Installed safely via \`${installCommand}\`\n`));
   }
 
-  return { ...report, installed, installCommand };
+  const finalResult = { ...report, installed, installCommand };
+  if (json) console.log(JSON.stringify(finalResult, null, 2));
+  return finalResult;
 }
 
 module.exports = {

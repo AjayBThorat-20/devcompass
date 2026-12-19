@@ -250,7 +250,14 @@ describe('Step 22: v5.1.0 Pre-install protection & stdio MCP server', () => {
         projectPath: dir,
         silent: true,
         install: true,
-        installRunner: async (bin, args) => ran.push({ bin, args })
+        installRunner: async (bin, args, cwd) => {
+          ran.push({ bin, args });
+          fs.writeFileSync(path.join(cwd, 'package.json'), JSON.stringify({ name: 'app', version: '1.0.0', devDependencies: { 'safe-pkg': '^1.0.0' } }));
+          fs.writeFileSync(
+            path.join(cwd, 'pnpm-lock.yaml'),
+            "lockfileVersion: '9.0'\nimporters:\n  '.':\n    devDependencies:\n      safe-pkg:\n        specifier: ^1.0.0\n        version: 1.2.0\npackages:\n  safe-pkg@1.2.0: {}\n"
+          );
+        }
       });
       assert.equal(blocked.verdict, 'block');
       assert.equal(blocked.installed, false);
@@ -265,7 +272,14 @@ describe('Step 22: v5.1.0 Pre-install protection & stdio MCP server', () => {
         queryOsv: async () => ({ vulnerabilities: [] }),
         annotateExploits: async v => v,
         checkTyposquat: async () => null,
-        installRunner: async (bin, args) => ran.push({ bin, args })
+        installRunner: async (bin, args, cwd) => {
+          ran.push({ bin, args });
+          fs.writeFileSync(path.join(cwd, 'package.json'), JSON.stringify({ name: 'app', version: '1.0.0', devDependencies: { 'safe-pkg': '^1.0.0' } }));
+          fs.writeFileSync(
+            path.join(cwd, 'pnpm-lock.yaml'),
+            "lockfileVersion: '9.0'\nimporters:\n  '.':\n    devDependencies:\n      safe-pkg:\n        specifier: ^1.0.0\n        version: 1.2.0\npackages:\n  safe-pkg@1.2.0: {}\n"
+          );
+        }
       });
       assert.equal(allowed.verdict, 'allow');
       assert.equal(allowed.installed, true);
@@ -415,7 +429,7 @@ describe('Step 22: v5.1.0 Pre-install protection & stdio MCP server', () => {
       assert.deepEqual(parsedCfg.mcpServers.devcompass.args, ['-y', 'devcompass', 'mcp']);
 
       const env = { ...process.env, DEVCOMPASS_HOME: home, NO_COLOR: '1', FORCE_COLOR: '0' };
-      const child = spawn(process.execPath, [BIN, 'mcp', '--verbose'], { env, stdio: ['pipe', 'pipe', 'pipe'] });
+      const child = spawn(process.execPath, [BIN, 'mcp', '--verbose', '--allowed-root', proj], { cwd: proj, env, stdio: ['pipe', 'pipe', 'pipe'] });
 
       let stdout = '';
       child.stdout.on('data', chunk => { stdout += chunk.toString('utf8'); });
