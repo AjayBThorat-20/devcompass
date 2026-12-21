@@ -144,7 +144,7 @@ describe('Step 35 (v6.2.x): Zero-Config Discovery, ScanPlan, Doctor & Agent Setu
       } else {
         const readOnlyRep = await runDoctor({ projectPath: proj, silent: true });
         assert.equal(readOnlyRep.readOnly, true);
-        assert.ok(readOnlyRep.node && readOnlyRep.storage);
+        assert.ok(readOnlyRep.runtime && readOnlyRep.storage);
 
         const fixedRep = await runDoctor({ projectPath: proj, fix: true, silent: true });
         assert.equal(fixedRep.readOnly, false);
