@@ -217,10 +217,17 @@ describe('Step 34 (v6.1.x): Direct GitHub Advisory Database Provider', () => {
       assert.equal(parsedStatus.license, 'CC-BY-4.0');
     } finally {
       snapshotStore.close();
+      try { require(path.join(ROOT, 'src/features/cve/database')).close(); } catch { /* ignore */ }
+      try { require(path.join(ROOT, 'src/features/history/history.database')).close(); } catch { /* ignore */ }
       if (prevHome === undefined) delete process.env.DEVCOMPASS_HOME;
       else process.env.DEVCOMPASS_HOME = prevHome;
-      fs.rmSync(tmpHome, { recursive: true, force: true });
-      fs.rmSync(projDir, { recursive: true, force: true });
+      for (const dir of [tmpHome, projDir]) {
+        try {
+          fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+        } catch (err) {
+          if (err?.code !== 'EPERM' && err?.code !== 'EBUSY') throw err;
+        }
+      }
     }
   });
 });

@@ -204,10 +204,10 @@ echo ""
 echo "Test 3.5: Shell-Safe Process Execution"
 if [ -f "src/shared/utils/run-npm.js" ]; then
     node -e "
-    const { execCommand } = require('./src/shared/utils/run-npm');
-    execCommand(process.execPath, ['-e', 'process.exit(0)'], { timeout: 2000 })
-        .then(() => process.exit(0))
-        .catch(() => process.exit(1));
+    const { runPackageManager, SUPPORTED_PACKAGE_MANAGERS } = require('./src/shared/utils/run-npm');
+    if (!SUPPORTED_PACKAGE_MANAGERS.has('npm')) process.exit(1);
+    const out = runPackageManager('npm', ['--version'], { timeout: 5000 });
+    if (!out || !out.trim()) process.exit(1);
     " 2>/dev/null
     test_result "Shell-safe exec helper working"
 else

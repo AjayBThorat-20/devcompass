@@ -390,10 +390,12 @@ describe('Step 32 (v6.0.3): Work Packages A, B & C hardening', () => {
       assert.notEqual(upgradedRow.api_key, legacyCipher, 'P2-09: legacy key should transparently upgrade on read');
       assert.equal(encryption.decryptWithStatus(upgradedRow.api_key).usedLegacyKey, false);
 
-      const dirMode = fs.statSync(isoHome).mode & 0o777;
-      const dbMode = fs.statSync(path.join(isoHome, 'ai.db')).mode & 0o777;
-      assert.equal(dirMode, 0o700);
-      assert.equal(dbMode, 0o600);
+      if (process.platform !== 'win32') {
+        const dirMode = fs.statSync(isoHome).mode & 0o777;
+        const dbMode = fs.statSync(path.join(isoHome, 'ai.db')).mode & 0o777;
+        assert.equal(dirMode, 0o700);
+        assert.equal(dbMode, 0o600);
+      }
 
       // P3-02: config --github-token-stdin & argv deprecation warning
       const stdinRes = spawnSync(process.execPath, [BIN, 'config', '--github-token-stdin'], {
@@ -411,11 +413,17 @@ describe('Step 32 (v6.0.3): Work Packages A, B & C hardening', () => {
       assert.match(argvWarnRes.stderr, /--api-key-stdin/i);
     } finally {
       try { require(path.join(ROOT, 'src/features/ai/ai.database')).close(); } catch { /* ignore */ }
+      try { require(path.join(ROOT, 'src/features/config/config.database')).close(); } catch { /* ignore */ }
+      try { require(path.join(ROOT, 'src/features/cve/database')).close(); } catch { /* ignore */ }
       if (savedHome === undefined) delete process.env.DEVCOMPASS_HOME;
       else process.env.DEVCOMPASS_HOME = savedHome;
       if (savedOpenAiEnv === undefined) delete process.env.OPENAI_API_KEY;
       else process.env.OPENAI_API_KEY = savedOpenAiEnv;
-      fs.rmSync(isoHome, { recursive: true, force: true });
+      try {
+        fs.rmSync(isoHome, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+      } catch (err) {
+        if (err?.code !== 'EPERM' && err?.code !== 'EBUSY') throw err;
+      }
     }
   });
 });

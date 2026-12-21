@@ -129,22 +129,39 @@ describe('Step 35 (v6.2.x): Zero-Config Discovery, ScanPlan, Doctor & Agent Setu
     process.env.DEVCOMPASS_HOME = home;
     try {
       fs.writeFileSync(path.join(proj, 'package.json'), JSON.stringify({ name: 'doc-app', version: '1.0.0' }));
-      fs.chmodSync(home, 0o755);
+      if (process.platform !== 'win32') {
+        fs.chmodSync(home, 0o755);
 
-      const readOnlyRep = await runDoctor({ projectPath: proj, silent: true });
-      assert.equal(readOnlyRep.readOnly, true);
-      assert.equal(readOnlyRep.ok, false);
-      assert.equal(fs.statSync(home).mode & 0o777, 0o755, 'read-only doctor must not mutate filesystem');
+        const readOnlyRep = await runDoctor({ projectPath: proj, silent: true });
+        assert.equal(readOnlyRep.readOnly, true);
+        assert.equal(readOnlyRep.ok, false);
+        assert.equal(fs.statSync(home).mode & 0o777, 0o755, 'read-only doctor must not mutate filesystem');
 
-      const fixedRep = await runDoctor({ projectPath: proj, fix: true, silent: true });
-      assert.equal(fixedRep.readOnly, false);
-      assert.equal(fixedRep.ok, true);
-      assert.equal(fs.statSync(home).mode & 0o777, 0o700);
+        const fixedRep = await runDoctor({ projectPath: proj, fix: true, silent: true });
+        assert.equal(fixedRep.readOnly, false);
+        assert.equal(fixedRep.ok, true);
+        assert.equal(fs.statSync(home).mode & 0o777, 0o700);
+      } else {
+        const readOnlyRep = await runDoctor({ projectPath: proj, silent: true });
+        assert.equal(readOnlyRep.readOnly, true);
+        assert.ok(readOnlyRep.node && readOnlyRep.storage);
+
+        const fixedRep = await runDoctor({ projectPath: proj, fix: true, silent: true });
+        assert.equal(fixedRep.readOnly, false);
+        assert.equal(fixedRep.ok, true);
+      }
     } finally {
+      try { require(path.join(ROOT, 'src/features/cve/snapshot-store')).close(); } catch { /* ignore */ }
+      try { require(path.join(ROOT, 'src/features/cve/database')).close(); } catch { /* ignore */ }
       if (prevHome === undefined) delete process.env.DEVCOMPASS_HOME;
       else process.env.DEVCOMPASS_HOME = prevHome;
-      fs.rmSync(home, { recursive: true, force: true });
-      fs.rmSync(proj, { recursive: true, force: true });
+      for (const dir of [home, proj]) {
+        try {
+          fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+        } catch (err) {
+          if (err?.code !== 'EPERM' && err?.code !== 'EBUSY') throw err;
+        }
+      }
     }
   });
 
