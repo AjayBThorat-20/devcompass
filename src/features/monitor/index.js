@@ -77,7 +77,6 @@ function getDb() {
     );
 
     CREATE INDEX IF NOT EXISTS idx_drift_watch ON drift_events(watch_id, detected_at DESC);
-    CREATE UNIQUE INDEX IF NOT EXISTS idx_drift_idem ON drift_events(watch_id, idempotency_key) WHERE idempotency_key IS NOT NULL;
   `);
 
   // Additive migration for pre-v7.0.1 monitor.db files
@@ -96,6 +95,7 @@ function getDb() {
   const eventCols = new Set(db.prepare('PRAGMA table_info(drift_events)').all().map(c => c.name));
   if (!eventCols.has('scan_sequence')) db.exec('ALTER TABLE drift_events ADD COLUMN scan_sequence INTEGER;');
   if (!eventCols.has('idempotency_key')) db.exec('ALTER TABLE drift_events ADD COLUMN idempotency_key TEXT;');
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_drift_idem ON drift_events(watch_id, idempotency_key) WHERE idempotency_key IS NOT NULL;');
   const runCols = new Set(db.prepare('PRAGMA table_info(check_runs)').all().map(c => c.name));
   if (!runCols.has('exit_code')) db.exec('ALTER TABLE check_runs ADD COLUMN exit_code INTEGER NOT NULL DEFAULT 0;');
   if (!runCols.has('result_json')) db.exec('ALTER TABLE check_runs ADD COLUMN result_json TEXT;');

@@ -32,8 +32,8 @@ inputs:
     description: Ignore findings already accepted in .devcompass-baseline.json
     default: 'false'
   container:
-    description: Also scan Dockerfiles, Compose manifests, image tarballs, and OS package CVEs
-    default: 'false'
+    description: Tri-state container scan toggle ('' = auto-discover, 'true' = enable, 'false' = disable via --no-container)
+    default: ''
   image:
     description: Local Docker/Podman image reference to inspect (implies container scan)
     default: ''
@@ -41,10 +41,19 @@ inputs:
     description: Path to Docker/OCI image tarball to inspect (implies container scan)
     default: ''
   polyglot:
-    description: Also scan Python, Go, Rust, and Java ecosystems alongside JS/TS
-    default: 'false'
+    description: Tri-state multi-language scan toggle ('' = auto-discover, 'true' = enable, 'false' = disable via --no-polyglot)
+    default: ''
   langs:
     description: Comma-separated language filter for polyglot scanning (e.g. python,go,rust,java)
+    default: ''
+  unused-code:
+    description: Tri-state unused-code scan toggle ('' = auto-discover, 'true' = enable, 'false' = disable via --no-unused-code)
+    default: ''
+  org-policy:
+    description: Optional path to organization policy JSON file (non-overridable floor)
+    default: ''
+  team-policy:
+    description: Optional path to team policy JSON file (non-overridable floor)
     default: ''
   version:
     description: DevCompass npm version or dist-tag to run (e.g. 7.0.0, 7, latest)
@@ -75,11 +84,17 @@ runs:
         INPUT_CONTAINER_TARBALL: ${{ inputs.container-tarball }}
         INPUT_POLYGLOT: ${{ inputs.polyglot }}
         INPUT_LANGS: ${{ inputs.langs }}
+        INPUT_UNUSED_CODE: ${{ inputs.unused-code }}
+        INPUT_ORG_POLICY: ${{ inputs.org-policy }}
+        INPUT_TEAM_POLICY: ${{ inputs.team-policy }}
         INPUT_VERSION: ${{ inputs.version }}
         INPUT_PR_COMMENT: ${{ inputs.pr-comment }}
       run: |
         set +e
-        COMMON_ARGS=(analyze --path "$INPUT_PATH" --fail-on "$INPUT_FAIL_ON")
+        COMMON_ARGS=(analyze --path "$INPUT_PATH")
+        if [ -n "$INPUT_FAIL_ON" ]; then
+          COMMON_ARGS+=(--fail-on "$INPUT_FAIL_ON")
+        fi
         if [ -n "$INPUT_FAIL_ON_LICENSE" ]; then
           COMMON_ARGS+=(--fail-on-license "$INPUT_FAIL_ON_LICENSE")
         fi
@@ -105,6 +120,8 @@ runs:
         fi
         if [ "$INPUT_CONTAINER" = "true" ]; then
           COMMON_ARGS+=(--container)
+        elif [ "$INPUT_CONTAINER" = "false" ]; then
+          COMMON_ARGS+=(--no-container)
         fi
         if [ -n "$INPUT_IMAGE" ]; then
           COMMON_ARGS+=(--image "$INPUT_IMAGE")
@@ -114,9 +131,22 @@ runs:
         fi
         if [ "$INPUT_POLYGLOT" = "true" ]; then
           COMMON_ARGS+=(--polyglot)
+        elif [ "$INPUT_POLYGLOT" = "false" ]; then
+          COMMON_ARGS+=(--no-polyglot)
         fi
         if [ -n "$INPUT_LANGS" ]; then
           COMMON_ARGS+=(--langs "$INPUT_LANGS")
+        fi
+        if [ "$INPUT_UNUSED_CODE" = "true" ]; then
+          COMMON_ARGS+=(--unused-code)
+        elif [ "$INPUT_UNUSED_CODE" = "false" ]; then
+          COMMON_ARGS+=(--no-unused-code)
+        fi
+        if [ -n "$INPUT_ORG_POLICY" ]; then
+          COMMON_ARGS+=(--org-policy "$INPUT_ORG_POLICY")
+        fi
+        if [ -n "$INPUT_TEAM_POLICY" ]; then
+          COMMON_ARGS+=(--team-policy "$INPUT_TEAM_POLICY")
         fi
         DC_TOOL_DIR="${RUNNER_TEMP:-/tmp}/devcompass-cli"
         npm install --no-save --silent --no-audit --no-fund --prefix "$DC_TOOL_DIR" "devcompass@${INPUT_VERSION}" >/dev/null
