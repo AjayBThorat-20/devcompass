@@ -18,6 +18,8 @@ module.exports = function registerCheckCommand(program) {
     .option('--fail-on-unknown-license', 'Block packages with missing, UNLICENSED, or unrecognized licenses')
     .option('--fail-on-invalid-license', 'Block packages with malformed SPDX license expressions')
     .option('--fail-on-incomplete', 'Exit 2 if npm registry, OSV, or download verification could not complete')
+    .option('--org-policy <file>', 'Path to organization policy JSON file')
+    .option('--team-policy <file>', 'Path to team policy JSON file')
     .option('--offline', 'Skip network lookups and report incomplete state cleanly')
     .option('--no-cache', 'Bypass reading and writing ~/.devcompass/cache')
     .option('--inspect-source', 'Download and statically inspect package tarball source code in memory without installing')
@@ -41,6 +43,8 @@ module.exports = function registerCheckCommand(program) {
           failOnUnknownLicense: options.failOnUnknownLicense === true ? true : null,
           failOnInvalidLicense: options.failOnInvalidLicense === true ? true : null,
           failOnIncomplete: !!options.failOnIncomplete,
+          orgPolicy: options.orgPolicy || null,
+          teamPolicy: options.teamPolicy || null,
           offline: !!options.offline,
           useCache: options.cache !== false,
           inspectSource: !!options.inspectSource,

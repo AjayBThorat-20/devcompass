@@ -70,6 +70,8 @@ function getDb() {
       watch_id TEXT NOT NULL REFERENCES watches(id) ON DELETE CASCADE,
       idempotency_key TEXT NOT NULL,
       scan_sequence INTEGER NOT NULL,
+      exit_code INTEGER NOT NULL DEFAULT 0,
+      result_json TEXT,
       recorded_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
       PRIMARY KEY (watch_id, idempotency_key)
     );
@@ -94,6 +96,9 @@ function getDb() {
   const eventCols = new Set(db.prepare('PRAGMA table_info(drift_events)').all().map(c => c.name));
   if (!eventCols.has('scan_sequence')) db.exec('ALTER TABLE drift_events ADD COLUMN scan_sequence INTEGER;');
   if (!eventCols.has('idempotency_key')) db.exec('ALTER TABLE drift_events ADD COLUMN idempotency_key TEXT;');
+  const runCols = new Set(db.prepare('PRAGMA table_info(check_runs)').all().map(c => c.name));
+  if (!runCols.has('exit_code')) db.exec('ALTER TABLE check_runs ADD COLUMN exit_code INTEGER NOT NULL DEFAULT 0;');
+  if (!runCols.has('result_json')) db.exec('ALTER TABLE check_runs ADD COLUMN result_json TEXT;');
 
   _db = db;
   _dbPath = target;
@@ -357,21 +362,19 @@ async function checkWatch(projectPath = process.cwd(), options = {}) {
 
   const idemKey = options.idempotencyKey ? String(options.idempotencyKey) : null;
   if (idemKey) {
-    const seen = db.prepare('SELECT scan_sequence FROM check_runs WHERE watch_id = ? AND idempotency_key = ?').get(row.id, idemKey);
+    const seen = db.prepare('SELECT scan_sequence, exit_code, result_json FROM check_runs WHERE watch_id = ? AND idempotency_key = ?').get(row.id, idemKey);
     if (seen) {
+      let prior = null;
+      try { prior = seen.result_json ? JSON.parse(seen.result_json) : null; } catch { prior = null; }
       return {
-        watchId: row.id,
-        name: row.name,
-        projectPath: row.project_path,
+        ...(prior || { watchId: row.id, name: row.name, projectPath: row.project_path }),
         scanSequence: seen.scan_sequence,
         duplicate: true,
-        exitCode: 0
+        exitCode: Number.isInteger(seen.exit_code) ? seen.exit_code : 0
       };
     }
   }
 
-  const baselineSnapshot = JSON.parse(row.baseline_snapshot_json || row.snapshot_json);
-  const prevAttempt = row.last_attempt_snapshot_json ? JSON.parse(row.last_attempt_snapshot_json) : baselineSnapshot;
   const analyzeFn = options.analyzeFn || runAnalyze;
   const currentAnalysis = await analyzeFn({
     projectPath: row.project_path,
@@ -383,55 +386,73 @@ async function checkWatch(projectPath = process.cwd(), options = {}) {
     zeroConfig: true
   });
 
-  const nextSeq = (row.scan_sequence || 0) + 1;
-  const currentSnapshot = normalizeSnapshotFromAnalysis(row.project_path, currentAnalysis, { scanSequence: nextSeq });
-  const drift = diffInventories(baselineSnapshot, currentSnapshot);
-  const recoveredFromIncomplete = Boolean(prevAttempt?.incomplete && !currentSnapshot.incomplete);
-  const shouldAdvanceBaseline = Boolean(
-    !currentSnapshot.incomplete
-    && drift.scopeComparable
-    && options.updateBaseline !== false
-    && (!options.explicitAcknowledge || options.acknowledgeBaseline === true)
-  );
-
+  const currentSnapshot = normalizeSnapshotFromAnalysis(row.project_path, currentAnalysis);
   const insertEvent = db.prepare(`
     INSERT OR IGNORE INTO drift_events (watch_id, drift_type, target_id, severity, scan_sequence, idempotency_key, detail_json)
     VALUES (?, ?, ?, ?, ?, ?, ?)
   `);
 
   let baselineUpdated = false;
+  let baselineInitializedFromIncomplete = false;
+  let recoveredFromIncomplete = false;
+  let drift = null;
+  let preTxnExitCode = EXIT_CODES.PASS;
+  let duplicateInsideTxn = null;
+
+  // Read live transactional baseline, sequence, and idempotency inside IMMEDIATE
+  // transaction so concurrent checkWatch() calls never diff against stale data.
   const recordTxn = db.transaction(() => {
-    const liveRow = db.prepare('SELECT scan_sequence FROM watches WHERE id = ?').get(row.id);
+    if (idemKey) {
+      const seenLive = db.prepare('SELECT scan_sequence, exit_code, result_json FROM check_runs WHERE watch_id = ? AND idempotency_key = ?').get(row.id, idemKey);
+      if (seenLive) {
+        let prior = null;
+        try { prior = seenLive.result_json ? JSON.parse(seenLive.result_json) : null; } catch { prior = null; }
+        duplicateInsideTxn = {
+          ...(prior || { watchId: row.id, name: row.name, projectPath: row.project_path }),
+          scanSequence: seenLive.scan_sequence,
+          duplicate: true,
+          exitCode: Number.isInteger(seenLive.exit_code) ? seenLive.exit_code : 0
+        };
+        return;
+      }
+    }
+
+    const liveRow = db.prepare(`
+      SELECT snapshot_json, baseline_snapshot_json, last_attempt_snapshot_json, scan_sequence
+      FROM watches WHERE id = ?
+    `).get(row.id);
+    const liveBaseline = JSON.parse(liveRow.baseline_snapshot_json || liveRow.snapshot_json);
+    const livePrevAttempt = liveRow.last_attempt_snapshot_json ? JSON.parse(liveRow.last_attempt_snapshot_json) : liveBaseline;
     const liveSeq = (liveRow?.scan_sequence || 0) + 1;
     currentSnapshot.scanSequence = liveSeq;
 
-    for (const f of drift.newFindings) {
-      insertEvent.run(row.id, 'new-finding', f.id, f.severity || 'MEDIUM', liveSeq, idemKey ? `${idemKey}:new:${f.id}` : null, JSON.stringify(f));
-    }
-    for (const k of drift.kevPromotions) {
-      insertEvent.run(row.id, 'kev-promotion', k.id, 'CRITICAL', liveSeq, idemKey ? `${idemKey}:kev:${k.id}` : null, JSON.stringify(k));
-    }
-    for (const esc of drift.severityEscalations) {
-      insertEvent.run(row.id, 'severity-escalation', esc.id, esc.to, liveSeq, idemKey ? `${idemKey}:esc:${esc.id}` : null, JSON.stringify(esc));
-    }
-    for (const r of drift.resolvedFindings) {
-      insertEvent.run(row.id, 'resolved', r.id, r.severity || 'LOW', liveSeq, idemKey ? `${idemKey}:res:${r.id}` : null, JSON.stringify(r));
-    }
-    if (currentSnapshot.incomplete || !drift.scopeComparable) {
+    // One-time controlled promotion when the initial watch baseline was incomplete
+    // and this is the first complete scan (avoids bogus diffs against invalid baseline).
+    baselineInitializedFromIncomplete = Boolean(liveBaseline.incomplete && !currentSnapshot.incomplete);
+    recoveredFromIncomplete = Boolean(livePrevAttempt?.incomplete && !currentSnapshot.incomplete);
+
+    if (baselineInitializedFromIncomplete) {
+      drift = {
+        hasDrift: false,
+        hasRegression: false,
+        incomplete: false,
+        scopeComparable: true,
+        scopeReason: 'baseline-initialized-from-first-complete',
+        summary: { newFindings: 0, resolvedFindings: 0, kevPromotions: 0, severityEscalations: 0, incomplete: false },
+        newFindings: [],
+        resolvedFindings: [],
+        kevPromotions: [],
+        severityEscalations: []
+      };
       insertEvent.run(
         row.id,
-        'incomplete',
+        'baseline-initialized',
         currentSnapshot.scanId,
-        'MEDIUM',
+        'LOW',
         liveSeq,
-        idemKey ? `${idemKey}:inc` : null,
-        JSON.stringify({
-          reason: currentSnapshot.incomplete ? 'coverage-incomplete' : drift.scopeReason,
-          gaps: currentSnapshot.coverage?.gaps || [],
-          baselineRetained: true
-        })
+        idemKey ? `${idemKey}:init` : null,
+        JSON.stringify({ message: 'Promoted first complete scan to replace initial incomplete watch baseline', issueCount: currentSnapshot.issues.length })
       );
-    } else if (recoveredFromIncomplete) {
       insertEvent.run(
         row.id,
         'recovery',
@@ -439,12 +460,62 @@ async function checkWatch(projectPath = process.cwd(), options = {}) {
         'LOW',
         liveSeq,
         idemKey ? `${idemKey}:rec` : null,
-        JSON.stringify({ message: 'Monitoring coverage recovered to complete scan' })
+        JSON.stringify({ message: 'Monitoring coverage recovered to first complete baseline' })
       );
+    } else {
+      drift = diffInventories(liveBaseline, currentSnapshot);
+      for (const f of drift.newFindings) {
+        insertEvent.run(row.id, 'new-finding', f.id, f.severity || 'MEDIUM', liveSeq, idemKey ? `${idemKey}:new:${f.id}` : null, JSON.stringify(f));
+      }
+      for (const k of drift.kevPromotions) {
+        insertEvent.run(row.id, 'kev-promotion', k.id, 'CRITICAL', liveSeq, idemKey ? `${idemKey}:kev:${k.id}` : null, JSON.stringify(k));
+      }
+      for (const esc of drift.severityEscalations) {
+        insertEvent.run(row.id, 'severity-escalation', esc.id, esc.to, liveSeq, idemKey ? `${idemKey}:esc:${esc.id}` : null, JSON.stringify(esc));
+      }
+      for (const r of drift.resolvedFindings) {
+        insertEvent.run(row.id, 'resolved', r.id, r.severity || 'LOW', liveSeq, idemKey ? `${idemKey}:res:${r.id}` : null, JSON.stringify(r));
+      }
+      if (currentSnapshot.incomplete || !drift.scopeComparable) {
+        insertEvent.run(
+          row.id,
+          'incomplete',
+          currentSnapshot.scanId,
+          'MEDIUM',
+          liveSeq,
+          idemKey ? `${idemKey}:inc` : null,
+          JSON.stringify({
+            reason: currentSnapshot.incomplete ? 'coverage-incomplete' : drift.scopeReason,
+            gaps: currentSnapshot.coverage?.gaps || [],
+            baselineRetained: true
+          })
+        );
+      } else if (recoveredFromIncomplete) {
+        insertEvent.run(
+          row.id,
+          'recovery',
+          currentSnapshot.scanId,
+          'LOW',
+          liveSeq,
+          idemKey ? `${idemKey}:rec` : null,
+          JSON.stringify({ message: 'Monitoring coverage recovered to complete scan' })
+        );
+      }
     }
 
-    if (idemKey) {
-      db.prepare('INSERT OR IGNORE INTO check_runs (watch_id, idempotency_key, scan_sequence) VALUES (?, ?, ?)').run(row.id, idemKey, liveSeq);
+    const shouldAdvanceBaseline = Boolean(
+      !currentSnapshot.incomplete
+      && (baselineInitializedFromIncomplete || (
+        drift.scopeComparable
+        && options.updateBaseline !== false
+        && (!options.explicitAcknowledge || options.acknowledgeBaseline === true)
+      ))
+    );
+
+    if (currentSnapshot.incomplete && !options.allowIncomplete) {
+      preTxnExitCode = EXIT_CODES.INCOMPLETE;
+    } else if (options.failOnDrift && drift.hasRegression) {
+      preTxnExitCode = EXIT_CODES.POLICY_VIOLATION;
     }
 
     if (shouldAdvanceBaseline) {
@@ -478,8 +549,30 @@ async function checkWatch(projectPath = process.cwd(), options = {}) {
         WHERE id = ?
       `).run(JSON.stringify(currentSnapshot), liveSeq, currentSnapshot.capturedAt, row.id);
     }
+
+    if (idemKey) {
+      const snapshotResult = {
+        watchId: row.id,
+        name: row.name,
+        projectPath: row.project_path,
+        scanSequence: liveSeq,
+        checkedAt: currentSnapshot.capturedAt,
+        incomplete: currentSnapshot.incomplete,
+        coverage: currentSnapshot.coverage,
+        baselineUpdated,
+        baselineRetained: !baselineUpdated,
+        baselineInitializedFromIncomplete,
+        recoveredFromIncomplete,
+        drift,
+        exitCode: preTxnExitCode
+      };
+      db.prepare('INSERT OR IGNORE INTO check_runs (watch_id, idempotency_key, scan_sequence, exit_code, result_json) VALUES (?, ?, ?, ?, ?)')
+        .run(row.id, idemKey, liveSeq, preTxnExitCode, JSON.stringify(snapshotResult));
+    }
   });
   recordTxn.immediate();
+
+  if (duplicateInsideTxn) return duplicateInsideTxn;
 
   let webhookResult = null;
   const shouldNotify = Boolean(options.webhookUrl && (drift.hasRegression || currentSnapshot.incomplete));
@@ -516,13 +609,6 @@ async function checkWatch(projectPath = process.cwd(), options = {}) {
     }
   }
 
-  let exitCode = EXIT_CODES.PASS;
-  if (currentSnapshot.incomplete && !options.allowIncomplete) {
-    exitCode = EXIT_CODES.INCOMPLETE;
-  } else if (options.failOnDrift && drift.hasRegression) {
-    exitCode = EXIT_CODES.POLICY_VIOLATION;
-  }
-
   return {
     watchId: row.id,
     name: row.name,
@@ -533,10 +619,11 @@ async function checkWatch(projectPath = process.cwd(), options = {}) {
     coverage: currentSnapshot.coverage,
     baselineUpdated,
     baselineRetained: !baselineUpdated,
+    baselineInitializedFromIncomplete,
     recoveredFromIncomplete,
     drift,
     webhook: webhookResult,
-    exitCode
+    exitCode: preTxnExitCode
   };
 }
 

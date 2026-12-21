@@ -505,6 +505,31 @@ function exportAdvisoriesByIds(advisoryIds = []) {
   return results;
 }
 
+function exportActiveGenerationSnapshot() {
+  const gen = getActiveGeneration();
+  if (!gen) return null;
+  const db = getDb();
+  const advisories = db.prepare(`
+    SELECT ghsa_id, cve_id, severity, cvss_score, cvss_vector, summary, details,
+           withdrawn_at, modified_at, published_at, references_json, cwes_json
+    FROM advisory WHERE generation_id = ? ORDER BY ghsa_id ASC
+  `).all(gen.id);
+  const affected = db.prepare(`
+    SELECT ghsa_id, ecosystem, package_name, normalized_name, ranges_json,
+           versions_json, last_known_affected, ecosystem_specific_json, database_specific_json
+    FROM affected WHERE generation_id = ? ORDER BY ghsa_id ASC, ecosystem ASC, normalized_name ASC
+  `).all(gen.id);
+  const aliases = db.prepare(`
+    SELECT ghsa_id, alias_id FROM alias WHERE generation_id = ? ORDER BY ghsa_id ASC, alias_id ASC
+  `).all(gen.id);
+  return {
+    generation: gen,
+    advisories,
+    affected,
+    aliases
+  };
+}
+
 module.exports = {
   DEFAULT_LICENSE,
   DEFAULT_ATTRIBUTION,
@@ -520,5 +545,6 @@ module.exports = {
   ingestGeneration,
   queryPackage,
   queryPackageWithProvenance,
-  exportAdvisoriesByIds
+  exportAdvisoriesByIds,
+  exportActiveGenerationSnapshot
 };

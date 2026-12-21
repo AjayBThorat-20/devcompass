@@ -403,6 +403,26 @@ async function handleToolCall(name, args = {}, context = {}) {
   }
 
   if (name === 'devcompass_analyze') {
+    // Trust boundary (Rev02 P0-04): bind authoritative server/env org & team
+    // policies on the trusted side; never permit caller paths to override them
+    // or escape MCP allowedRoots.
+    const trustedOrgPolicy = context.orgPolicy || process.env.DEVCOMPASS_ORG_POLICY || null;
+    const trustedTeamPolicy = context.teamPolicy || process.env.DEVCOMPASS_TEAM_POLICY || null;
+    if (args.orgPolicy && trustedOrgPolicy) {
+      const err = new Error('Caller argument "orgPolicy" cannot replace server/environment-configured trusted organization policy');
+      err.code = -32602;
+      throw err;
+    }
+    if (args.teamPolicy && trustedTeamPolicy) {
+      const err = new Error('Caller argument "teamPolicy" cannot replace server/environment-configured trusted team policy');
+      err.code = -32602;
+      throw err;
+    }
+    const effectiveOrgPolicy = trustedOrgPolicy
+      || (args.orgPolicy ? resolveAllowedPath(path.resolve(projectPath, args.orgPolicy), nestedAllowedRoots, 'orgPolicy', projectPath) : null);
+    const effectiveTeamPolicy = trustedTeamPolicy
+      || (args.teamPolicy ? resolveAllowedPath(path.resolve(projectPath, args.teamPolicy), nestedAllowedRoots, 'teamPolicy', projectPath) : null);
+
     const res = await runAnalyze({
       projectPath,
       mode: 'silent',
@@ -427,8 +447,8 @@ async function handleToolCall(name, args = {}, context = {}) {
       polyglotLangs: args.polyglotLangs || null,
       includeReachability: typeof args.includeReachability === 'boolean' ? args.includeReachability : undefined,
       zeroConfig: typeof args.zeroConfig === 'boolean' ? args.zeroConfig : true,
-      orgPolicy: args.orgPolicy || null,
-      teamPolicy: args.teamPolicy || null,
+      orgPolicy: effectiveOrgPolicy,
+      teamPolicy: effectiveTeamPolicy,
       reachableOnly: typeof args.reachableOnly === 'boolean' ? args.reachableOnly : null,
       failOn: args.failOn || null,
       failOnLicenses: Array.isArray(args.failOnLicenses) ? args.failOnLicenses : null,

@@ -119,28 +119,66 @@ function buildCanonicalCoverage({
     if (disabledSet.has(eng.id)) {
       pushEngine(eng.id, ENGINE_STATE.SKIPPED, eng.reason || 'Disabled required check');
     } else if (eng.enabled === false) {
-      pushEngine(eng.id, ENGINE_STATE.NOT_APPLICABLE, eng.reason || 'Not applicable');
+      if (requiredSet.has(eng.id)) {
+        pushEngine(eng.id, ENGINE_STATE.SKIPPED, eng.reason || 'Required engine not enabled');
+      } else {
+        pushEngine(eng.id, ENGINE_STATE.NOT_APPLICABLE, eng.reason || 'Not applicable');
+      }
     } else if (!activeSet.has(eng.id) && eng.id !== 'js-dependencies') {
-      pushEngine(eng.id, ENGINE_STATE.SKIPPED, eng.reason || 'Did not run');
+      pushEngine(eng.id, ENGINE_STATE.SKIPPED, eng.reason || 'Enabled in ScanPlan but did not execute');
     }
   }
 
-  const securityCollectorIncomplete = Array.from(activeSet).some(id => securityCollectorIds.has(id) && incompleteById[id])
-    || Array.from(skippedSet).some(id => securityCollectorIds.has(id))
-    || disabledSet.size > 0
-    || Boolean(graph?.incomplete)
-    || Boolean(effectiveReachableOnly && incompleteById.reachability)
-    || Boolean(advisoryCapability?.stale && activeSet.has('cve') && advisoryCapability?.canScanOffline && advisoryCapability?.mode === 'stale-local');
+  // Ensure every explicitly required check is represented in `engines` (fail closed if absent)
+  for (const reqId of requiredSet) {
+    if (!seenIds.has(reqId)) {
+      pushEngine(reqId, ENGINE_STATE.SKIPPED, 'Required check did not execute');
+    }
+  }
 
-  const gaps = Array.from(new Set([
-    ...Object.keys(incompleteById || {}).filter(id => incompleteById[id]),
-    ...skippedSet,
-    ...disabledSet,
-    ...(graph?.incomplete ? ['dependency-graph'] : [])
-  ])).sort();
+  // Single source of truth: derive `gaps`, `securityGaps`, `complete`, and
+  // `allChecksComplete` directly from normalized `engines` state (never solely
+  // from duplicated optional flags like `incompleteById` or `skippedOffline`).
+  const allGaps = new Set();
+  const securityGaps = new Set();
+  for (const eng of engines) {
+    const isGap = eng.state === ENGINE_STATE.PARTIAL
+      || eng.state === ENGINE_STATE.SKIPPED
+      || eng.state === ENGINE_STATE.FAILED;
+    if (!isGap) continue;
+    allGaps.add(eng.id);
+    if (
+      eng.required
+      || securityCollectorIds.has(eng.id)
+      || eng.id === 'dependency-graph'
+      || disabledSet.has(eng.id)
+      || (effectiveReachableOnly && eng.id === 'reachability')
+    ) {
+      securityGaps.add(eng.id);
+    }
+  }
+  for (const id of disabledSet) {
+    allGaps.add(id);
+    securityGaps.add(id);
+  }
+  if (graph?.incomplete) {
+    allGaps.add('dependency-graph');
+    securityGaps.add('dependency-graph');
+  }
+  if (advisoryCapability?.stale && activeSet.has('cve') && advisoryCapability?.canScanOffline && advisoryCapability?.mode === 'stale-local') {
+    allGaps.add('cve');
+    securityGaps.add('cve');
+  }
 
-  const complete = !securityCollectorIncomplete && disabledSet.size === 0;
-  const allChecksComplete = partial.length === 0 && skipped.length === 0 && failed.length === 0 && !graph?.incomplete;
+  const gaps = Array.from(allGaps).sort();
+  const hasAnyEvidence = engines.some(e => e.state !== ENGINE_STATE.NOT_APPLICABLE) || Boolean(graph?.incomplete);
+  const complete = hasAnyEvidence && securityGaps.size === 0 && disabledSet.size === 0;
+  const allChecksComplete = hasAnyEvidence
+    && partial.length === 0
+    && skipped.length === 0
+    && failed.length === 0
+    && !graph?.incomplete
+    && gaps.length === 0;
   const status = allChecksComplete ? 'complete' : (complete ? 'partial' : 'incomplete');
 
   return {
@@ -164,33 +202,78 @@ function buildCanonicalCoverage({
   };
 }
 
+const DEFAULT_SECURITY_IDS = new Set(['cve', 'security', 'security-local', 'container', 'polyglot']);
+
 /**
  * Canonical completeness check used by monitor, team posture, release replay,
  * and policy verification so every consumer agrees on coverage semantics.
+ * Fails closed (`false`) whenever metadata is empty or lacks completeness proof.
  */
 function isCoverageComplete(metadata = null) {
-  if (!metadata || typeof metadata !== 'object') return false;
-  if (metadata.coverage && typeof metadata.coverage.complete === 'boolean') {
-    return metadata.coverage.complete;
+  if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)) return false;
+
+  if (metadata.coverage && typeof metadata.coverage === 'object') {
+    if (metadata.coverage.complete !== true) return false;
+    const reqSet = new Set(Array.isArray(metadata.coverage.required) ? metadata.coverage.required : []);
+    if (Array.isArray(metadata.coverage.disabledRequiredChecks) && metadata.coverage.disabledRequiredChecks.length > 0) {
+      return false;
+    }
+    if (Array.isArray(metadata.coverage.engines)) {
+      for (const eng of metadata.coverage.engines) {
+        if (!eng || !eng.id) continue;
+        const isBad = eng.state === ENGINE_STATE.PARTIAL || eng.state === ENGINE_STATE.SKIPPED || eng.state === ENGINE_STATE.FAILED;
+        if (isBad && (eng.required || reqSet.has(eng.id) || DEFAULT_SECURITY_IDS.has(eng.id) || eng.id === 'dependency-graph')) {
+          return false;
+        }
+      }
+    }
+    for (const bucket of ['failed', 'skipped', 'partial']) {
+      if (Array.isArray(metadata.coverage[bucket])) {
+        if (metadata.coverage[bucket].some(id => reqSet.has(id) || DEFAULT_SECURITY_IDS.has(id) || id === 'dependency-graph')) {
+          return false;
+        }
+      }
+    }
+    return true;
   }
-  if (typeof metadata.incomplete === 'boolean') {
-    return !metadata.incomplete;
-  }
+
+  let hasEvidence = false;
+  if (metadata.incomplete === true) return false;
+  if (metadata.incomplete === false) hasEvidence = true;
+
   if (metadata.cveScanIncomplete === true || metadata.securityScanIncomplete === true) {
     return false;
   }
-  if (metadata.scanIncomplete && typeof metadata.scanIncomplete === 'object') {
-    const anySecIncomplete = ['cve', 'security', 'security-local', 'container', 'polyglot']
-      .some(k => metadata.scanIncomplete[k] === true);
-    if (anySecIncomplete) return false;
+  if (typeof metadata.cveScanIncomplete === 'boolean' || typeof metadata.securityScanIncomplete === 'boolean') {
+    hasEvidence = true;
   }
+
   if (Array.isArray(metadata.disabledRequiredChecks) && metadata.disabledRequiredChecks.length > 0) {
     return false;
   }
-  if (Array.isArray(metadata.skippedChecks) && metadata.skippedChecks.some(k => ['cve', 'security', 'security-local', 'container', 'polyglot'].includes(k))) {
+  if (Array.isArray(metadata.skippedChecks) && metadata.skippedChecks.some(k => DEFAULT_SECURITY_IDS.has(k))) {
     return false;
   }
-  return true;
+
+  if (metadata.collectorStatus && typeof metadata.collectorStatus === 'object') {
+    const entries = Object.entries(metadata.collectorStatus);
+    if (entries.length > 0) hasEvidence = true;
+    for (const [id, info] of entries) {
+      if (DEFAULT_SECURITY_IDS.has(id) && info?.status && info.status !== 'complete') {
+        return false;
+      }
+    }
+  }
+
+  if (metadata.scanIncomplete && typeof metadata.scanIncomplete === 'object') {
+    const entries = Object.entries(metadata.scanIncomplete);
+    if (entries.length > 0) hasEvidence = true;
+    const anySecIncomplete = entries.some(([k, v]) => DEFAULT_SECURITY_IDS.has(k) && v === true);
+    if (anySecIncomplete) return false;
+  }
+
+  // Fail closed when metadata carries no positive completeness evidence (e.g. `{}`)
+  return hasEvidence;
 }
 
 /**

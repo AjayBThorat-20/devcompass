@@ -23,6 +23,7 @@ module.exports = function registerReleaseCommand(program) {
     .option('--hmac-secret <secret>', 'Optional HMAC signing/verification secret')
     .option('--key-id <id>', 'Expected/attached signer key identifier')
     .option('--require-signature', 'Require an authenticated valid signature during verify/replay')
+    .option('--embed-advisory-snapshot', 'Embed full active advisory snapshot export for independent historical rescanning')
     .option('--json', 'Output JSON')
     .action(async (action, target, options) => {
       const release = require('../../features/release');
@@ -76,6 +77,7 @@ module.exports = function registerReleaseCommand(program) {
           orgPolicy: options.orgPolicy || null,
           teamPolicy: options.teamPolicy || null,
           outputPath: options.output || null,
+          embedAdvisorySnapshot: Boolean(options.embedAdvisorySnapshot),
           hmacSecret,
           keyId: options.keyId || null
         });

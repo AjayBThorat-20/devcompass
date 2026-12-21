@@ -13,6 +13,7 @@ const spawn = require('cross-spawn');
 const { DEFAULT_REGISTRY_URL, resolveRegistryConfig } = require('../../shared/services/registry-client');
 const { parsePackageSpec } = require('./package-spec');
 const { parseYarnLock, parsePnpmLock, parseBunLock, stripJsonCommentsAndTrailingCommas } = require('../../core/graph/lockfiles');
+const { loadWorkspacePackages } = require('../../core/graph/workspaces');
 
 const LOCKFILE_NAMES = ['package-lock.json', 'npm-shrinkwrap.json', 'pnpm-lock.yaml', 'yarn.lock', 'bun.lock', 'bun.lockb'];
 
@@ -331,7 +332,8 @@ async function resolveDependencyTree(rawSpecs, options = {}) {
           ...(rootPkg.dependencies ? { dependencies: rootPkg.dependencies } : {}),
           ...(rootPkg.devDependencies ? { devDependencies: rootPkg.devDependencies } : {}),
           ...(rootPkg.optionalDependencies ? { optionalDependencies: rootPkg.optionalDependencies } : {}),
-          ...(rootPkg.overrides ? { overrides: rootPkg.overrides } : {})
+          ...(rootPkg.overrides ? { overrides: rootPkg.overrides } : {}),
+          ...(rootPkg.workspaces ? { workspaces: rootPkg.workspaces } : {})
         };
       } catch { /* use minimal empty manifest */ }
     }
@@ -340,6 +342,28 @@ async function resolveDependencyTree(rawSpecs, options = {}) {
     const rootNpmrc = projectPath ? path.join(projectPath, '.npmrc') : null;
     if (rootNpmrc && fs.existsSync(rootNpmrc)) {
       fs.copyFileSync(rootNpmrc, path.join(tempDir, '.npmrc'));
+    }
+
+    // Copy workspace configuration and contained workspace member manifests so
+    // isolated preflight resolution sees the real workspace structure (Rev02 P0-01).
+    if (projectPath && fs.existsSync(projectPath)) {
+      const pnpmWsYaml = path.join(projectPath, 'pnpm-workspace.yaml');
+      if (fs.existsSync(pnpmWsYaml)) {
+        fs.copyFileSync(pnpmWsYaml, path.join(tempDir, 'pnpm-workspace.yaml'));
+      }
+      const realRoot = fs.realpathSync(projectPath);
+      const wsMembers = loadWorkspacePackages(projectPath, basePkg);
+      for (const ws of wsMembers) {
+        try {
+          const realWsDir = fs.realpathSync(ws.dir);
+          if (realWsDir !== realRoot && !realWsDir.startsWith(realRoot + path.sep)) continue;
+          const relDir = path.relative(realRoot, realWsDir);
+          const destDir = path.join(tempDir, relDir);
+          fs.mkdirSync(destDir, { recursive: true });
+          const wsPkgPath = path.join(ws.dir, 'package.json');
+          if (fs.existsSync(wsPkgPath)) fs.copyFileSync(wsPkgPath, path.join(destDir, 'package.json'));
+        } catch { /* skip unreadable member */ }
+      }
     }
 
     const resolverFn = lockfileResolver || defaultLockfileResolver;
@@ -507,12 +531,29 @@ function verifyInstalledLockfileIntegrities({
         }
         continue;
       }
+      if (actualList.length < expectedList.length) {
+        mismatches.push({
+          id,
+          reason: 'occurrence-count-mismatch',
+          expected: expectedList.length,
+          actual: actualList.length,
+          detail: `Expected ${expectedList.length} occurrence(s) of ${id}, found ${actualList.length} in post-install ${after.file || 'lockfile'}`
+        });
+      }
       for (const expOcc of expectedList) {
-        if (!expOcc?.integrity) continue;
-        const match = expOcc.path
+        const match = expOcc?.path
           ? actualList.find(a => a.path === expOcc.path)
           : null;
-        if (match && match.integrity && match.integrity !== expOcc.integrity && !(expectedIntegrities instanceof Map && expectedIntegrities.has(id))) {
+        if (expOcc?.path && !match) {
+          mismatches.push({
+            id,
+            path: expOcc.path,
+            reason: 'missing-expected-occurrence',
+            detail: `Expected occurrence ${id} at "${expOcc.path}" missing from post-install ${after.file || 'lockfile'}`
+          });
+          continue;
+        }
+        if (expOcc?.integrity && match && match.integrity && match.integrity !== expOcc.integrity && !(expectedIntegrities instanceof Map && expectedIntegrities.has(id))) {
           mismatches.push({
             id,
             path: expOcc.path,

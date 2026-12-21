@@ -124,10 +124,14 @@ async function createEvidenceBundle(projectPath = process.cwd(), options = {}) {
     (analysis.issues || []).flatMap(i => Array.isArray(i.advisoryIds) ? i.advisoryIds : (i.id ? [i.id] : []))
   ));
   const matchedAdvisories = snapshotStore.exportAdvisoriesByIds(referencedIds);
+  const fullAdvisorySnapshot = options.embedAdvisorySnapshot === true
+    ? snapshotStore.exportActiveGenerationSnapshot()
+    : null;
   const advisoryContentDigest = sha256Of({
     generationId: advisoryStatus.generation?.id || null,
     checksumSha256: advisoryStatus.generation?.checksum_sha256 || null,
-    matchedAdvisories
+    matchedAdvisories,
+    ...(fullAdvisorySnapshot ? { fullSnapshotCount: fullAdvisorySnapshot.advisories.length } : {})
   });
 
   const policyInputs = analysis._policyInputs || {
@@ -178,9 +182,11 @@ async function createEvidenceBundle(projectPath = process.cwd(), options = {}) {
       syncedAt: advisoryStatus.generation?.synced_at || null,
       advisoryContentDigest,
       matchedAdvisories,
+      fullSnapshotEmbedded: Boolean(fullAdvisorySnapshot),
       license: advisoryStatus.license,
       attribution: advisoryStatus.attribution
-    }
+    },
+    ...(fullAdvisorySnapshot ? { advisorySnapshot: fullAdvisorySnapshot } : {})
   };
 
   const artifactKeys = Object.keys(artifacts);
@@ -268,7 +274,8 @@ function verifyEvidenceBundle(bundle, {
     ? ['analysis', 'policyInputs', 'coverage', 'scanPlan', 'identity', 'cyclonedx', 'sarif', 'spdx', 'advisoryIndex']
     : ['analysis', 'cyclonedx', 'sarif', 'spdx', 'advisoryIndex'];
   const expectedChecksums = bundle.manifest.artifactChecksums || {};
-  for (const key of requiredKeys) {
+  const keysToVerify = Array.from(new Set([...requiredKeys, ...Object.keys(bundle.artifacts)]));
+  for (const key of keysToVerify) {
     if (!(key in bundle.artifacts)) {
       errors.push(`Missing required artifact "${key}"`);
       continue;
@@ -411,26 +418,29 @@ function replayEvidenceBundle(bundle, policyOverride = null, verifyOptions = {})
     ? evaluatePolicy(candidateIssues, effectivePolicy)
     : { matched: [], incomplete: !allChecksComplete, exitCode: 0 };
 
-  const hasHierarchyViolations = !policyOverride && (
-    (storedPolicy.waiverViolations?.length || 0) > 0
-    || (storedPolicy.policyViolations?.length || 0) > 0
-  );
+  const hasHierarchyViolations = (storedPolicy.waiverViolations?.length || 0) > 0
+    || (storedPolicy.policyViolations?.length || 0) > 0;
+  const overrideApplied = Boolean(policyOverride && Object.keys(policyOverride).length > 0);
+  // Authoritative hierarchy violations are NEVER erased silently; even during
+  // hypothetical override replay we explicitly surface `hierarchyViolationsPreserved`.
   const replayedExitCode = hasHierarchyViolations && policyResult.exitCode === 0
     ? 1
     : policyResult.exitCode;
 
   const originalExitCode = storedPolicy.exitCode ?? analysis.exitCode;
-  const overrideApplied = Boolean(policyOverride && Object.keys(policyOverride).length > 0);
   const match = replayedExitCode === originalExitCode;
 
   return {
     valid: true,
     replayed: true,
+    mode: overrideApplied ? 'hypothetical-override' : 'enforcement-replay',
     integrityValid: verification.integrityValid,
     signaturePresent: verification.signaturePresent,
     signatureValid: verification.signatureValid,
     authenticated: verification.authenticated,
     overrideApplied,
+    ...(overrideApplied ? { overrideNotice: 'Hypothetical override applied; authoritative hierarchy violations remain preserved and this is not original policy enforcement.' } : {}),
+    hierarchyViolationsPreserved: hasHierarchyViolations,
     originalExitCode,
     recordedExitCode: analysis.exitCode,
     replayedExitCode,
@@ -439,6 +449,7 @@ function replayEvidenceBundle(bundle, policyOverride = null, verifyOptions = {})
     advisoryGeneration: bundleGen,
     advisoryDigest: bundle.artifacts.advisoryIndex?.advisoryContentDigest || null,
     advisoryGenerationMismatch,
+    fullSnapshotEmbedded: Boolean(bundle.artifacts.advisorySnapshot),
     matchedCount: policyResult.matched.length,
     policyResult
   };

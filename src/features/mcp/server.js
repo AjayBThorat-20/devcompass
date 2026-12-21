@@ -70,6 +70,8 @@ function createMcpServer({
   callToolFn = callTool,
   readResourceFn = readResource,
   allowedRoots = null,
+  orgPolicy = null,
+  teamPolicy = null,
   maxMessageBytes = DEFAULT_MAX_MESSAGE_BYTES,
   maxHeaderBytes = DEFAULT_MAX_HEADER_BYTES,
   maxConcurrentCalls = DEFAULT_MAX_CONCURRENT_CALLS,
@@ -174,7 +176,12 @@ function createMcpServer({
         try {
           const toolArgs = params.arguments === undefined ? {} : params.arguments;
           const result = await runWithTimeout(
-            () => callToolFn(params.name, toolArgs, { allowedRoots: effectiveAllowedRoots, suppressStdout: false }),
+            () => callToolFn(params.name, toolArgs, {
+              allowedRoots: effectiveAllowedRoots,
+              suppressStdout: false,
+              ...(orgPolicy ? { orgPolicy } : {}),
+              ...(teamPolicy ? { teamPolicy } : {})
+            }),
             toolTimeoutMs,
             params.name
           );

@@ -150,9 +150,49 @@ async function queryEcosystemPackages(packages, { offline = false, useCache = tr
   const incompleteReasons = [];
   const vulnMap = new Map(); // `${eco}::${name}@${version}` -> { pkg, vulns }
 
+  const offlineLocalCap = offline
+    ? githubAdvisoryProvider.resolveAdvisoryCapability({ offline: true })
+    : null;
+
   for (const [ecosystem, targetMap] of byEco.entries()) {
     const targets = Array.from(targetMap.values());
     const misses = [];
+
+    if (offline && offlineLocalCap?.canScanOffline) {
+      // Bypass unversioned per-package cacheManager when querying an active local
+      // advisory generation so newer snapshots always take effect (Rev02 P0-06).
+      const localRes = githubAdvisoryProvider.batchQuery(
+        targets.map(m => ({ name: m.name, version: m.version, ecosystem })),
+        ecosystem
+      );
+      const ecoUnsupported = [];
+      for (const res of localRes) {
+        if (res.error) {
+          incomplete = true;
+          incompleteReasons.push(res.error);
+        }
+        if (Array.isArray(res.unsupportedRangeTypes) && res.unsupportedRangeTypes.length > 0) {
+          ecoUnsupported.push(...res.unsupportedRangeTypes);
+        }
+        const pkg = targetMap.get(`${res.package}@${res.version}`);
+        if (pkg && Array.isArray(res.vulnerabilities) && res.vulnerabilities.length > 0) {
+          vulnMap.set(`${ecosystem}::${pkg.id}`, { pkg, vulns: res.vulnerabilities });
+        }
+      }
+      if (offlineLocalCap.stale) {
+        incomplete = true;
+        incompleteReasons.push(`${ecosystem} offline scan used stale local advisory snapshot (${offlineLocalCap.generationId})`);
+      }
+      if (offlineLocalCap.completenessStatus === 'partial') {
+        incomplete = true;
+        incompleteReasons.push(`${ecosystem} offline scan used partial local advisory snapshot (${offlineLocalCap.generationId})`);
+      }
+      if (ecoUnsupported.length > 0) {
+        incomplete = true;
+        incompleteReasons.push(`${ecosystem} encountered unsupported range format(s): ${Array.from(new Set(ecoUnsupported)).join(', ')}`);
+      }
+      continue;
+    }
 
     if (useCache) {
       let cached = new Map();
@@ -177,40 +217,6 @@ async function queryEcosystemPackages(packages, { offline = false, useCache = tr
     if (misses.length === 0) continue;
 
     if (offline) {
-      const cap = githubAdvisoryProvider.resolveAdvisoryCapability({ offline: true });
-      if (cap.canScanOffline) {
-        const localRes = githubAdvisoryProvider.batchQuery(
-          misses.map(m => ({ name: m.name, version: m.version, ecosystem })),
-          ecosystem
-        );
-        const ecoUnsupported = [];
-        for (const res of localRes) {
-          if (res.error) {
-            incomplete = true;
-            incompleteReasons.push(res.error);
-          }
-          if (Array.isArray(res.unsupportedRangeTypes) && res.unsupportedRangeTypes.length > 0) {
-            ecoUnsupported.push(...res.unsupportedRangeTypes);
-          }
-          const pkg = targetMap.get(`${res.package}@${res.version}`);
-          if (pkg && Array.isArray(res.vulnerabilities) && res.vulnerabilities.length > 0) {
-            vulnMap.set(`${ecosystem}::${pkg.id}`, { pkg, vulns: res.vulnerabilities });
-          }
-        }
-        if (cap.stale) {
-          incomplete = true;
-          incompleteReasons.push(`${ecosystem} offline scan used stale local advisory snapshot (${cap.generationId})`);
-        }
-        if (cap.completenessStatus === 'partial') {
-          incomplete = true;
-          incompleteReasons.push(`${ecosystem} offline scan used partial local advisory snapshot (${cap.generationId})`);
-        }
-        if (ecoUnsupported.length > 0) {
-          incomplete = true;
-          incompleteReasons.push(`${ecosystem} encountered unsupported range format(s): ${Array.from(new Set(ecoUnsupported)).join(', ')}`);
-        }
-        continue;
-      }
       incomplete = true;
       incompleteReasons.push(`${ecosystem} OSV CVE check skipped in offline mode (${misses.length} package lookup(s); no local advisory snapshot)`);
       continue;

@@ -12,6 +12,7 @@ const path = require('path');
 const { getDevCompassHome, ensureSecureDir, secureFilePermissions } = require('../../shared/utils/devcompass-home');
 const { runCheck } = require('../preinstall');
 const { readLockfileNodes } = require('../preinstall/tree-resolver');
+const { extractWorkspacePatterns, loadWorkspacePackages, mergeRootAndWorkspaceDeps } = require('../../core/graph/workspaces');
 const { runPackageManager } = require('../../shared/utils/run-npm');
 
 const MAX_AUDIT_RECORDS = 1000;
@@ -121,17 +122,51 @@ function rotateAuditLogIfNeeded(logPath) {
   } catch { /* best-effort rotation */ }
 }
 
+function redactDeep(value, depth = 0) {
+  if (depth > 6 || value === null || value === undefined) return value;
+  if (typeof value === 'string') return redactSensitiveString(value);
+  if (Array.isArray(value)) return value.map(item => redactDeep(item, depth + 1));
+  if (typeof value === 'object') {
+    const out = {};
+    for (const [k, v] of Object.entries(value)) {
+      out[k] = redactDeep(v, depth + 1);
+    }
+    return out;
+  }
+  return value;
+}
+
+function isPathContainedIn(baseDir, candidatePath) {
+  const realBase = fs.existsSync(baseDir) ? fs.realpathSync(baseDir) : path.resolve(baseDir);
+  const absCandidate = path.resolve(baseDir, candidatePath);
+  let realCandidate = absCandidate;
+  if (fs.existsSync(absCandidate)) {
+    realCandidate = fs.realpathSync(absCandidate);
+  } else {
+    let cursor = absCandidate;
+    const missing = [];
+    while (cursor && !fs.existsSync(cursor)) {
+      const parent = path.dirname(cursor);
+      if (parent === cursor) break;
+      missing.unshift(path.basename(cursor));
+      cursor = parent;
+    }
+    const baseReal = fs.existsSync(cursor) ? fs.realpathSync(cursor) : path.resolve(cursor || '/');
+    realCandidate = path.join(baseReal, ...missing);
+  }
+  return realCandidate === realBase || realCandidate.startsWith(realBase + path.sep);
+}
+
+const SCOPE_PATH_FLAGS = new Set(['--prefix', '-C', '--cwd', '--lockfile-dir']);
+
 function appendAuditRecord(record) {
   const home = ensureSecureDir(getDevCompassHome());
   const logPath = path.join(home, 'install-audit.jsonl');
+  const redacted = redactDeep(record);
   const safeRecord = {
     timestamp: new Date().toISOString(),
-    ...record,
-    ...(record.projectPath ? { projectPath: redactSensitiveString(record.projectPath) } : {}),
-    ...(Array.isArray(record.rawArgs) ? { rawArgs: redactArgs(record.rawArgs) } : {}),
-    ...(Array.isArray(record.specs) ? { specs: record.specs.map(redactSensitiveString) } : {}),
-    ...(record.registryUrl ? { registryUrl: redactSensitiveString(record.registryUrl) } : {}),
-    ...(record.reason ? { reason: redactSensitiveString(record.reason) } : {})
+    ...redacted,
+    ...(Array.isArray(record.rawArgs) ? { rawArgs: redactArgs(record.rawArgs) } : {})
   };
   fs.appendFileSync(logPath, `${JSON.stringify(safeRecord)}\n`, { encoding: 'utf8', mode: 0o600 });
   secureFilePermissions(logPath, 0o600);
@@ -305,26 +340,75 @@ function extractSpecsFromPmArgs(pmOrArgs = [], maybeArgs = null) {
   };
 }
 
+function validateScopeFlags(projectPath, passthroughFlags = [], workspaceArgs = []) {
+  for (let i = 0; i < passthroughFlags.length; i++) {
+    const token = String(passthroughFlags[i]);
+    const eqIdx = token.indexOf('=');
+    const flagName = eqIdx > 0 ? token.slice(0, eqIdx) : token;
+    const val = eqIdx > 0 ? token.slice(eqIdx + 1) : (i + 1 < passthroughFlags.length ? String(passthroughFlags[i + 1]) : null);
+    if (SCOPE_PATH_FLAGS.has(flagName) && val) {
+      if (!isPathContainedIn(projectPath, val)) {
+        return `Flag "${flagName}" target "${val}" escapes guarded project root "${projectPath}"`;
+      }
+    }
+  }
+  for (let i = 0; i < workspaceArgs.length; i += 2) {
+    const flag = workspaceArgs[i];
+    const val = workspaceArgs[i + 1];
+    if ((flag === '--workspace' || flag === '-w') && val && (path.isAbsolute(val) || val.includes('..'))) {
+      if (!isPathContainedIn(projectPath, val)) {
+        return `Workspace selector "${val}" escapes guarded project root "${projectPath}"`;
+      }
+    }
+  }
+  return null;
+}
+
 function collectManifestSpecs(projectPath) {
   const pkgPath = path.join(projectPath, 'package.json');
-  if (!fs.existsSync(pkgPath)) return { specs: [], error: 'No package.json found in project directory' };
+  if (!fs.existsSync(pkgPath)) return { specs: [], workspaceCount: 0, error: 'No package.json found in project directory' };
   let pkg;
   try {
     pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
   } catch (err) {
-    return { specs: [], error: `Invalid package.json: ${err.message}` };
+    return { specs: [], workspaceCount: 0, error: `Invalid package.json: ${err.message}` };
   }
+
+  // Discover all workspace members so an empty root manifest with workspace
+  // declarations is never treated as an empty no-op install (Rev02 P0-01).
+  const patterns = extractWorkspacePatterns(projectPath, pkg);
+  const workspacePackages = loadWorkspacePackages(projectPath, pkg);
+  for (const ws of workspacePackages) {
+    if (!isPathContainedIn(projectPath, ws.dir)) {
+      return { specs: [], workspaceCount: workspacePackages.length, error: `Workspace member "${ws.name}" resolves outside project root` };
+    }
+  }
+  if (patterns.length > 0 && workspacePackages.length === 0) {
+    return {
+      specs: [],
+      workspaceCount: 0,
+      workspaceDeclared: true,
+      error: `Workspace patterns (${patterns.join(', ')}) declared but no readable workspace member manifests were resolved; refusing empty-tree allowance`
+    };
+  }
+
+  const merged = mergeRootAndWorkspaceDeps(pkg, workspacePackages);
   const specs = [];
+  const seen = new Set();
   for (const section of ['dependencies', 'devDependencies', 'optionalDependencies']) {
-    const map = pkg?.[section];
+    const map = merged?.[section];
     if (!map || typeof map !== 'object') continue;
     for (const [name, range] of Object.entries(map)) {
       if (typeof range === 'string' && range.trim()) {
-        specs.push(`${name}@${range.trim()}`);
+        const spec = `${name}@${range.trim()}`;
+        if (!seen.has(spec)) {
+          seen.add(spec);
+          specs.push(spec);
+        }
       }
     }
   }
-  return { specs, error: null };
+  return { specs, workspaceCount: workspacePackages.length, workspaceDeclared: patterns.length > 0, error: null };
 }
 
 async function runProtectedInstall(pm, pmArgs = [], options = {}) {
@@ -374,6 +458,33 @@ async function runProtectedInstall(pm, pmArgs = [], options = {}) {
       installed: false,
       incomplete: true,
       incompleteReason: reason,
+      exitCode: 3,
+      audit: rec
+    };
+  }
+
+  // Enforce containment on --prefix / -C / --cwd / --lockfile-dir / --workspace flags
+  const scopeError = validateScopeFlags(projectPath, parsed.passthroughFlags, parsed.workspaceArgs);
+  if (scopeError) {
+    const rec = appendAuditRecord({
+      pm: validPm,
+      mode: 'ambiguous',
+      projectPath,
+      rawArgs: pmArgs,
+      specs: parsed.specs,
+      verdict: 'block',
+      exitCode: 3,
+      executed: false,
+      reason: scopeError
+    });
+    return {
+      verdict: 'block',
+      mode: 'ambiguous',
+      passthrough: false,
+      executed: false,
+      installed: false,
+      incomplete: true,
+      incompleteReason: scopeError,
       exitCode: 3,
       audit: rec
     };
@@ -578,20 +689,36 @@ function generateProtectShim({ packageManager = 'npm', shell = 'bash' } = {}) {
     ].join('\n');
   }
   const casePattern = verbs.join('|');
+  const bareRoutesToGuard = pm === 'yarn' || pm === 'pnpm' || pm === 'bun';
   return [
     `# Opt-in DevCompass install guard for ${pm}`,
     `${pm}() {`,
+    ...(bareRoutesToGuard ? [
+      `  if [ "$#" -eq 0 ]; then`,
+      `    devcompass protect run ${pm}`,
+      `    return $?`,
+      `  fi`
+    ] : []),
     `  local _dc_verb=""`,
     `  local _dc_skip=0`,
     `  for _dc_arg in "$@"; do`,
     `    if [ "$_dc_skip" -eq 1 ]; then _dc_skip=0; continue; fi`,
     `    case "$_dc_arg" in`,
-    `      --registry|--tag|--workspace|-w|--filter|-F|--prefix|-C|--cwd) _dc_skip=1; continue ;;`,
+    `      --registry|--tag|--workspace|-w|--filter|-F|--prefix|-C|--cwd|--lockfile-dir|--store-dir) _dc_skip=1; continue ;;`,
     `      --*) continue ;;`,
     `      -*) continue ;;`,
     `      *) _dc_verb="$_dc_arg"; break ;;`,
     `    esac`,
     `  done`,
+    ...(bareRoutesToGuard ? [
+      `  if [ -z "$_dc_verb" ]; then`,
+      `    case " $* " in`,
+      `      *" --version "*|*" -v "*|*" --help "*|*" -h "*) command ${pm} "$@" ;;`,
+      `      *) devcompass protect run ${pm} -- "$@" ;;`,
+      `    esac`,
+      `    return $?`,
+      `  fi`
+    ] : []),
     `  case "$_dc_verb" in`,
     `    ${casePattern}) devcompass protect run ${pm} -- "$@" ;;`,
     `    *) command ${pm} "$@" ;;`,

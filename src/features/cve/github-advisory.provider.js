@@ -100,6 +100,7 @@ async function syncFromArchiveStream(stream, options = {}) {
   let filteredCount = 0;
   let oversizeCount = 0;
   let capExceededCount = 0;
+  let strictError = null;
   const partialReasons = [];
 
   const tarWriter = createTarWritable({
@@ -126,6 +127,7 @@ async function syncFromArchiveStream(stream, options = {}) {
       return true;
     },
     onEntry: ({ name, buffer }) => {
+      if (strictError) return;
       if (records.length >= maxRecords) {
         capExceededCount++;
         rejectedCount++;
@@ -138,17 +140,18 @@ async function syncFromArchiveStream(stream, options = {}) {
         } else {
           rejectedCount++;
           if (partialReasons.length < 20) partialReasons.push(`missing-id:${name}`);
-          if (options.strict) throw new Error(`Advisory ${name} missing required id`);
+          if (options.strict) strictError = new Error(`Advisory ${name} missing required id`);
         }
       } catch (err) {
         rejectedCount++;
         if (partialReasons.length < 20) partialReasons.push(`malformed-json:${name}`);
-        if (options.strict) throw new Error(`Malformed JSON advisory ${name}: ${err.message}`);
+        if (options.strict) strictError = new Error(`Malformed JSON advisory ${name}: ${err.message}`);
       }
     }
   });
 
   await pipeline(stream, tarWriter);
+  if (strictError) throw strictError;
   if (oversizeCount > 0) partialReasons.push(`oversize-entries:${oversizeCount}`);
   if (capExceededCount > 0) partialReasons.push(`record-cap-exceeded:${capExceededCount}(max=${maxRecords})`);
   if (records.length === 0 && options.allowEmpty !== true) {

@@ -25,6 +25,7 @@ const {
 } = require('../security/slopsquatting.detector');
 const { classifyLicenseStatus, isLicenseBlocked, validateFailOn, EXIT_CODES } = require('../../core/services/policy-gate');
 const { loadProjectConfig } = require('../../core/config/project-config');
+const { resolveEffectivePolicy: resolveCentralEffectivePolicy } = require('../../core/config/org-policy');
 const { getLocalWorkspaceNames } = require('../../core/graph/workspaces');
 const { getSeverityWeight } = require('../../core/utils/severity');
 const { parsePackageSpec, resolveTargetVersion } = require('./package-spec');
@@ -143,20 +144,44 @@ function resolveEffectivePolicy(options = {}) {
     failOn = null,
     failOnLicenses = null,
     failOnUnknownLicense = null,
-    failOnInvalidLicense = null
+    failOnInvalidLicense = null,
+    orgPolicy = null,
+    teamPolicy = null,
+    jobPolicy = null,
+    allowIncomplete = null,
+    failOnIncomplete = null
   } = options;
 
   const projectConfig = loadProjectConfig(projectPath);
+  const eff = resolveCentralEffectivePolicy({
+    projectPath,
+    projectConfig,
+    orgPolicy,
+    teamPolicy,
+    rawOptions: {
+      failOn,
+      failOnLicenses,
+      failOnUnknownLicense,
+      failOnInvalidLicense,
+      allowIncomplete,
+      failOnIncomplete,
+      jobPolicy
+    },
+    contextSource: 'preinstall'
+  });
 
   return {
-    failOn: validateFailOn(failOn) || projectConfig?.failOn?.severity || 'high',
-    failOnLicenses: failOnLicenses && failOnLicenses.length > 0 ? failOnLicenses : (projectConfig?.failOn?.licenses || []),
-    failOnUnknownLicense: failOnUnknownLicense !== null
-      ? Boolean(failOnUnknownLicense)
-      : Boolean(projectConfig?.policy?.failOnUnknownLicense),
-    failOnInvalidLicense: failOnInvalidLicense !== null
-      ? Boolean(failOnInvalidLicense)
-      : Boolean(projectConfig?.policy?.failOnInvalidLicense)
+    failOn: eff.effectiveFailOn || 'high',
+    failOnLicenses: [...eff.effectiveFailOnLicenses],
+    failOnUnknownLicense: eff.effectiveFailOnUnknownLicense,
+    failOnInvalidLicense: eff.effectiveFailOnInvalidLicense,
+    requiresStrict: eff.requiresStrict,
+    failOnIncomplete: eff.requiresStrict ? true : Boolean(failOnIncomplete || eff.effectiveFailOnIncomplete),
+    allowIncomplete: eff.requiresStrict ? false : Boolean(eff.effectiveAllowIncomplete),
+    waiverViolations: [...eff.waiverViolations],
+    policyViolations: [...eff.policyViolations],
+    origins: eff.origins,
+    compliant: eff.compliant
   };
 }
 
@@ -270,10 +295,17 @@ async function checkPackageBeforeInstall(rawSpec, options = {}) {
 
   const parsed = parsePackageSpec(rawSpec);
   const policy = resolveEffectivePolicy(options);
+  const effectiveStrict = Boolean(strict || policy.requiresStrict);
+  const effectiveFailOnIncomplete = Boolean(failOnIncomplete || policy.failOnIncomplete);
 
   if (parsed.isRemoteUrl) {
     const remote = buildRemoteSpecReport(parsed, rawSpec, { install, allowRemote });
-    const { verdict, exitCode } = summarizeVerdict(remote.findings, false, { failOn: policy.failOn, strict, failOnIncomplete });
+    if (policy.waiverViolations.length > 0 || policy.policyViolations.length > 0) {
+      for (const v of [...policy.waiverViolations, ...policy.policyViolations]) {
+        remote.findings.push({ ruleId: 'policy-hierarchy-violation', severity: 'HIGH', blocking: true, message: v });
+      }
+    }
+    const { verdict, exitCode } = summarizeVerdict(remote.findings, false, { failOn: policy.failOn, strict: effectiveStrict, failOnIncomplete: effectiveFailOnIncomplete });
     return { ...remote, verdict, exitCode };
   }
 
@@ -288,7 +320,10 @@ async function checkPackageBeforeInstall(rawSpec, options = {}) {
         message: `Package name resembles popular package "${typoMatch.similarTo}" (download telemetry skipped offline)`
       });
     }
-    const { verdict, exitCode } = summarizeVerdict(findings, true, { failOn: policy.failOn, strict, failOnIncomplete });
+    for (const v of [...policy.waiverViolations, ...policy.policyViolations]) {
+      findings.push({ ruleId: 'policy-hierarchy-violation', severity: 'HIGH', blocking: true, message: v });
+    }
+    const { verdict, exitCode } = summarizeVerdict(findings, true, { failOn: policy.failOn, strict: effectiveStrict, failOnIncomplete: effectiveFailOnIncomplete });
     return {
       spec: rawSpec,
       package: parsed.name,
@@ -308,6 +343,9 @@ async function checkPackageBeforeInstall(rawSpec, options = {}) {
   let incomplete = false;
   const incompleteReasons = [];
   const findings = [];
+  for (const v of [...policy.waiverViolations, ...policy.policyViolations]) {
+    findings.push({ ruleId: 'policy-hierarchy-violation', severity: 'HIGH', blocking: true, message: v });
+  }
 
   const packumentResult = await fetchPackument(parsed.name, { projectPath, env: options.env });
   if (packumentResult.found === false) {
@@ -681,8 +719,8 @@ async function checkPackageBeforeInstall(rawSpec, options = {}) {
 
   const { verdict, exitCode } = summarizeVerdict(findings, incomplete, {
     failOn: policy.failOn,
-    strict,
-    failOnIncomplete
+    strict: effectiveStrict,
+    failOnIncomplete: effectiveFailOnIncomplete
   });
 
   return {

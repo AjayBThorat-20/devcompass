@@ -32,11 +32,16 @@ module.exports = function registerAnalyzeCommand(program) {
     .option('--threshold <score>', 'Health score threshold for CI mode (default: 7.0)', '7.0')
     .option('--ecosystem', 'Also run the ecosystem/predictive checks (they call GitHub\'s API: 60 requests an hour without GITHUB_TOKEN)')
     .option('--unused-code', 'Also check unused files, exports, functions, TypeScript types, unlisted deps, and unresolved imports')
+    .option('--no-unused-code', 'Skip unused-code analysis even in comprehensive auto-discovery mode')
     .option('--container', 'Also scan Dockerfiles, Compose files, container image archives, and OS package CVEs')
+    .option('--no-container', 'Skip detected Dockerfile/Compose container checks')
     .option('--image <ref>', 'Inspect a local Docker/Podman image reference alongside project dependencies (implies --container)')
     .option('--container-tarball <file>', 'Inspect a Docker/OCI image tarball alongside project dependencies (implies --container)')
     .option('--polyglot', 'Also scan Python, Go, Rust, and Java dependencies alongside npm/pnpm/yarn/bun')
+    .option('--no-polyglot', 'Skip detected Python/Go/Rust/Java ecosystem checks')
     .option('--langs <list>', 'Filter multi-language ecosystems (e.g. python,go,rust,java — implies --polyglot)')
+    .option('--org-policy <file>', 'Path to organization policy JSON file')
+    .option('--team-policy <file>', 'Path to team policy JSON file')
     .option('--offline', 'Skip every check that needs the network')
     .option('--silent', 'Silent mode - no output')
     .option('--no-history', 'Skip saving snapshot to history database')
@@ -93,18 +98,26 @@ module.exports = function registerAnalyzeCommand(program) {
           failOnUnknownLicense: options.failOnUnknownLicense === true ? true : null,
           failOnInvalidLicense: options.failOnInvalidLicense === true ? true : null,
           reachableOnly: options.reachableOnly === true ? true : null,
-          includeReachability: options.reachability !== false,
+          includeReachability: options.reachability === false ? false : undefined,
           onlyDirect: options.onlyDirect === true,
           failOnIncomplete: options.failOnIncomplete === true ? true : null,
           allowIncomplete: options.allowIncomplete === true ? true : null,
+          orgPolicy: options.orgPolicy || null,
+          teamPolicy: options.teamPolicy || null,
+          zeroConfig: true,
+          comprehensive: true,
           _entrypoint: 'cli',
           baseline: !!options.baseline,
           includeEcosystem: !!options.ecosystem,
-          includeUnusedCode: !!options.unusedCode,
-          includeContainer: !!(options.container || options.image || options.containerTarball),
+          includeUnusedCode: options.unusedCode === false ? false : (options.unusedCode === true ? true : undefined),
+          includeContainer: (options.container === true || options.image || options.containerTarball)
+            ? true
+            : (options.container === false ? false : undefined),
           containerImage: options.image || null,
           containerTarball: options.containerTarball || null,
-          includePolyglot: !!(options.polyglot || options.langs),
+          includePolyglot: (options.polyglot === true || options.langs)
+            ? true
+            : (options.polyglot === false ? false : undefined),
           polyglotLangs: options.langs || null,
           offline: !!options.offline,
           summaryFile: options.summaryFile || null
