@@ -256,8 +256,35 @@ function readLockfileNodes(projectPath, packageManager = null) {
   }
 }
 
-function defaultLockfileResolver({ tempDir, specs, registryUrl, packageManager = 'npm', passthroughFlags = [], timeout = 60000 }) {
+function defaultLockfileResolver({ tempDir, specs, registryUrl, packageManager = 'npm', passthroughFlags = [], env = process.env, timeout = 60000 }) {
   const pm = ['npm', 'pnpm', 'yarn', 'bun'].includes(packageManager) ? packageManager : 'npm';
+  if (pm === 'pnpm') {
+    const hasExplicitRegistry = (passthroughFlags || []).some(f => f === '--registry' || String(f).startsWith('--registry='));
+    const safePnpmFlags = (passthroughFlags || []).filter(f => f !== '--no-audit' && f !== '--no-fund' && f !== '--no-progress');
+    const args = specs.length > 0
+      ? ['add', '--lockfile-only', '--ignore-scripts', '--config.auto-install-peers=false']
+      : ['install', '--lockfile-only', '--ignore-scripts', '--config.auto-install-peers=false'];
+    if (!hasExplicitRegistry && registryUrl && registryUrl !== DEFAULT_REGISTRY_URL) {
+      args.push(`--registry=${registryUrl}`);
+    }
+    if (safePnpmFlags.length > 0) args.push(...safePnpmFlags);
+    if (specs.length > 0) args.push(...specs);
+
+    const result = spawn.sync('pnpm', args, {
+      cwd: tempDir,
+      encoding: 'utf8',
+      timeout,
+      maxBuffer: 20 * 1024 * 1024,
+      windowsHide: true,
+      env: { ...env, npm_config_manage_package_manager_versions: 'false', CI: 'true' }
+    });
+    if (result.error) throw result.error;
+    if (result.status !== 0) {
+      const detail = (result.stderr || result.stdout || '').trim().split('\n')[0];
+      throw new Error(`pnpm --lockfile-only exited with code ${result.status}${detail ? `: ${detail}` : ''}`);
+    }
+    return;
+  }
   if (pm !== 'npm') {
     throw new Error(`Isolated lockfile-only preflight resolution is not yet implemented for "${pm}"; refusing to substitute npm resolution`);
   }
@@ -283,7 +310,8 @@ function defaultLockfileResolver({ tempDir, specs, registryUrl, packageManager =
     encoding: 'utf8',
     timeout,
     maxBuffer: 20 * 1024 * 1024,
-    windowsHide: true
+    windowsHide: true,
+    env
   });
   if (result.error) throw result.error;
   if (result.status !== 0) {
@@ -367,7 +395,7 @@ async function resolveDependencyTree(rawSpecs, options = {}) {
     }
 
     const resolverFn = lockfileResolver || defaultLockfileResolver;
-    await resolverFn({ tempDir, specs: registrySpecs, registryUrl, packageManager, passthroughFlags, timeout, projectPath });
+    await resolverFn({ tempDir, specs: registrySpecs, registryUrl, packageManager, passthroughFlags, env, timeout, projectPath });
 
     const resolvedLock = readLockfileNodes(tempDir, packageManager === 'npm' ? 'npm' : packageManager);
     if (!resolvedLock.exists || resolvedLock.error) {

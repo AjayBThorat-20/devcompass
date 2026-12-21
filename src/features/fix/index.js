@@ -19,6 +19,7 @@ const semver = require('semver');
 const SemverValidator = require('../../shared/utils/semver-validator');
 const { runAnalyze } = require('../analyze');
 const { detectPackageManager, loadDependencyGraph } = require('../../core/graph');
+const { resolveEffectivePolicy } = require('../../core/config/org-policy');
 const processManager = require('../../shared/utils/process-manager');
 const logger = require('../../shared/utils/logger').default;
 
@@ -223,6 +224,8 @@ async function runFix(options = {}) {
     migrateSyntax: migrateSyntaxEnabled = false,
     allowExternalAI = false,
     allowIncomplete = false,
+    orgPolicy = null,
+    teamPolicy = null,
     overrideRange = 'exact',
     verify = false,
     testCmd = null,
@@ -239,9 +242,25 @@ async function runFix(options = {}) {
 
   try {
     const packageManager = detectPackageManager(projectPath) || 'npm';
+    const effectivePolicy = resolveEffectivePolicy({
+      projectPath,
+      orgPolicy,
+      teamPolicy,
+      rawOptions: { allowIncomplete: allowIncomplete ? true : null },
+      contextSource: 'fix'
+    });
+    const effectiveAllowIncomplete = effectivePolicy.requiresStrict ? false : Boolean(allowIncomplete);
 
     const analyzeFn = analyzeOverride || runAnalyze;
-    const analysisResult = await analyzeFn({ projectPath, mode: 'silent', silent: true, json: false, saveHistory: false });
+    const analysisResult = await analyzeFn({
+      projectPath,
+      mode: 'silent',
+      silent: true,
+      json: false,
+      saveHistory: false,
+      orgPolicy,
+      teamPolicy
+    });
     const beforeScore = analysisResult.healthScore;
     const issues = analysisResult.issues;
 
@@ -321,7 +340,7 @@ async function runFix(options = {}) {
       const executor = executorOverride || new FixExecutor(projectPath, {
         packageManager,
         overrideRange,
-        allowIncomplete,
+        allowIncomplete: effectiveAllowIncomplete,
         ...(typeof screenTarget === 'function' ? { screenTarget } : {}),
         ...(screenBeforeInstall !== undefined ? { screenBeforeInstall } : {})
       });
@@ -398,7 +417,7 @@ async function runFix(options = {}) {
       if (!npmSucceeded && migratedCount === 0) {
         if (fixSession && !fixSessionFinalized) cleanupTemporarySession(fixSession);
         if (hasFailures) process.exitCode = 1;
-        const afterAnalysis = await analyzeFn({ projectPath, mode: 'silent', silent: true, json: false, noCache: true, saveHistory: false });
+        const afterAnalysis = await analyzeFn({ projectPath, mode: 'silent', silent: true, json: false, noCache: true, saveHistory: false, orgPolicy, teamPolicy });
         renderFixResult(executor, beforeScore, afterAnalysis.healthScore);
         return {
           status: hasFailures ? 'execution_failed' : 'verification_skipped',
@@ -448,7 +467,7 @@ async function runFix(options = {}) {
         }
       }
 
-      const afterAnalysis = await analyzeFn({ projectPath, mode: 'silent', silent: true, json: false, noCache: true, saveHistory: false });
+      const afterAnalysis = await analyzeFn({ projectPath, mode: 'silent', silent: true, json: false, noCache: true, saveHistory: false, orgPolicy, teamPolicy });
       const remediationCheck = verifyTargetedVulnerabilities(executedSecurityActions, afterAnalysis);
       const shouldEnforceSecurityRescan = Boolean(
         executedSecurityActions.length > 0

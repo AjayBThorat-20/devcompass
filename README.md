@@ -214,7 +214,7 @@ devcompass backup list        # find the backup to restore if you need to roll b
 - Container OS inventory supports Alpine APK, Debian/Ubuntu/Distroless DPKG, and RPM SQLite databases (`rpmdb.sqlite` / RPM manifests) natively; legacy BerkeleyDB `Packages` images flag `incomplete` unless exported with `rpmdb.sqlite` or a structured manifest.
 - Cross-language Python/Go reachability (`cross-lang.analyzer.js`) uses `python3 -B` AST parsing when available (JS tokenizer fallback otherwise) and a lexer-aware Go import/dot-import scanner. Because full transitive dependency internals and Go SSA/type resolution are not evaluated, negative results conservatively report `unknown` (`coverageComplete: false`) and never waive policies or emit CycloneDX VEX `not_affected`.
 - Offline CVE scanning uses the local GitHub Advisory DB snapshot (`devcompass cve sync`) when present without calling online enrichment (`NVD`/`KEV`/`EPSS`); missing, stale, partial, or unsupported range snapshots report `incomplete: true` instead of clean.
-- Local `devcompass protect` isolated lockfile-only preflight resolution is implemented for `npm`; non-npm package managers require an explicit resolver or fail closed when preflight verification is unsupported.
+- Local `devcompass protect` isolated lockfile-only preflight resolution is implemented and verified for `npm` and `pnpm`; `yarn` and `bun` require an explicit resolver or fail closed when preflight verification is unsupported.
 - `devcompass team serve` is a self-hosted HTTP MVP; non-loopback binds require authentication (`bearerToken`/`tokens`) and must sit behind a TLS-terminating reverse proxy.
 - `devcompass monitor watch` registers baselines and `monitor check` performs one-shot checks (ideal for CI/cron); opt-in in-process scheduling is available via `startMonitorScheduler()` in the programmatic API.
 - `npm audit` (HIGH and CRITICAL findings) applies to npm projects only; automated `devcompass fix` supports `npm`, `pnpm`, `yarn`, and `bun`.
@@ -275,9 +275,9 @@ const replay = replayEvidenceBundle(bundle);
 ## Testing & Verification
 
 ```bash
-npm run lint             # zero-dependency syntax, JSON, LF, and safety checks (291 JS, 10 JSON)
+npm run lint             # zero-dependency syntax, JSON, LF, and safety checks (292 JS, 10 JSON)
 npm run docs:check       # verify synced README metrics & Exit Codes table
-npm run test:coverage    # 510 unit tests via node:test + c8 (--lines 85 gate; 508 executed, 508 pass, 0 skip, 88.09% line coverage)
+npm run test:coverage    # 513 unit tests via node:test + c8 (--lines 85 gate; 511 executed, 511 pass, 0 skip, 88.40% line coverage)
 npm run test:aggressive  # 26 fuzzing, policy-gate, container, polyglot, SARIF/SBOM, traversal, and 20x concurrency checks
 npm run benchmark        # reproducible 2,000-node JS, 400-pkg Py/Rs/Go, container tar, AST cache & incremental benchmarks
 ```

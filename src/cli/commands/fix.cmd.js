@@ -21,6 +21,8 @@ module.exports = function registerFixCommand(program) {
     .option('--verify', 'Run the project test suite after applying fixes and automatically roll back on failure')
     .option('--test-cmd <command>', 'Custom test command used with --verify (default: detected package manager test)')
     .option('--allow-incomplete', 'Allow installing fixes even if pre-install target screening is incomplete (e.g. offline)', false)
+    .option('--org-policy <file>', 'Path to organization policy JSON file')
+    .option('--team-policy <file>', 'Path to team policy JSON file')
     .option('--caret-overrides', 'Write ^version instead of exact pinned versions for --overrides', false)
     .action(async (action, options) => {
       try {
@@ -48,6 +50,8 @@ module.exports = function registerFixCommand(program) {
           migrateSyntax: options.migrateSyntax,
           allowExternalAI: !!options.allowExternalAi,
           allowIncomplete: !!options.allowIncomplete,
+          orgPolicy: options.orgPolicy || null,
+          teamPolicy: options.teamPolicy || null,
           overrideRange: options.caretOverrides ? 'caret' : 'exact',
           verify: !!options.verify,
           testCmd: options.testCmd || null
