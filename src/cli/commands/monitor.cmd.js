@@ -10,6 +10,8 @@ module.exports = function registerMonitorCommand(program) {
     .option('--name <name>', 'Friendly label for the watch')
     .option('--offline', 'Run offline-capable checks only')
     .option('--fail-on-drift', 'Exit 1 when new regressions or KEV promotions are detected')
+    .option('--allow-incomplete', 'Permit incomplete monitor scans without returning exit 2')
+    .option('--idempotency-key <key>', 'Prevent duplicate drift events across retried check runs')
     .option('--webhook <url>', 'Optional HTTPS webhook URL to notify on regressions')
     .option('--json', 'Output JSON')
     .action(async (action, target, options) => {
@@ -19,18 +21,27 @@ module.exports = function registerMonitorCommand(program) {
         if (action === 'watch') {
           const res = await monitor.watchProject(targetPath, { name: options.name, offline: Boolean(options.offline) });
           if (options.json) console.log(JSON.stringify(res, null, 2));
-          else console.log(`✔ Registered watch ${res.id} for ${res.projectPath} (${res.snapshot.issues.length} baseline findings)`);
+          else console.log(`✔ Registered watch ${res.id} for ${res.projectPath} (${res.snapshot.issues.length} baseline findings${res.incomplete ? ', incomplete' : ''})`);
           return;
         }
         if (action === 'check') {
           const res = await monitor.checkWatch(targetPath, {
             offline: Boolean(options.offline),
             failOnDrift: Boolean(options.failOnDrift),
+            allowIncomplete: Boolean(options.allowIncomplete),
+            idempotencyKey: options.idempotencyKey || null,
             webhookUrl: options.webhook || null
           });
           if (options.json) console.log(JSON.stringify(res, null, 2));
           else monitor.renderMonitorCheck(res);
           if (res.exitCode !== 0) process.exitCode = res.exitCode;
+          return;
+        }
+        if (action === 'status') {
+          const st = monitor.getWatchStatus(targetPath);
+          if (!st) throw new Error(`Watch not found: ${targetPath}`);
+          if (options.json) console.log(JSON.stringify(st, null, 2));
+          else console.log(`Watch ${st.id} (${st.name}): seq=${st.scanSequence}, lastDelivery=${st.lastDeliveryStatus || 'none'}, lastAck=${st.lastAcknowledgedAt || 'none'}`);
           return;
         }
         if (action === 'unwatch') {

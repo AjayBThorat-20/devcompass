@@ -129,9 +129,13 @@ describe('Step 36 (v6.3–v7.0): Monitor, Protect, Cross-Lang Reachability, Team
           { name: 'requests', symbols: ['get'] }
         ]
       });
-      assert.equal(pyRes.coverageComplete, true);
+      assert.equal(pyRes.coverageComplete, false);
       assert.equal(pyRes.findings[0].status, 'function-reachable');
-      assert.equal(pyRes.findings[1].status, 'not-imported');
+      assert.equal(pyRes.findings[0].reachable, true);
+      assert.equal(pyRes.findings[0].exploitable, false);
+      assert.equal(pyRes.findings[1].status, 'unknown');
+      assert.equal(pyRes.findings[1].reachable, null);
+      assert.equal(pyRes.findings[1].coverageComplete, false);
 
       // Dynamic Python import forces unknown for unimported targets
       fs.writeFileSync(path.join(pyDir, 'dyn.py'), 'import importlib\nm = importlib.import_module("requests")\n');
@@ -154,7 +158,10 @@ describe('Step 36 (v6.3–v7.0): Monitor, Protect, Cross-Lang Reachability, Team
         ]
       });
       assert.equal(goRes.findings[0].status, 'function-reachable');
-      assert.equal(goRes.findings[1].status, 'not-imported');
+      assert.equal(goRes.findings[0].reachable, true);
+      assert.equal(goRes.findings[0].exploitable, false);
+      assert.equal(goRes.findings[1].status, 'unknown');
+      assert.equal(goRes.findings[1].coverageComplete, false);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }

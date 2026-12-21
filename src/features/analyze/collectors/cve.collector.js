@@ -25,11 +25,11 @@ function resolveNearestFix(fixedVersions, installedVersion) {
   return pool[0].version;
 }
 
-async function collectCVEData(projectPath, packageJson = null, graph = null, { useCache = true, targetPackages = null } = {}) {
+async function collectCVEData(projectPath, packageJson = null, graph = null, { useCache = true, targetPackages = null, offline = false } = {}) {
   try {
     // AR-01: with a lockfile graph, this checks every installed
     // name@version in the tree, not just the direct dependencies.
-    const result = await vulnerabilityChecker.checkProject(projectPath, packageJson, { graph, useCache, targetPackages });
+    const result = await vulnerabilityChecker.checkProject(projectPath, packageJson, { graph, useCache, targetPackages, offline });
     const rawVulns = result.vulnerabilities || [];
 
     const issues = rawVulns.length === 0 ? [] : collapsePerPackage(rawVulns);
@@ -42,6 +42,8 @@ async function collectCVEData(projectPath, packageJson = null, graph = null, { u
       issues.incomplete = true;
       issues.incompleteReason = result.error || 'CVE scan could not complete';
     }
+    if (result.provenance) issues.provenance = result.provenance;
+    if (result.enrichmentStatus) issues.enrichmentStatus = result.enrichmentStatus;
 
     return issues;
   } catch (error) {

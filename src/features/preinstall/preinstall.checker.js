@@ -788,6 +788,9 @@ async function checkPackagesBeforeInstall(rawSpecs, options = {}) {
       projectPath: options.projectPath || process.cwd(),
       env: options.env,
       timeout: options.treeTimeout,
+      packageManager: options.packageManager || 'npm',
+      passthroughFlags: Array.isArray(options.passthroughFlags) ? options.passthroughFlags : [],
+      registryUrl: options.registryUrl || null,
       lockfileResolver: options.lockfileResolver
     });
 

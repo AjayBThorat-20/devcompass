@@ -3,6 +3,7 @@
 const chalk = require('chalk');
 const { ConsoleFormatter } = require('../../../core/formatters/console-formatter');
 const { getTopIssues, createRanker } = require('../../../core/services/issue-ranker');
+const { formatCoverageSummary } = require('../../../core/services/coverage');
 const { version } = require('../../../../package.json');
 
 function renderDeepOutput(issues, metadata) {
@@ -43,6 +44,16 @@ function renderDeepOutput(issues, metadata) {
   console.log(`Safe Fixes Available: ${stats.safeFixes}`);
   console.log(`Risky Fixes: ${stats.riskyFixes}`);
   console.log('');
+
+  if (metadata.coverage) {
+    const covLines = formatCoverageSummary(metadata.coverage);
+    if (covLines.length > 0) {
+      ConsoleFormatter.section('🧭 Scan Coverage');
+      console.log(covLines[0]);
+      covLines.slice(1).forEach(line => console.log(chalk.yellow(line)));
+      console.log('');
+    }
+  }
 
   if (metadata.installScripts && metadata.installScripts.length > 0) {
     ConsoleFormatter.section('ℹ️  Packages that run code during install', metadata.installScripts.length);

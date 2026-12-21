@@ -75,7 +75,10 @@ const TOOL_DEFINITIONS = [
         failOnInvalidLicense: { type: 'boolean' },
         failOnIncomplete: { type: 'boolean' },
         allowIncomplete: { type: 'boolean' },
-        baseline: { type: 'boolean' }
+        baseline: { type: 'boolean' },
+        zeroConfig: { type: 'boolean', description: 'Use comprehensive auto-discovery ScanPlan (default true).' },
+        orgPolicy: { type: 'string', description: 'Optional path to organization policy JSON file.' },
+        teamPolicy: { type: 'string', description: 'Optional path to team policy JSON file.' }
       }
     }
   },
@@ -411,14 +414,21 @@ async function handleToolCall(name, args = {}, context = {}) {
       incremental: typeof args.incremental === 'boolean' ? args.incremental : null,
       cacheTtlSeconds: typeof args.cacheTtlSeconds === 'number' ? args.cacheTtlSeconds : null,
       onlyDirect: !!args.onlyDirect,
-      includeEcosystem: !!args.includeEcosystem,
-      includeUnusedCode: !!args.includeUnusedCode,
-      includeContainer: Boolean(args.includeContainer || args.containerImage || args.containerTarball),
+      includeEcosystem: typeof args.includeEcosystem === 'boolean' ? args.includeEcosystem : false,
+      includeUnusedCode: typeof args.includeUnusedCode === 'boolean' ? args.includeUnusedCode : undefined,
+      includeContainer: (typeof args.includeContainer === 'boolean' || args.containerImage || args.containerTarball)
+        ? (args.includeContainer === false ? false : true)
+        : undefined,
       containerImage: args.containerImage || null,
       containerTarball: args.containerTarball ? resolveAllowedPath(path.resolve(projectPath, args.containerTarball), nestedAllowedRoots, 'containerTarball', projectPath) : null,
-      includePolyglot: Boolean(args.includePolyglot || args.polyglotLangs),
+      includePolyglot: (typeof args.includePolyglot === 'boolean' || args.polyglotLangs)
+        ? (args.includePolyglot === false ? false : true)
+        : undefined,
       polyglotLangs: args.polyglotLangs || null,
-      includeReachability: args.includeReachability !== false,
+      includeReachability: typeof args.includeReachability === 'boolean' ? args.includeReachability : undefined,
+      zeroConfig: typeof args.zeroConfig === 'boolean' ? args.zeroConfig : true,
+      orgPolicy: args.orgPolicy || null,
+      teamPolicy: args.teamPolicy || null,
       reachableOnly: typeof args.reachableOnly === 'boolean' ? args.reachableOnly : null,
       failOn: args.failOn || null,
       failOnLicenses: Array.isArray(args.failOnLicenses) ? args.failOnLicenses : null,

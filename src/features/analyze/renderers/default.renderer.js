@@ -3,6 +3,7 @@
 const chalk = require('chalk');
 const { ConsoleFormatter } = require('../../../core/formatters/console-formatter');
 const { getTopIssues } = require('../../../core/services/issue-ranker');
+const { formatCoverageSummary } = require('../../../core/services/coverage');
 const { version } = require('../../../../package.json');
 
 function renderDefaultOutput(issues, metadata) {
@@ -15,6 +16,13 @@ function renderDefaultOutput(issues, metadata) {
   if (topIssues.length > 0) {
     ConsoleFormatter.section('🔥 Top Issues', topIssues.length);
     ConsoleFormatter.issueList(topIssues);
+  } else if (metadata.coverage && metadata.coverage.complete === false) {
+    console.log('');
+    ConsoleFormatter.box(
+      `⚠️  No issues reported, but security scan coverage is incomplete (gaps: ${(metadata.coverage.gaps || []).join(', ') || 'unknown'}).\n\nDo not treat this as a confirmed clean scan.`,
+      '⚠️  Incomplete Coverage'
+    );
+    console.log('');
   } else {
     console.log('');
     ConsoleFormatter.box('✅ No critical issues found!\n\nYour dependencies look healthy.', '🎉 Great News');
@@ -30,6 +38,15 @@ function renderDefaultOutput(issues, metadata) {
     low: issues.filter(i => i.severity === 'LOW').length
   };
   ConsoleFormatter.summary(stats);
+
+  if (metadata.coverage) {
+    const covLines = formatCoverageSummary(metadata.coverage);
+    if (covLines.length > 0) {
+      ConsoleFormatter.section('🧭 Scan Coverage');
+      console.log(covLines[0]);
+      covLines.slice(1).forEach(line => console.log(chalk.yellow(line)));
+    }
+  }
 
   if (metadata.installScripts && metadata.installScripts.length > 0) {
     const scripts = metadata.installScripts;

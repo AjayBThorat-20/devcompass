@@ -3,6 +3,8 @@
 // FT-03: Markdown output for pull request comments and $GITHUB_STEP_SUMMARY.
 // A short table of findings and the score, not the full --deep report.
 
+const { formatCoverageSummary } = require('../../../core/services/coverage');
+
 function formatPackageContext(issue) {
   const tags = [];
   if (issue.metadata?.scope) tags.push(issue.metadata.scope);
@@ -31,7 +33,11 @@ function renderMarkdownOutput(issues, metadata, { returnString = false } = {}) {
   lines.push('');
 
   if (issues.length === 0) {
-    lines.push('No issues found. ✅');
+    if (metadata.coverage && metadata.coverage.complete === false) {
+      lines.push(`No issues reported, but scan coverage is **incomplete** (gaps: ${(metadata.coverage.gaps || []).join(', ') || 'unknown'}). Do not treat as confirmed clean. ⚠️`);
+    } else {
+      lines.push('No issues found. ✅');
+    }
   } else {
     const severityOrder = { CRITICAL: 0, HIGH: 1, MEDIUM: 2, LOW: 3 };
     const sorted = [...issues].sort((a, b) => (severityOrder[a.severity] ?? 4) - (severityOrder[b.severity] ?? 4));
@@ -72,6 +78,15 @@ function renderMarkdownOutput(issues, metadata, { returnString = false } = {}) {
         const ev = issue.metadata.reachability.evidence[0];
         lines.push(`- \`${issue.name}@${issue.version}\` (${issue.metadata.reachability.status}): \`${ev.file}:${ev.line || 1}:${ev.col || 1}\`${ev.chain ? ` — ${ev.chain}` : ''}`);
       });
+    }
+  }
+
+  if (metadata.coverage) {
+    const covLines = formatCoverageSummary(metadata.coverage);
+    if (covLines.length > 0) {
+      lines.push('');
+      lines.push(`**${covLines[0]}**`);
+      for (const l of covLines.slice(1)) lines.push(l);
     }
   }
 

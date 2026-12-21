@@ -11,7 +11,10 @@ module.exports = function registerProtectCommand(program) {
     .option('--shell <shell>', 'Shell format for shim: bash | zsh | powershell', 'bash')
     .option('--strict', 'Treat warnings as blocking')
     .option('--offline', 'Run offline checks only')
+    .option('--fail-on <level>', 'Fail on severity at or above: critical, high, medium, low, kev')
     .option('--fail-on-incomplete', 'Block installation when pre-install scan is incomplete')
+    .option('--org-policy <file>', 'Path to organization policy JSON file')
+    .option('--team-policy <file>', 'Path to team policy JSON file')
     .option('--json', 'Output JSON')
     .action(async (action, pm, pmArgs, options) => {
       const protect = require('../../features/protect');
@@ -26,7 +29,10 @@ module.exports = function registerProtectCommand(program) {
             projectPath: options.path || process.cwd(),
             strict: Boolean(options.strict),
             offline: Boolean(options.offline),
+            failOn: options.failOn || null,
             failOnIncomplete: Boolean(options.failOnIncomplete),
+            orgPolicy: options.orgPolicy || null,
+            teamPolicy: options.teamPolicy || null,
             json: Boolean(options.json)
           });
           if (options.json) console.log(JSON.stringify(res, null, 2));

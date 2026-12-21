@@ -11,6 +11,8 @@ module.exports = function registerSetupCommand(program) {
     .option('--dry-run', 'Preview config changes without writing')
     .option('--status', 'Inspect existing integrations and run MCP handshake check')
     .option('--uninstall', 'Remove DevCompass registration while keeping existing user entries')
+    .option('--force', 'Override ownership/modification safety guard when updating or uninstalling CI workflows')
+    .option('--verify-live-command', 'Run a live stdio MCP handshake against the configured executable')
     .option('--json', 'Output structured JSON')
     .action(async (target, options) => {
       const { runSetup } = require('../../features/setup');
@@ -22,6 +24,8 @@ module.exports = function registerSetupCommand(program) {
           dryRun: Boolean(options.dryRun),
           statusOnly: Boolean(options.status || !target),
           uninstall: Boolean(options.uninstall),
+          force: Boolean(options.force),
+          verifyLiveCommand: Boolean(options.verifyLiveCommand),
           json: Boolean(options.json)
         });
         if (res.handshake && !res.handshake.ok) process.exitCode = 1;

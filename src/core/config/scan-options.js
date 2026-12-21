@@ -136,6 +136,8 @@ function resolveRequiredChecks({
   effectiveFailOn = null,
   ci = false,
   offline = false,
+  offlineAdvisoryAvailable = false,
+  mandatoryChecks = [],
   effectiveFailOnLicenses = [],
   effectiveFailOnUnknownLicense = false,
   effectiveFailOnInvalidLicense = false,
@@ -146,7 +148,7 @@ function resolveRequiredChecks({
   includeReachability = true,
   checksConfig = {}
 } = {}) {
-  const requiredChecks = new Set();
+  const requiredChecks = new Set(Array.isArray(mandatoryChecks) ? mandatoryChecks : []);
   if (policyConfigured || effectiveFailOn || ci) {
     if (hasPackageJson) {
       requiredChecks.add('cve');
@@ -165,6 +167,9 @@ function resolveRequiredChecks({
     if (hasPackageJson && effectiveReachableOnly && includeReachability === false) {
       requiredChecks.add('reachability');
     }
+  }
+  if (offline && offlineAdvisoryAvailable && hasPackageJson && (policyConfigured || effectiveFailOn || ci)) {
+    requiredChecks.add('cve');
   }
 
   const required = Array.from(requiredChecks);

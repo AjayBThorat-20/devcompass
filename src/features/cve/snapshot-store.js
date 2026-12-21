@@ -6,6 +6,7 @@
 // and an indexed per-generation match cache (`match_cache`).
 
 const Database = require('better-sqlite3');
+const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const { getDevCompassHome, ensureSecureDir, secureFilePermissions } = require('../../shared/utils/devcompass-home');
@@ -14,6 +15,7 @@ const { normalizePackageNameForEcosystem, evaluateAffectedEntry } = require('./r
 
 const DEFAULT_LICENSE = 'CC-BY-4.0';
 const DEFAULT_ATTRIBUTION = 'Vulnerability data derived from the GitHub Advisory Database (https://github.com/github/advisory-database), licensed under CC BY 4.0.';
+const SUPPORTED_ECOSYSTEMS = Object.freeze(['npm', 'PyPI', 'Go', 'crates.io', 'Maven', 'RubyGems', 'NuGet', 'Pub', 'Alpine', 'Debian', 'RPM']);
 
 let _db = null;
 let _dbPath = null;
@@ -34,6 +36,13 @@ function initSchema(db) {
       etag TEXT,
       commit_sha TEXT,
       advisory_count INTEGER NOT NULL DEFAULT 0,
+      expected_count INTEGER,
+      accepted_count INTEGER NOT NULL DEFAULT 0,
+      rejected_count INTEGER NOT NULL DEFAULT 0,
+      filtered_count INTEGER NOT NULL DEFAULT 0,
+      checksum_sha256 TEXT,
+      completeness_status TEXT NOT NULL DEFAULT 'complete',
+      partial_reasons_json TEXT,
       status TEXT NOT NULL DEFAULT 'staging',
       published_at TEXT,
       synced_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
@@ -93,6 +102,21 @@ function initSchema(db) {
     CREATE INDEX IF NOT EXISTS idx_alias_lookup ON alias(generation_id, alias_id);
     CREATE INDEX IF NOT EXISTS idx_generation_status ON generation(status, synced_at DESC);
   `);
+
+  // Additive migration for pre-v7.0.1 advisory-index.db files
+  const cols = new Set(db.prepare('PRAGMA table_info(generation)').all().map(c => c.name));
+  const migrations = [
+    ['expected_count', 'INTEGER'],
+    ['accepted_count', 'INTEGER NOT NULL DEFAULT 0'],
+    ['rejected_count', 'INTEGER NOT NULL DEFAULT 0'],
+    ['filtered_count', 'INTEGER NOT NULL DEFAULT 0'],
+    ['checksum_sha256', 'TEXT'],
+    ['completeness_status', "TEXT NOT NULL DEFAULT 'complete'"],
+    ['partial_reasons_json', 'TEXT']
+  ];
+  for (const [col, def] of migrations) {
+    if (!cols.has(col)) db.exec(`ALTER TABLE generation ADD COLUMN ${col} ${def};`);
+  }
 }
 
 function getDb() {
@@ -130,21 +154,51 @@ function getActiveGeneration() {
   const targetPath = resolveDbPath();
   if (!_db && !fs.existsSync(targetPath)) return null;
   const db = getDb();
-  return db.prepare(`
-    SELECT id, source, license, attribution, etag, commit_sha, advisory_count, status, published_at, synced_at
+  const row = db.prepare(`
+    SELECT id, source, license, attribution, etag, commit_sha, advisory_count,
+           expected_count, accepted_count, rejected_count, filtered_count,
+           checksum_sha256, completeness_status, partial_reasons_json,
+           status, published_at, synced_at
     FROM generation
     WHERE status = 'active'
     ORDER BY synced_at DESC, rowid DESC
     LIMIT 1
-  `).get() || null;
+  `).get();
+  if (!row) return null;
+  let partialReasons = [];
+  try { partialReasons = row.partial_reasons_json ? JSON.parse(row.partial_reasons_json) : []; } catch { partialReasons = []; }
+  return {
+    ...row,
+    partial_reasons: partialReasons
+  };
+}
+
+function getGenerationAgeHours(gen = null) {
+  const active = gen || getActiveGeneration();
+  if (!active || !active.synced_at) return null;
+  const ts = Date.parse(active.synced_at);
+  if (!Number.isFinite(ts)) return null;
+  return Math.max(0, (Date.now() - ts) / (60 * 60 * 1000));
 }
 
 function isSnapshotStale(maxAgeHours = 24) {
   const gen = getActiveGeneration();
-  if (!gen || !gen.synced_at) return true;
-  const ts = Date.parse(gen.synced_at);
-  if (!Number.isFinite(ts)) return true;
-  return (Date.now() - ts) > maxAgeHours * 60 * 60 * 1000;
+  const age = getGenerationAgeHours(gen);
+  if (age === null) return true;
+  return age > maxAgeHours;
+}
+
+function isEcosystemSupported(ecosystem) {
+  const lower = String(ecosystem || '').toLowerCase();
+  return SUPPORTED_ECOSYSTEMS.some(e => e.toLowerCase() === lower);
+}
+
+function computeAdvisoriesChecksum(advisories = []) {
+  const idsAndMod = advisories
+    .map(a => `${a.id}:${a.modified || ''}:${a.severity || ''}`)
+    .sort()
+    .join('\n');
+  return crypto.createHash('sha256').update(idsAndMod, 'utf8').digest('hex');
 }
 
 function ingestGeneration({
@@ -156,15 +210,34 @@ function ingestGeneration({
   commitSha = null,
   publishedAt = null,
   syncedAt = new Date().toISOString(),
-  advisories = []
+  advisories = [],
+  expectedCount = null,
+  acceptedCount = null,
+  rejectedCount = 0,
+  filteredCount = 0,
+  checksumSha256 = null,
+  completenessStatus = null,
+  partialReasons = []
 } = {}) {
   if (!generationId) throw new Error('generationId is required for advisory snapshot ingest');
   if (!Array.isArray(advisories)) throw new Error('advisories must be an array');
 
+  const finalAccepted = acceptedCount !== null ? acceptedCount : advisories.length;
+  const finalRejected = Number.isInteger(rejectedCount) ? rejectedCount : 0;
+  const finalFiltered = Number.isInteger(filteredCount) ? filteredCount : 0;
+  const finalExpected = expectedCount !== null ? expectedCount : (finalAccepted + finalRejected + finalFiltered);
+  const reasonsList = Array.isArray(partialReasons) ? partialReasons.filter(Boolean) : [];
+  const finalCompleteness = completenessStatus || (finalRejected > 0 || reasonsList.length > 0 ? 'partial' : 'complete');
+  const finalChecksum = checksumSha256 || computeAdvisoriesChecksum(advisories);
+
   const db = getDb();
   const insertGen = db.prepare(`
-    INSERT INTO generation (id, source, license, attribution, etag, commit_sha, advisory_count, status, published_at, synced_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, 'staging', ?, ?)
+    INSERT INTO generation (
+      id, source, license, attribution, etag, commit_sha, advisory_count,
+      expected_count, accepted_count, rejected_count, filtered_count,
+      checksum_sha256, completeness_status, partial_reasons_json,
+      status, published_at, synced_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'staging', ?, ?)
   `);
   const insertAdv = db.prepare(`
     INSERT INTO advisory (
@@ -184,7 +257,12 @@ function ingestGeneration({
 
   const txn = db.transaction(() => {
     db.prepare('DELETE FROM generation WHERE id = ?').run(generationId);
-    insertGen.run(generationId, source, license, attribution, etag, commitSha, advisories.length, publishedAt, syncedAt);
+    insertGen.run(
+      generationId, source, license, attribution, etag, commitSha, advisories.length,
+      finalExpected, finalAccepted, finalRejected, finalFiltered,
+      finalChecksum, finalCompleteness, JSON.stringify(reasonsList),
+      publishedAt, syncedAt
+    );
 
     for (const adv of advisories) {
       if (!adv || !adv.id) throw new Error('Malformed advisory record missing required id');
@@ -247,15 +325,53 @@ function ingestGeneration({
   return getActiveGeneration();
 }
 
-function queryPackage(ecosystem, packageName, version, { useMatchCache = true } = {}) {
+function queryPackageWithProvenance(ecosystem, packageName, version, { useMatchCache = true, maxAgeHours = 72 } = {}) {
   const gen = getActiveGeneration();
-  if (!gen) return null;
+  const eco = String(ecosystem || 'npm');
+  const supported = isEcosystemSupported(eco);
+  if (!gen) {
+    return {
+      matches: null,
+      provenance: {
+        provider: 'GitHubAdvisoryDB',
+        ecosystem: eco,
+        supportedEcosystem: supported,
+        generationId: null,
+        syncedAt: null,
+        ageHours: null,
+        stale: true,
+        matchingStrategy: 'none',
+        unsupportedRangeTypes: [],
+        errors: ['No active GitHub Advisory Database snapshot indexed locally']
+      }
+    };
+  }
+
+  const ageHours = getGenerationAgeHours(gen);
+  const stale = ageHours === null || ageHours > maxAgeHours;
+  const baseProv = {
+    provider: 'GitHubAdvisoryDB',
+    ecosystem: eco,
+    supportedEcosystem: supported,
+    generationId: gen.id,
+    checksumSha256: gen.checksum_sha256 || null,
+    completenessStatus: gen.completeness_status || 'complete',
+    syncedAt: gen.synced_at || null,
+    ageHours: ageHours !== null ? Number(ageHours.toFixed(2)) : null,
+    stale,
+    matchingStrategy: 'range+version',
+    unsupportedRangeTypes: [],
+    errors: supported ? [] : [`Ecosystem "${eco}" is not supported by local range matcher`]
+  };
+
+  if (!supported) {
+    return { matches: [], provenance: baseProv };
+  }
 
   const db = getDb();
-  const eco = String(ecosystem || 'npm');
   const normName = normalizePackageNameForEcosystem(packageName, eco);
   const ver = String(version || '').trim();
-  if (!normName || !ver) return [];
+  if (!normName || !ver) return { matches: [], provenance: baseProv };
 
   if (useMatchCache) {
     const cached = db.prepare(`
@@ -263,7 +379,17 @@ function queryPackage(ecosystem, packageName, version, { useMatchCache = true } 
       WHERE generation_id = ? AND ecosystem = ? COLLATE NOCASE AND normalized_name = ? AND version = ?
     `).get(gen.id, eco, normName, ver);
     if (cached) {
-      try { return JSON.parse(cached.matches_json); } catch { /* re-evaluate below */ }
+      try {
+        const parsed = JSON.parse(cached.matches_json);
+        return {
+          matches: Array.isArray(parsed) ? parsed : (parsed.matches || []),
+          provenance: {
+            ...baseProv,
+            matchingStrategy: 'match-cache',
+            unsupportedRangeTypes: Array.isArray(parsed?.unsupportedRangeTypes) ? parsed.unsupportedRangeTypes : []
+          }
+        };
+      } catch { /* re-evaluate below */ }
     }
   }
 
@@ -281,6 +407,7 @@ function queryPackage(ecosystem, packageName, version, { useMatchCache = true } 
   `).all(gen.id, eco, normName);
 
   const matchesById = new Map();
+  const unsupportedRangeTypes = new Set();
   const aliasStmt = db.prepare('SELECT alias_id FROM alias WHERE generation_id = ? AND ghsa_id = ?');
 
   for (const row of rows) {
@@ -289,7 +416,7 @@ function queryPackage(ecosystem, packageName, version, { useMatchCache = true } 
     let versions = null;
     let ecoSpec = null;
     let dbSpec = null;
-    try { ranges = JSON.parse(row.ranges_json || '[]'); } catch { ranges = []; }
+    try { ranges = JSON.parse(row.ranges_json || '[]'); } catch { unsupportedRangeTypes.add('malformed-ranges-json'); ranges = []; }
     try { versions = row.versions_json ? JSON.parse(row.versions_json) : null; } catch { versions = null; }
     try { ecoSpec = row.ecosystem_specific_json ? JSON.parse(row.ecosystem_specific_json) : null; } catch { ecoSpec = null; }
     try { dbSpec = row.database_specific_json ? JSON.parse(row.database_specific_json) : null; } catch { dbSpec = null; }
@@ -306,6 +433,7 @@ function queryPackage(ecosystem, packageName, version, { useMatchCache = true } 
         database_specific: dbSpec
       }
     });
+    for (const u of evalRes.unsupportedRangeTypes || []) unsupportedRangeTypes.add(u);
     if (!evalRes.matched) continue;
 
     if (!matchesById.has(row.ghsa_id)) {
@@ -340,23 +468,57 @@ function queryPackage(ecosystem, packageName, version, { useMatchCache = true } 
   }
 
   const matchedList = Array.from(matchesById.values());
-  if (useMatchCache) {
+  const unsupportedList = Array.from(unsupportedRangeTypes);
+  if (useMatchCache && unsupportedList.length === 0) {
     db.prepare(`
       INSERT OR REPLACE INTO match_cache (generation_id, ecosystem, normalized_name, version, matches_json)
       VALUES (?, ?, ?, ?, ?)
     `).run(gen.id, eco, normName, ver, JSON.stringify(matchedList));
   }
-  return matchedList;
+  return {
+    matches: matchedList,
+    provenance: {
+      ...baseProv,
+      unsupportedRangeTypes: unsupportedList
+    }
+  };
+}
+
+function queryPackage(ecosystem, packageName, version, options = {}) {
+  return queryPackageWithProvenance(ecosystem, packageName, version, options).matches;
+}
+
+function exportAdvisoriesByIds(advisoryIds = []) {
+  const gen = getActiveGeneration();
+  if (!gen || !Array.isArray(advisoryIds) || advisoryIds.length === 0) return [];
+  const db = getDb();
+  const unique = Array.from(new Set(advisoryIds.filter(Boolean).map(String)));
+  const stmt = db.prepare(`
+    SELECT ghsa_id, cve_id, severity, cvss_score, cvss_vector, summary, withdrawn_at, modified_at, published_at
+    FROM advisory WHERE generation_id = ? AND ghsa_id = ?
+  `);
+  const results = [];
+  for (const id of unique) {
+    const row = stmt.get(gen.id, id);
+    if (row) results.push(row);
+  }
+  return results;
 }
 
 module.exports = {
   DEFAULT_LICENSE,
   DEFAULT_ATTRIBUTION,
+  SUPPORTED_ECOSYSTEMS,
   resolveDbPath,
   getDb,
   close,
   getActiveGeneration,
+  getGenerationAgeHours,
   isSnapshotStale,
+  isEcosystemSupported,
+  computeAdvisoriesChecksum,
   ingestGeneration,
-  queryPackage
+  queryPackage,
+  queryPackageWithProvenance,
+  exportAdvisoriesByIds
 };

@@ -255,7 +255,11 @@ function readLockfileNodes(projectPath, packageManager = null) {
   }
 }
 
-function defaultLockfileResolver({ tempDir, specs, registryUrl, timeout = 60000 }) {
+function defaultLockfileResolver({ tempDir, specs, registryUrl, packageManager = 'npm', passthroughFlags = [], timeout = 60000 }) {
+  const pm = ['npm', 'pnpm', 'yarn', 'bun'].includes(packageManager) ? packageManager : 'npm';
+  if (pm !== 'npm') {
+    throw new Error(`Isolated lockfile-only preflight resolution is not yet implemented for "${pm}"; refusing to substitute npm resolution`);
+  }
   const args = [
     'install',
     '--package-lock-only',
@@ -264,8 +268,12 @@ function defaultLockfileResolver({ tempDir, specs, registryUrl, timeout = 60000 
     '--no-fund',
     '--no-progress'
   ];
-  if (registryUrl && registryUrl !== DEFAULT_REGISTRY_URL) {
+  const hasExplicitRegistry = (passthroughFlags || []).some(f => f === '--registry' || String(f).startsWith('--registry='));
+  if (!hasExplicitRegistry && registryUrl && registryUrl !== DEFAULT_REGISTRY_URL) {
     args.push(`--registry=${registryUrl}`);
+  }
+  if (Array.isArray(passthroughFlags) && passthroughFlags.length > 0) {
+    args.push(...passthroughFlags);
   }
   args.push(...specs);
 
@@ -288,6 +296,9 @@ async function resolveDependencyTree(rawSpecs, options = {}) {
     projectPath = process.cwd(),
     env = process.env,
     timeout = 60000,
+    packageManager = 'npm',
+    passthroughFlags = [],
+    registryUrl: explicitRegistryUrl = null,
     lockfileResolver = null
   } = options;
 
@@ -304,7 +315,7 @@ async function resolveDependencyTree(rawSpecs, options = {}) {
   }
 
   const registryCfg = resolveRegistryConfig({ projectPath, env });
-  const registryUrl = registryCfg.registry || DEFAULT_REGISTRY_URL;
+  const registryUrl = explicitRegistryUrl || registryCfg.registry || DEFAULT_REGISTRY_URL;
 
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'devcompass-tree-'));
   try {
@@ -332,9 +343,9 @@ async function resolveDependencyTree(rawSpecs, options = {}) {
     }
 
     const resolverFn = lockfileResolver || defaultLockfileResolver;
-    await resolverFn({ tempDir, specs: registrySpecs, registryUrl, timeout, projectPath });
+    await resolverFn({ tempDir, specs: registrySpecs, registryUrl, packageManager, passthroughFlags, timeout, projectPath });
 
-    const resolvedLock = readLockfileNodes(tempDir, 'npm');
+    const resolvedLock = readLockfileNodes(tempDir, packageManager === 'npm' ? 'npm' : packageManager);
     if (!resolvedLock.exists || resolvedLock.error) {
       return {
         ok: false,

@@ -23,7 +23,9 @@ const { discoverRepository } = require('./core/discovery');
 const { buildScanPlan } = require('./core/discovery/scan-plan');
 const { runDoctor } = require('./features/doctor');
 const { runSetup } = require('./features/setup');
-const { evaluateHierarchicalPolicy } = require('./core/config/org-policy');
+const { evaluateHierarchicalPolicy, resolveEffectivePolicy, validateOrgPolicy } = require('./core/config/org-policy');
+const { buildCanonicalCoverage, isCoverageComplete, extractCoverageSummary, formatCoverageSummary } = require('./core/services/coverage');
+const { resolveAdvisoryCapability } = require('./features/cve/github-advisory.provider');
 const monitor = require('./features/monitor');
 const protect = require('./features/protect');
 const team = require('./features/team');
@@ -42,6 +44,13 @@ module.exports = {
   runDoctor,
   runSetup,
   evaluateHierarchicalPolicy,
+  resolveEffectivePolicy,
+  validateOrgPolicy,
+  buildCanonicalCoverage,
+  isCoverageComplete,
+  extractCoverageSummary,
+  formatCoverageSummary,
+  resolveAdvisoryCapability,
   watchProject: monitor.watchProject,
   checkWatch: monitor.checkWatch,
   diffInventories: monitor.diffInventories,

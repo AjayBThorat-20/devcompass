@@ -50,10 +50,28 @@ function ingestOsvRecords(rawRecords, options = {}) {
     etag = null,
     commitSha = null,
     publishedAt = null,
-    syncedAt = new Date().toISOString()
+    syncedAt = new Date().toISOString(),
+    expectedCount = null,
+    rejectedCount = 0,
+    filteredCount = 0,
+    partialReasons = []
   } = options;
 
-  const normalized = (rawRecords || []).map(normalizeOsvAdvisoryRecord);
+  const input = Array.isArray(rawRecords) ? rawRecords : [];
+  const normalized = [];
+  let localRejected = Number.isInteger(rejectedCount) ? rejectedCount : 0;
+  const reasons = Array.isArray(partialReasons) ? [...partialReasons] : [];
+  for (const raw of input) {
+    try {
+      normalized.push(normalizeOsvAdvisoryRecord(raw));
+    } catch (err) {
+      if (!options.allowPartial) throw err;
+      localRejected++;
+      if (reasons.length < 20) reasons.push(`Rejected invalid advisory record: ${err.message}`);
+    }
+  }
+  const checksumSha256 = snapshotStore.computeAdvisoriesChecksum(normalized);
+  const completenessStatus = localRejected > 0 || reasons.length > 0 ? 'partial' : 'complete';
   return snapshotStore.ingestGeneration({
     generationId,
     source,
@@ -63,36 +81,87 @@ function ingestOsvRecords(rawRecords, options = {}) {
     commitSha,
     publishedAt,
     syncedAt,
-    advisories: normalized
+    advisories: normalized,
+    expectedCount: expectedCount !== null ? expectedCount : (normalized.length + localRejected + filteredCount),
+    acceptedCount: normalized.length,
+    rejectedCount: localRejected,
+    filteredCount,
+    checksumSha256,
+    completenessStatus,
+    partialReasons: reasons
   });
 }
 
 async function syncFromArchiveStream(stream, options = {}) {
   const records = [];
   const maxRecords = Number.isFinite(options.maxRecords) ? options.maxRecords : 250000;
+  const maxEntryBytes = Number.isFinite(options.maxEntryBytes) ? options.maxEntryBytes : 2 * 1024 * 1024;
+  let rejectedCount = 0;
+  let filteredCount = 0;
+  let oversizeCount = 0;
+  let capExceededCount = 0;
+  const partialReasons = [];
+
   const tarWriter = createTarWritable({
-    shouldCapture: (name, size) => (
-      size > 0
-      && size <= 2 * 1024 * 1024
-      && name.endsWith('.json')
-      && (name.includes('/advisories/github-reviewed/') || name.includes('advisories/github-reviewed/') || options.includeUnreviewed === true)
-    ),
+    shouldCapture: (name, size) => {
+      if (!name.endsWith('.json')) return false;
+      const inScope = name.includes('/advisories/github-reviewed/')
+        || name.includes('advisories/github-reviewed/')
+        || options.includeUnreviewed === true;
+      if (!inScope) {
+        filteredCount++;
+        return false;
+      }
+      if (size <= 0) {
+        rejectedCount++;
+        if (partialReasons.length < 20) partialReasons.push(`empty-entry:${name}`);
+        return false;
+      }
+      if (size > maxEntryBytes) {
+        oversizeCount++;
+        rejectedCount++;
+        if (partialReasons.length < 20) partialReasons.push(`oversize-entry:${name}(${size})`);
+        return false;
+      }
+      return true;
+    },
     onEntry: ({ name, buffer }) => {
-      if (records.length >= maxRecords) return;
+      if (records.length >= maxRecords) {
+        capExceededCount++;
+        rejectedCount++;
+        return;
+      }
       try {
         const parsed = JSON.parse(buffer.toString('utf8'));
-        if (parsed && parsed.id) records.push(parsed);
+        if (parsed && parsed.id) {
+          records.push(parsed);
+        } else {
+          rejectedCount++;
+          if (partialReasons.length < 20) partialReasons.push(`missing-id:${name}`);
+          if (options.strict) throw new Error(`Advisory ${name} missing required id`);
+        }
       } catch (err) {
+        rejectedCount++;
+        if (partialReasons.length < 20) partialReasons.push(`malformed-json:${name}`);
         if (options.strict) throw new Error(`Malformed JSON advisory ${name}: ${err.message}`);
       }
     }
   });
 
   await pipeline(stream, tarWriter);
+  if (oversizeCount > 0) partialReasons.push(`oversize-entries:${oversizeCount}`);
+  if (capExceededCount > 0) partialReasons.push(`record-cap-exceeded:${capExceededCount}(max=${maxRecords})`);
   if (records.length === 0 && options.allowEmpty !== true) {
     throw new Error('Archive stream contained zero valid advisory records');
   }
-  return ingestOsvRecords(records, options);
+  return ingestOsvRecords(records, {
+    ...options,
+    allowPartial: !options.strict,
+    expectedCount: records.length + rejectedCount + filteredCount,
+    rejectedCount,
+    filteredCount,
+    partialReasons
+  });
 }
 
 async function syncFromUrl({ url = GITHUB_ADVISORY_ARCHIVE_URL, headers = {}, timeout = 60000 } = {}) {
@@ -118,43 +187,121 @@ async function syncFromUrl({ url = GITHUB_ADVISORY_ARCHIVE_URL, headers = {}, ti
   return { status: 'updated', generation };
 }
 
-function hasReadySnapshot({ maxAgeHours = 72 } = {}) {
+function resolveAdvisoryCapability({ offline = false, maxAgeHours = 72 } = {}) {
   const gen = snapshotStore.getActiveGeneration();
-  if (!gen) return false;
-  return !snapshotStore.isSnapshotStale(maxAgeHours);
-}
-
-function queryPackage(name, version, ecosystem = 'npm') {
-  const vulns = snapshotStore.queryPackage(ecosystem, name, version);
-  if (vulns === null) {
-    return { package: name, version, vulnerabilities: [], snapshotMissing: true, source: 'GitHubAdvisoryDB' };
+  if (!gen) {
+    return {
+      mode: offline ? 'missing' : 'network-fallback',
+      hasLocalSnapshot: false,
+      stale: true,
+      generationId: null,
+      checksumSha256: null,
+      completenessStatus: null,
+      partialReasons: [],
+      syncedAt: null,
+      ageHours: null,
+      advisoryCount: 0,
+      supportedEcosystems: [...snapshotStore.SUPPORTED_ECOSYSTEMS],
+      canScanOffline: false,
+      enrichmentAvailable: !offline
+    };
   }
-  return { package: name, version, vulnerabilities: vulns, source: 'GitHubAdvisoryDB' };
+  const ageHours = snapshotStore.getGenerationAgeHours(gen);
+  const stale = ageHours === null || ageHours > maxAgeHours;
+  const isPartial = gen.completeness_status === 'partial';
+  return {
+    mode: stale ? 'stale-local' : 'fresh-local',
+    hasLocalSnapshot: true,
+    stale,
+    isPartial,
+    generationId: gen.id,
+    checksumSha256: gen.checksum_sha256 || null,
+    completenessStatus: gen.completeness_status || 'complete',
+    partialReasons: gen.partial_reasons || [],
+    syncedAt: gen.synced_at || null,
+    ageHours: ageHours !== null ? Number(ageHours.toFixed(2)) : null,
+    advisoryCount: gen.advisory_count || 0,
+    expectedCount: gen.expected_count ?? gen.advisory_count ?? 0,
+    acceptedCount: gen.accepted_count ?? gen.advisory_count ?? 0,
+    rejectedCount: gen.rejected_count ?? 0,
+    filteredCount: gen.filtered_count ?? 0,
+    supportedEcosystems: [...snapshotStore.SUPPORTED_ECOSYSTEMS],
+    canScanOffline: true,
+    enrichmentAvailable: !offline
+  };
 }
 
-function batchQuery(packages, ecosystem = 'npm') {
+function hasReadySnapshot({ maxAgeHours = 72 } = {}) {
+  const cap = resolveAdvisoryCapability({ maxAgeHours });
+  return cap.hasLocalSnapshot && !cap.stale;
+}
+
+function queryPackage(name, version, ecosystem = 'npm', options = {}) {
+  const { matches, provenance } = snapshotStore.queryPackageWithProvenance(ecosystem, name, version, options);
+  if (matches === null) {
+    return { package: name, version, vulnerabilities: [], snapshotMissing: true, source: 'GitHubAdvisoryDB', provenance };
+  }
+  return { package: name, version, vulnerabilities: matches, source: 'GitHubAdvisoryDB', provenance };
+}
+
+function batchQuery(packages, ecosystem = 'npm', options = {}) {
   const gen = snapshotStore.getActiveGeneration();
+  const maxAgeHours = Number.isFinite(options.maxAgeHours) ? options.maxAgeHours : 72;
   if (!gen) {
     const errRes = packages.map(pkg => ({
       package: pkg.name,
       version: pkg.version,
+      ecosystem: pkg.ecosystem || ecosystem,
       vulnerabilities: [],
-      error: 'No active GitHub Advisory Database snapshot indexed locally'
+      error: 'No active GitHub Advisory Database snapshot indexed locally',
+      provenance: {
+        provider: 'GitHubAdvisoryDB',
+        ecosystem: pkg.ecosystem || ecosystem,
+        generationId: null,
+        stale: true,
+        supportedEcosystem: snapshotStore.isEcosystemSupported(pkg.ecosystem || ecosystem),
+        unsupportedRangeTypes: [],
+        errors: ['No active GitHub Advisory Database snapshot indexed locally']
+      }
     }));
     return errRes;
   }
 
-  return packages.map(pkg => {
+  const unsupportedRanges = [];
+  const unsupportedEcosystems = [];
+  const results = packages.map(pkg => {
     const eco = pkg.ecosystem || ecosystem;
-    const matches = snapshotStore.queryPackage(eco, pkg.name, pkg.version);
+    const { matches, provenance } = snapshotStore.queryPackageWithProvenance(eco, pkg.name, pkg.version, { maxAgeHours });
+    if (!provenance.supportedEcosystem) unsupportedEcosystems.push(eco);
+    if (provenance.unsupportedRangeTypes?.length) unsupportedRanges.push(...provenance.unsupportedRangeTypes);
     return {
       package: pkg.name,
       version: pkg.version,
       ecosystem: eco,
       vulnerabilities: matches || [],
-      source: 'GitHubAdvisoryDB'
+      source: 'GitHubAdvisoryDB',
+      provenance,
+      ...(!provenance.supportedEcosystem ? { error: `Unsupported ecosystem "${eco}" in local advisory DB` } : {}),
+      ...(provenance.unsupportedRangeTypes?.length ? { unsupportedRangeTypes: provenance.unsupportedRangeTypes } : {})
     };
   });
+
+  const ageHours = snapshotStore.getGenerationAgeHours(gen);
+  Object.defineProperty(results, 'provenance', {
+    value: {
+      provider: 'GitHubAdvisoryDB',
+      generationId: gen.id,
+      checksumSha256: gen.checksum_sha256 || null,
+      completenessStatus: gen.completeness_status || 'complete',
+      syncedAt: gen.synced_at || null,
+      ageHours: ageHours !== null ? Number(ageHours.toFixed(2)) : null,
+      stale: ageHours === null || ageHours > maxAgeHours,
+      unsupportedEcosystems: Array.from(new Set(unsupportedEcosystems)),
+      unsupportedRangeTypes: Array.from(new Set(unsupportedRanges))
+    },
+    enumerable: false
+  });
+  return results;
 }
 
 function compareWithNpmAudit(directFindings = [], npmAuditFindings = []) {
@@ -197,6 +344,7 @@ module.exports = {
   ingestOsvRecords,
   syncFromArchiveStream,
   syncFromUrl,
+  resolveAdvisoryCapability,
   hasReadySnapshot,
   queryPackage,
   batchQuery,

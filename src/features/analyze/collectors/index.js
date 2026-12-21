@@ -68,7 +68,9 @@ function normalizeCollectorResult(rawResult, label = 'Check', durationMs = 0) {
     durationMs,
     errors: incomplete && incompleteReason ? [incompleteReason] : [],
     incomplete,
-    incompleteReason
+    incompleteReason,
+    ...(rawResult.provenance ? { provenance: rawResult.provenance } : {}),
+    ...(rawResult.enrichmentStatus ? { enrichmentStatus: rawResult.enrichmentStatus } : {})
   };
 }
 
@@ -109,7 +111,10 @@ const COLLECTORS = [
     label: 'CVE',
     needsNetwork: true,
     defaultEnabled: true,
-    run: (ctx) => collectCVEData(ctx.projectPath, ctx.packageJson, ctx.graph, { useCache: ctx.useCache !== false }),
+    run: (ctx) => collectCVEData(ctx.projectPath, ctx.packageJson, ctx.graph, {
+      useCache: ctx.useCache !== false,
+      offline: Boolean(ctx.offline)
+    }),
     addTo: (collector, data) => collector.addCVEIssues(data),
     incompleteMessage: 'Vulnerability results below may be missing entries — this is not a confirmed clean scan.'
   },
@@ -243,15 +248,18 @@ const POLYGLOT_CHECKS = ['polyglot'];
 // unused-code follows includeUnusedCode (--unused-code), and the rest follow
 // their own defaultEnabled. offline then drops anything that needs the network,
 // whatever turned it on.
-function resolveEnabledCollectors({ checksConfig = {}, offline = false, includeEcosystem = false, includeUnusedCode = false, includeContainer = false, includePolyglot = false } = {}) {
-  const knownIds = COLLECTORS.map(c => c.id);
+const NON_COLLECTOR_CHECK_IDS = ['reachability'];
+
+function resolveEnabledCollectors({ checksConfig = {}, offline = false, advisoryCapability = null, includeEcosystem = false, includeUnusedCode = false, includeContainer = false, includePolyglot = false } = {}) {
+  const knownIds = [...COLLECTORS.map(c => c.id), ...NON_COLLECTOR_CHECK_IDS];
   const unknown = Object.keys(checksConfig).filter(id => !knownIds.includes(id));
   if (unknown.length > 0) {
     throw new Error(`devcompass.config.json: unknown check${unknown.length > 1 ? 's' : ''} ${unknown.map(id => `"${id}"`).join(', ')} under "checks" (valid: ${knownIds.join(', ')})`);
   }
 
   return COLLECTORS.filter(collector => {
-    if (offline && collector.needsNetwork) return false;
+    const canRunOffline = collector.id === 'cve' && Boolean(advisoryCapability?.canScanOffline);
+    if (offline && collector.needsNetwork && !canRunOffline) return false;
     const enabled = checksConfig[collector.id]?.enabled;
     if (typeof enabled === 'boolean') return enabled;
     if (GITHUB_API_CHECKS.includes(collector.id)) return includeEcosystem;

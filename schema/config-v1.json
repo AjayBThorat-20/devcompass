@@ -61,7 +61,9 @@
           "rule": { "type": "string", "description": "With \"package\": only findings of this type or rule id, e.g. \"unused\", \"license\", \"outdated/major\"." },
           "reason": { "type": "string", "description": "Why this is an accepted risk. Required." },
           "expires": { "type": "string", "format": "date", "description": "ISO date after which this ignore stops applying and the finding comes back." },
-          "approvedBy": { "type": "string", "description": "Optional approver identity required under strict organization waiver policies." }
+          "approvedBy": { "type": "string", "description": "Optional approver identity required under strict organization waiver policies." },
+          "scope": { "type": "string", "description": "Optional project/service scope bound to this waiver." },
+          "createdAt": { "type": "string", "format": "date-time", "description": "Optional ISO timestamp when this waiver was recorded." }
         },
         "required": ["reason"],
         "anyOf": [{ "required": ["id"] }, { "required": ["package"] }],
@@ -72,7 +74,7 @@
       "type": "object",
       "description": "Turn individual checks on or off. ecosystem and predictive are off by default (they call GitHub's API); the rest are on.",
       "propertyNames": {
-        "enum": ["cve", "license", "quality", "security-local", "security", "outdated", "unused", "unused-code", "container", "polyglot", "ecosystem", "predictive"]
+        "enum": ["cve", "license", "quality", "security-local", "security", "outdated", "unused", "unused-code", "container", "polyglot", "reachability", "ecosystem", "predictive"]
       },
       "additionalProperties": {
         "type": "object",

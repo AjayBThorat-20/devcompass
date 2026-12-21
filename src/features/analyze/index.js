@@ -17,8 +17,11 @@ const { loadWorkspacePackages, mergeRootAndWorkspaceDeps } = require('../../core
 const { detectEcosystems } = require('../ecosystems/registry');
 const { findContainerFiles } = require('../container/dockerfile.scanner');
 const { loadProjectConfig, applyIgnores, matchesIgnoreEntry, isIgnoreExpired } = require('../../core/config/project-config');
-const { resolveScanPolicyOptions, resolveRequiredChecks } = require('../../core/config/scan-options');
+const { resolveRequiredChecks } = require('../../core/config/scan-options');
+const { resolveEffectivePolicy } = require('../../core/config/org-policy');
 const { buildScanPlan } = require('../../core/discovery/scan-plan');
+const { buildCanonicalCoverage } = require('../../core/services/coverage');
+const githubAdvisoryProvider = require('../cve/github-advisory.provider');
 const {
   DEFAULT_INCREMENTAL_TTL_SECONDS,
   STATIC_CACHE_TTL_MS,
@@ -63,14 +66,15 @@ async function runAnalyze(options = {}) {
     // devcompass.config.json's checks.<id>.enabled.
     includeEcosystem = false,
     // Also check unused files, exports, functions, TypeScript types, unlisted
-    // deps, and unresolved imports (--unused-code or checks['unused-code'].enabled).
-    includeUnusedCode = false,
+    // deps, and unresolved imports (tri-state: undefined = auto via ScanPlan,
+    // true = requested, false = explicitly disabled).
+    includeUnusedCode = undefined,
     // AST source-import & vulnerable-function reachability analysis (default on; disable via --no-reachability).
-    includeReachability = true,
+    includeReachability = undefined,
     // Skip every check that needs the network.
     offline = false,
     // Policy gates. A flag wins over devcompass.config.json's failOn, which
-    // wins over no gate at all.
+    // wins over no gate at all. Org/team policy floors cannot be weakened.
     failOn = null,
     failOnLicenses = null,
     failOnUnknownLicense = null,
@@ -79,19 +83,21 @@ async function runAnalyze(options = {}) {
     onlyDirect = false,
     failOnIncomplete = null,
     allowIncomplete = null,
+    orgPolicy = null,
+    teamPolicy = null,
     // Only findings missing from a previously-saved baseline can fail the
     // policy gate.
     baseline = false,
     incremental = null,
     cacheTtlSeconds = null,
     // Also check Dockerfiles, Compose manifests, image tarballs, and OS packages
-    // (--container or checks.container.enabled).
-    includeContainer = false,
+    // (tri-state: undefined = auto via ScanPlan, true = requested, false = disabled).
+    includeContainer = undefined,
     containerImage = null,
     containerTarball = null,
     dockerfile = null,
-    // Also scan detected Python, Go, Rust, and Java ecosystems (--polyglot / --langs)
-    includePolyglot = false,
+    // Also scan detected Python, Go, Rust, and Java ecosystems (tri-state).
+    includePolyglot = undefined,
     polyglotLangs = null,
     summaryFile = null,
     jobPolicy = null,
@@ -149,17 +155,29 @@ async function runAnalyze(options = {}) {
     // Validated before any network call, so a typo fails fast instead of
     // after a full scan (or, worse, matching every finding).
     const projectConfig = loadProjectConfig(projectPath);
-    const resolvedPolicy = resolveScanPolicyOptions({
-      failOn,
-      failOnLicenses,
-      failOnUnknownLicense,
-      failOnInvalidLicense,
-      reachableOnly,
-      failOnIncomplete,
-      allowIncomplete,
-      ci,
-      jobPolicy
-    }, projectConfig, { contextSource: _entrypoint });
+    const advisoryCapability = githubAdvisoryProvider.resolveAdvisoryCapability({ offline: Boolean(offline) });
+    const resolvedPolicy = resolveEffectivePolicy({
+      projectPath,
+      projectConfig,
+      orgPolicy,
+      teamPolicy,
+      rawOptions: {
+        failOn,
+        failOnLicenses,
+        failOnUnknownLicense,
+        failOnInvalidLicense,
+        reachableOnly,
+        failOnIncomplete,
+        allowIncomplete,
+        includeContainer,
+        includePolyglot,
+        includeUnusedCode,
+        includeReachability,
+        ci,
+        jobPolicy
+      },
+      contextSource: _entrypoint
+    });
     const {
       effectiveFailOn,
       effectiveFailOnLicenses,
@@ -180,17 +198,20 @@ async function runAnalyze(options = {}) {
     const ttlMs = effectiveTtlSeconds * 1000;
     const scanPlan = buildScanPlan(projectPath, {
       ...options,
+      includeContainer,
+      includePolyglot,
+      includeUnusedCode,
+      includeReachability,
+      orgPolicy,
+      teamPolicy,
+      advisoryCapability,
       zeroConfig: Boolean(zeroConfig || comprehensive),
       allowRootScan: Boolean(allowRootScan),
       _entrypoint
     }, projectConfig);
     const isZeroConfig = Boolean(zeroConfig || comprehensive);
-    const effectiveIncludeContainer = isZeroConfig
-      ? scanPlan.effectiveOptions.includeContainer
-      : Boolean(includeContainer || hasContainerOnlyRepo);
-    const effectiveIncludeUnusedCode = isZeroConfig
-      ? scanPlan.effectiveOptions.includeUnusedCode
-      : Boolean(includeUnusedCode);
+    const effectiveIncludeContainer = scanPlan.effectiveOptions.includeContainer || Boolean(hasContainerOnlyRepo && includeContainer !== false);
+    const effectiveIncludeUnusedCode = scanPlan.effectiveOptions.includeUnusedCode;
 
     // Still skipped in silent runs (`fix`, `graph`), which only need the score.
     const wantsEcosystem = includeEcosystem && !quiet;
@@ -204,12 +225,8 @@ async function runAnalyze(options = {}) {
     const workspacePackages = hasPackageJson ? loadWorkspacePackages(projectPath, packageJson) : [];
     const collectorPackageJson = hasPackageJson ? mergeRootAndWorkspaceDeps(packageJson, workspacePackages) : packageJson;
     const hasNonJsPolyglot = !hasPackageJson && !hasContainerOnlyRepo;
-    const effectiveIncludePolyglot = isZeroConfig
-      ? scanPlan.effectiveOptions.includePolyglot
-      : Boolean(includePolyglot || polyglotLangs || hasNonJsPolyglot);
-    const effectiveIncludeReachability = isZeroConfig
-      ? scanPlan.effectiveOptions.includeReachability
-      : (hasPackageJson && includeReachability !== false);
+    const effectiveIncludePolyglot = scanPlan.effectiveOptions.includePolyglot || Boolean(hasNonJsPolyglot && includePolyglot !== false);
+    const effectiveIncludeReachability = scanPlan.effectiveOptions.includeReachability;
 
     const astCache = createAstProjectCache(projectPath, { useCache: !noCache });
     const prevInc = effectiveIncremental ? loadIncrementalState(projectPath) : null;
@@ -257,7 +274,8 @@ async function runAnalyze(options = {}) {
       includeUnusedCode: effectiveIncludeUnusedCode,
       includeContainer: effectiveIncludeContainer,
       includePolyglot: effectiveIncludePolyglot,
-      offline
+      offline,
+      advisoryCapability
     }));
     const unusedDepsActive = activeCollectors.some(c => c.id === 'unused');
     const ctx = {
@@ -423,6 +441,54 @@ async function runAnalyze(options = {}) {
         };
       }
     }
+    // P1-08: wire cross-language reachability evidence (positive/unknown only,
+    // never negative suppression claims until P0-02 completeness is proven).
+    const crossLangSummary = {};
+    if (effectiveIncludeReachability && polyglotPackages.length > 0) {
+      const pyIssues = allIssues.filter(i => i?.type === 'security' && i.metadata?.ecosystem === 'PyPI');
+      const goIssues = allIssues.filter(i => i?.type === 'security' && i.metadata?.ecosystem === 'Go');
+      const { analyzeCrossLangReachability } = require('../reachability/cross-lang.analyzer');
+      for (const [langKey, langIssues] of [['python', pyIssues], ['go', goIssues]]) {
+        if (langIssues.length === 0) continue;
+        try {
+          const xRes = analyzeCrossLangReachability(projectPath, {
+            lang: langKey,
+            targets: langIssues.map(i => ({ name: i.name, version: i.version, symbols: i.metadata?.vulnerableSymbols || [] }))
+          });
+          crossLangSummary[langKey] = {
+            parserMode: xRes.parserMode,
+            filesScanned: xRes.filesScanned || 0,
+            coverageComplete: false,
+            coverageReasons: xRes.coverageReasons || []
+          };
+          langIssues.forEach((issue, idx) => {
+            const f = xRes.findings?.[idx];
+            if (!f) return;
+            // Only attach positive evidence or conservative unknown; never negative not-reachable!
+            const safeReach = f.reachable === true
+              ? { ...f, exploitable: false, coverageComplete: false }
+              : {
+                package: f.package,
+                version: f.version,
+                status: 'unknown',
+                reachable: null,
+                exploitable: false,
+                coverageComplete: false,
+                coverageReasons: f.coverageReasons || xRes.coverageReasons || [],
+                evidence: f.evidence || [],
+                reason: f.reason || 'Cross-language negative reachability is unverified'
+              };
+            issue.metadata = { ...(issue.metadata || {}), reachability: safeReach };
+            reachByIssueId[issue.id] = safeReach;
+          });
+        } catch (err) {
+          crossLangSummary[langKey] = { error: err.message, coverageComplete: false };
+        }
+      }
+      if (Object.keys(crossLangSummary).length > 0) {
+        reachabilitySummary = { ...reachabilitySummary, crossLanguage: crossLangSummary };
+      }
+    }
     astCache.flush();
     const astCacheStats = astCache.getStats();
     if (expiredIgnores.length > 0 && !quiet) {
@@ -476,6 +542,7 @@ async function runAnalyze(options = {}) {
       }
     }
 
+    const cveRes = resultById.cve;
     const metadata = {
       projectName: packageJson.name || 'unknown',
       projectVersion: packageJson.version || '1.0.0',
@@ -495,6 +562,17 @@ async function runAnalyze(options = {}) {
       // Informational only, never scored (see listInstallScripts + inspect script risks).
       installScripts: enrichInstallScripts(projectPath, listInstallScripts(graph), graph),
       reachability: reachabilitySummary,
+      ...(cveRes?.provenance ? { cveProvenance: cveRes.provenance } : {}),
+      ...(cveRes?.enrichmentStatus ? { enrichmentStatus: cveRes.enrichmentStatus } : {}),
+      advisoryIndex: {
+        mode: advisoryCapability.mode,
+        available: advisoryCapability.hasLocalSnapshot,
+        generationId: advisoryCapability.generationId,
+        stale: advisoryCapability.stale,
+        ageHours: advisoryCapability.ageHours,
+        completenessStatus: advisoryCapability.completenessStatus,
+        checksumSha256: advisoryCapability.checksumSha256
+      },
       ...(astCacheStats.totalFiles > 0 ? { astCache: astCacheStats } : {}),
       ...(effectiveIncremental ? {
         incremental: buildIncrementalMetadata({
@@ -527,54 +605,56 @@ async function runAnalyze(options = {}) {
 
     const SECURITY_COLLECTOR_IDS = new Set(['cve', 'security', 'security-local', 'container', 'polyglot']);
     const checksConfig = projectConfig.checks || {};
-    const { requiredChecks, disabledRequiredChecks } = resolveRequiredChecks({
+    const { requiredChecks, disabledRequiredChecks: baseDisabledRequired } = resolveRequiredChecks({
       policyConfigured,
       hasPackageJson,
       effectiveFailOn,
       ci,
       offline,
-      effectiveFailOnLicenses,
+      offlineAdvisoryAvailable: Boolean(advisoryCapability.canScanOffline),
+      mandatoryChecks: [...resolvedPolicy.requiredChecks],
+      effectiveFailOnLicenses: [...effectiveFailOnLicenses],
       effectiveFailOnUnknownLicense,
       effectiveFailOnInvalidLicense,
       effectiveReachableOnly,
       graph,
       includeContainer: effectiveIncludeContainer,
       effectiveIncludePolyglot,
-      includeReachability,
+      includeReachability: effectiveIncludeReachability,
       checksConfig
     });
+    const disabledRequiredChecks = Array.from(new Set([
+      ...baseDisabledRequired,
+      ...resolvedPolicy.disabledMandatoryChecks
+    ]));
     for (const id of disabledRequiredChecks) {
       incompleteById[id] = true;
-      collectorStatus[id] = { status: COLLECTOR_STATUS.SKIPPED, durationMs: 0, errors: [`Required check "${id}" disabled in devcompass.config.json`] };
+      collectorStatus[id] = { status: COLLECTOR_STATUS.SKIPPED, durationMs: 0, errors: [`Required check "${id}" disabled by project config or caller flag`] };
     }
     if (disabledRequiredChecks.length > 0 && !quiet) {
-      console.error(`\n⚠️  Policy gate warning: required check(s) [${disabledRequiredChecks.join(', ')}] disabled via devcompass.config.json.\n`);
+      console.error(`\n⚠️  Policy gate warning: required check(s) [${disabledRequiredChecks.join(', ')}] disabled.\n`);
     }
     if (disabledRequiredChecks.length > 0) metadata.disabledRequiredChecks = disabledRequiredChecks;
 
-    const anyCollectorIncomplete = Object.values(incompleteById).some(Boolean)
-      || skippedOffline.length > 0
-      || disabledRequiredChecks.length > 0
-      || Boolean(graph?.incomplete);
-    const securityCollectorIncomplete = activeCollectors.some(c => SECURITY_COLLECTOR_IDS.has(c.id) && incompleteById[c.id])
-      || skippedOffline.some(id => SECURITY_COLLECTOR_IDS.has(id))
-      || disabledRequiredChecks.length > 0
-      || Boolean(graph?.incomplete)
-      || Boolean(effectiveReachableOnly && incompleteById.reachability);
-
-    const coverageGaps = Array.from(new Set([
-      ...Object.keys(incompleteById).filter(id => incompleteById[id]),
-      ...skippedOffline,
-      ...disabledRequiredChecks,
-      ...(graph?.incomplete ? ['dependency-graph'] : [])
-    ])).sort();
-    metadata.coverage = {
-      required: requiredChecks,
-      complete: !securityCollectorIncomplete && disabledRequiredChecks.length === 0,
-      gaps: coverageGaps,
+    const canonicalCoverage = buildCanonicalCoverage({
+      requiredChecks,
       disabledRequiredChecks,
-      offlineSkipped: skippedOffline
-    };
+      collectorStatus,
+      incompleteById,
+      skippedOffline,
+      graph,
+      reachabilitySummary,
+      advisoryCapability,
+      scanPlanEngines: scanPlan.engines,
+      activeCollectorIds: activeCollectors.map(c => c.id),
+      securityCollectorIds: SECURITY_COLLECTOR_IDS,
+      effectiveReachableOnly
+    });
+    const anyCollectorIncomplete = !canonicalCoverage.allChecksComplete;
+    const securityCollectorIncomplete = !canonicalCoverage.complete;
+    const coverageGaps = canonicalCoverage.gaps;
+
+    metadata.coverage = canonicalCoverage;
     metadata.discovery = {
       packageManagers: scanPlan.discovery.packageManagers,
       frameworks: scanPlan.discovery.frameworks,
@@ -585,11 +665,13 @@ async function runAnalyze(options = {}) {
     };
     metadata.scanPlan = {
       zeroConfig: isZeroConfig,
+      entrypoint: _entrypoint,
       engines: scanPlan.engines
     };
 
     // Evaluated before rendering so --json output carries the result.
     let policyResult = null;
+    let policyInputs = null;
     if (policyConfigured) {
       const activeIgnores = projectConfig.ignore.filter(entry => !isIgnoreExpired(entry));
       // The license gate checks every installed package's license from the
@@ -600,11 +682,22 @@ async function runAnalyze(options = {}) {
           .filter(node => !activeIgnores.some(entry => matchesIgnoreEntry(entry, { id: `license:${node.name}@${node.version}`, name: node.name, type: 'license', ruleId: 'license' })))
           .map(node => ({ name: node.name, version: node.version, license: node.license, direct: node.direct }))
         : null;
+      const evalCandidates = baseline ? newIssues : allIssues;
+      policyInputs = {
+        packages,
+        directDependencies: Array.from(directDependencies),
+        directPackageIds: directPackageIds ? Array.from(directPackageIds) : null,
+        onlyDirect,
+        baselineApplied: Boolean(baseline),
+        baselineSavedAt: baselineData?.savedAt || null,
+        baselineNewIds: baseline ? newIssues.map(i => i.id) : null,
+        baselineKnownIds: baseline ? knownIssues.map(i => i.id) : null
+      };
       // With --baseline, only findings missing from the saved snapshot can
       // fail the gate — known ones are still shown, just not gating.
-      policyResult = evaluatePolicy(baseline ? newIssues : allIssues, {
+      policyResult = evaluatePolicy(evalCandidates, {
         failOn: effectiveFailOn,
-        failOnLicenses: effectiveFailOnLicenses,
+        failOnLicenses: [...effectiveFailOnLicenses],
         failOnUnknownLicense: effectiveFailOnUnknownLicense,
         failOnInvalidLicense: effectiveFailOnInvalidLicense,
         reachableOnly: effectiveReachableOnly,
@@ -618,19 +711,29 @@ async function runAnalyze(options = {}) {
         failOnIncomplete: effectiveFailOnIncomplete,
         allowIncomplete: effectiveAllowIncomplete
       });
+      const hasHierarchyViolations = resolvedPolicy.waiverViolations.length > 0 || resolvedPolicy.policyViolations.length > 0;
+      const finalPolicyExitCode = hasHierarchyViolations && policyResult.exitCode === EXIT_CODES.PASS
+        ? EXIT_CODES.POLICY_VIOLATION
+        : policyResult.exitCode;
       metadata.policy = {
         failOn: effectiveFailOn,
-        failOnLicenses: effectiveFailOnLicenses,
+        failOnLicenses: [...effectiveFailOnLicenses],
         failOnUnknownLicense: effectiveFailOnUnknownLicense,
         failOnInvalidLicense: effectiveFailOnInvalidLicense,
         reachableOnly: effectiveReachableOnly,
         onlyDirect,
+        requiresStrict: resolvedPolicy.requiresStrict,
+        failOnIncomplete: effectiveFailOnIncomplete,
         allowIncomplete: effectiveAllowIncomplete,
+        requiredChecks: [...resolvedPolicy.requiredChecks],
+        waiverViolations: [...resolvedPolicy.waiverViolations],
+        policyViolations: [...resolvedPolicy.policyViolations],
         origins: policyOrigins,
         gaps: coverageGaps,
         matched: policyResult.matched.map(describeMatch),
-        exitCode: policyResult.exitCode
+        exitCode: finalPolicyExitCode
       };
+      policyResult = { ...policyResult, exitCode: finalPolicyExitCode };
     }
 
     let exitCode = 0;
@@ -732,6 +835,12 @@ async function runAnalyze(options = {}) {
       value: collector.getAll(),
       enumerable: false
     });
+    if (policyInputs) {
+      Object.defineProperty(result, '_policyInputs', {
+        value: policyInputs,
+        enumerable: false
+      });
+    }
     return result;
 
   } catch (error) {

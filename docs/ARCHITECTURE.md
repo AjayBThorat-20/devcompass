@@ -35,11 +35,11 @@ src/cli/commands/*.cmd.js   commander definitions, one file per top-level comman
 src/core/
   config/
     project-config.js      project-level config loader (devcompass.config.json), ignore filters
-    org-policy.js          non-overridable org -> team -> project policy floors & waiver validation
+    org-policy.js          non-overridable org -> team -> project EffectivePolicy resolver, schema & waiver validation
     scan-options.js        tri-state CLI/SDK/MCP policy parity & required-check resolver
   discovery/
     index.js               read-only repository, lockfile conflict, framework, container & symlink discovery
-    scan-plan.js           unified ScanPlan builder shared by bare CLI, scan, analyze, SDK & MCP
+    scan-plan.js           unified tri-state ScanPlan builder shared by bare CLI, scan, analyze, SDK & MCP
   graph/
     index.js               dependency graph loader (package-lock.json v2/v3 + workspaces, delegates yarn/pnpm/bun)
     lockfiles.js           zero-dependency parsers for yarn.lock, pnpm-lock.yaml, bun.lock
@@ -47,6 +47,7 @@ src/core/
     why.js                 breadth-first dependency path tracer
   models/issue.model.js     canonical Issue class + factory/validator
   services/
+    coverage.js            canonical versioned coverage contract shared across analyze, monitor, team, release & renderers
     baseline.js            differential triage baseline storage (.devcompass-baseline.json)
     incremental-cache.js   incremental dependency/source fingerprinting, lockfile diff & collector reuse
     policy-gate.js         CI policy evaluation (--fail-on, `--fail-on-license`, exit codes)
@@ -82,13 +83,13 @@ src/features/<name>/
   cve/                           OSV/NVD/KEV/EPSS clients + Direct GitHub Advisory DB snapshot provider (`github-advisory.provider.js`, `snapshot-store.js`, `range-matcher.js`)
   doctor/                        environment, parser, advisory & permission diagnostics (`index.js`)
   ecosystems/                    extensible multi-language registry (`registry.js`), zero-dep adapters (`adapters/{python,go,rust,java}.adapter.js`), & polyglot OSV + BOM/why orchestrator (`index.js`)
-  monitor/                       continuous drift & KEV monitoring DB + HTTPS webhooks (`index.js`)
+  monitor/                       continuous drift & KEV monitoring DB with separate baseline/last_complete/last_attempt snapshots, scope checks & retriable HTTPS webhooks (`index.js`)
   preinstall/                    multi-PM full-tree pre-install vetting & rollback (`tree-resolver.js`, `preinstall.checker.js`, `package-spec.js`, `index.js`)
-  protect/                       guarded PM install wrapper & JSONL install ledger + shell shims (`index.js`)
-  reachability/                  JS/TS `oxc-parser` AST import/call graph (`source-graph.builder.js`, `reachability.analyzer.js`) + Python/Go cross-lang reachability (`cross-lang.analyzer.js`)
-  release/                       canonical SHA-256 + HMAC Release Evidence Bundles & deterministic replay (`index.js`)
-  setup/                         guided reversible setup adapters for Cursor/Claude/Codex/VS Code/CI (`index.js`)
-  team/                          self-hosted org posture SQLite store & localhost Bearer HTTP dashboard (`index.js`)
+  protect/                       guarded PM install wrapper (specs, manifest/frozen, ambiguous rejection), redacted JSONL ledger (`0600` + rotation) & shell shims (`index.js`)
+  reachability/                  JS/TS `oxc-parser` AST import/call graph (`source-graph.builder.js`, `reachability.analyzer.js`) + conservative Python/Go cross-lang reachability (`cross-lang.analyzer.js`: Python AST + dist-to-module mapping, Go lexer + dot imports)
+  release/                       canonical v2 SHA-256 + separated integrity/authentication (HMAC-SHA256 / Ed25519) Release Evidence Bundles & full-input deterministic replay (`index.js`)
+  setup/                         guided reversible setup adapters for Cursor/Claude/Codex/VS Code/CI with managed hash ownership checks & executable verification (`index.js`)
+  team/                          self-hosted org posture SQLite store (composite `(org, repo, project, component, branch)` keys, canonical coverage, pruning/backup) & RBAC/rate-limited HTTP dashboard/API (`index.js`; terminate TLS via reverse proxy)
   unused/                        complete unused code scanner (`ast-code.scanner.js` oxc AST + `knip.runner.js` + `unused.analyzer.js` + `renderers.js`)
   migrations/ | utils/           fix-specific: registry.js/usage-scanner.js/ai-migrator.js
                                   (--migrate-syntax codemods), package-diff.js

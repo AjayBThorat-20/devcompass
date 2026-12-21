@@ -73,7 +73,7 @@ function inspectStorageHealth(homeDir, { applyFix = false, fixesApplied = [] } =
     }
   }
 
-  const dbFiles = ['ai.db', 'config.db', 'cve.db', 'history.db', 'advisory-index.db'];
+  const dbFiles = ['ai.db', 'config.db', 'cve.db', 'history.db', 'advisory-index.db', 'monitor.db', 'team.db'];
   const databases = [];
   for (const dbName of dbFiles) {
     const dbPath = path.join(homeDir, dbName);
@@ -131,8 +131,16 @@ function inspectStorageHealth(homeDir, { applyFix = false, fixesApplied = [] } =
 
   const cacheDir = getCacheDir();
   let cacheFiles = 0;
+  let cacheWritable = null;
   if (fs.existsSync(cacheDir)) {
     try { cacheFiles = fs.readdirSync(cacheDir).length; } catch { /* ignore */ }
+    try {
+      fs.accessSync(cacheDir, fs.constants.R_OK | fs.constants.W_OK);
+      cacheWritable = true;
+    } catch {
+      cacheWritable = false;
+      issues.push(`Cache directory ${cacheDir} is not writable`);
+    }
   }
 
   return {
@@ -141,6 +149,8 @@ function inspectStorageHealth(homeDir, { applyFix = false, fixesApplied = [] } =
     permissions: dirMode !== null ? `0${dirMode.toString(8)}` : null,
     securePermissions: dirSecure,
     salt: saltStatus,
+    cacheDir,
+    cacheWritable,
     cacheFiles,
     databases,
     issues
@@ -196,10 +206,10 @@ async function runDoctor(options = {}) {
   };
 
   const modules = {
-    'better-sqlite3': probeOptionalModule('better-sqlite3'),
-    'oxc-parser': probeOptionalModule('oxc-parser'),
-    'knip': probeOptionalModule('knip'),
-    '@sigstore/verify': probeOptionalModule('@sigstore/verify')
+    'better-sqlite3': { ...probeOptionalModule('better-sqlite3'), native: true, fallback: 'Required for local history, advisory index, monitor, and team DBs' },
+    'oxc-parser': { ...probeOptionalModule('oxc-parser'), native: true, fallback: 'Optional native AST parser; reachability & AST unused checks degrade to incomplete if missing' },
+    'knip': { ...probeOptionalModule('knip'), native: false, fallback: 'Optional unused-code analyzer' },
+    '@sigstore/verify': { ...probeOptionalModule('@sigstore/verify'), native: false, fallback: 'Required for Sigstore TUF/Rekor provenance trust-chain verification' }
   };
 
   const storage = inspectStorageHealth(homeDir, { applyFix: fix, fixesApplied });
@@ -242,6 +252,7 @@ async function runDoctor(options = {}) {
 
   const warnings = [];
   if (!nodeSupported) warnings.push(`Node ${process.version} is outside declared supported range (${pkg.engines?.node})`);
+  if (!modules['better-sqlite3'].loaded) warnings.push(`Native module better-sqlite3 unavailable (${modules['better-sqlite3'].error}); local SQLite stores will not function`);
   if (!modules['oxc-parser'].loaded) warnings.push(`Optional AST parser oxc-parser unavailable (${modules['oxc-parser'].error}); reachability & AST unused checks degrade to incomplete`);
   if (!configValid) warnings.push(`Project config invalid: ${configError}`);
   warnings.push(...storage.issues);
@@ -249,7 +260,7 @@ async function runDoctor(options = {}) {
 
   const report = {
     schemaVersion: 1,
-    ok: nodeSupported && configValid && storage.issues.length === 0,
+    ok: nodeSupported && configValid && modules['better-sqlite3'].loaded && storage.issues.length === 0,
     readOnly: !fix,
     runtime,
     modules,
@@ -258,6 +269,8 @@ async function runDoctor(options = {}) {
       available: advisoryIndex.available,
       generationId: advisoryIndex.generation?.id || null,
       advisoryCount: advisoryIndex.generation?.advisory_count || 0,
+      completenessStatus: advisoryIndex.generation?.completeness_status || null,
+      checksumSha256: advisoryIndex.generation?.checksum_sha256 || null,
       license: advisoryIndex.license
     },
     project: {

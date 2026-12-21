@@ -22,7 +22,7 @@ const CONFIG_FILENAME = 'devcompass.config.json';
 const TOP_LEVEL_KEYS = ['$schema', 'failOn', 'policy', 'ignore', 'checks', 'cache'];
 const POLICY_KEYS = ['failOnUnknownLicense', 'failOnInvalidLicense', 'reachableOnly', 'failOnIncomplete', 'allowIncomplete'];
 const CACHE_KEYS = ['incremental', 'ttlSeconds'];
-const IGNORE_KEYS = ['id', 'package', 'rule', 'reason', 'expires', 'approvedBy'];
+const IGNORE_KEYS = ['id', 'package', 'rule', 'reason', 'expires', 'approvedBy', 'scope', 'createdAt'];
 
 const DEFAULT_CONFIG = Object.freeze({
   path: null,
@@ -141,6 +141,12 @@ function validateIgnoreEntry(entry, index) {
   }
   if (entry.approvedBy !== undefined && typeof entry.approvedBy !== 'string') {
     fail(`ignore[${index}].approvedBy must be a string`);
+  }
+  if (entry.scope !== undefined && typeof entry.scope !== 'string') {
+    fail(`ignore[${index}].scope must be a string`);
+  }
+  if (entry.createdAt !== undefined && (typeof entry.createdAt !== 'string' || Number.isNaN(Date.parse(entry.createdAt)))) {
+    fail(`ignore[${index}].createdAt must be a valid ISO date string`);
   }
   return entry;
 }

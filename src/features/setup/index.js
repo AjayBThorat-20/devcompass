@@ -6,15 +6,18 @@
 // workspace `allowedRoots`, previews before writing (requires `--yes`), verifies
 // live MCP JSON-RPC handshake, and cleanly uninstalls only DevCompass's entry.
 
+const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { PassThrough } = require('stream');
+const spawn = require('cross-spawn');
 const chalk = require('chalk');
 const pkg = require('../../../package.json');
 const { createMcpServer } = require('../mcp/server');
 
 const SUPPORTED_TARGETS = ['cursor', 'claude', 'codex', 'vscode', 'ci'];
+const CI_MANAGED_PREFIX = '# devcompass-managed: v1 sha256=';
 
 function resolveTargetConfigPath(target, { projectPath = process.cwd(), scope = 'project', homeDir = os.homedir() } = {}) {
   const proj = path.resolve(projectPath);
@@ -151,8 +154,12 @@ function removeCodexTomlEntry(existingText) {
   return { changed: true, content: trimmed ? `${trimmed}\n` : '' };
 }
 
+function computeWorkflowBodyHash(body) {
+  return crypto.createHash('sha256').update(String(body || '').replace(/\r\n/g, '\n'), 'utf8').digest('hex');
+}
+
 function buildMinimalCiWorkflow() {
-  return [
+  const body = [
     'name: DevCompass Security Scan',
     '',
     'on:',
@@ -177,9 +184,120 @@ function buildMinimalCiWorkflow() {
     `        run: npx --yes devcompass@${pkg.version} scan --fail-on high --format sarif > devcompass.sarif`,
     ''
   ].join('\n');
+  const hash = computeWorkflowBodyHash(body);
+  return `${CI_MANAGED_PREFIX}${hash}\n${body}`;
 }
 
-async function verifyMcpHandshake(projectPath) {
+function inspectManagedCiWorkflow(existingText) {
+  const normalized = String(existingText || '').replace(/\r\n/g, '\n');
+  const firstNl = normalized.indexOf('\n');
+  if (firstNl < 0) return { managed: false, unmodified: false, expectedHash: null, actualHash: null };
+  const header = normalized.slice(0, firstNl).trim();
+  if (!header.startsWith(CI_MANAGED_PREFIX)) {
+    return { managed: false, unmodified: false, expectedHash: null, actualHash: null };
+  }
+  const expectedHash = header.slice(CI_MANAGED_PREFIX.length).trim();
+  const body = normalized.slice(firstNl + 1);
+  const actualHash = computeWorkflowBodyHash(body);
+  return { managed: true, unmodified: expectedHash === actualHash, expectedHash, actualHash };
+}
+
+function checkExecutableAvailable(command) {
+  if (!command || typeof command !== 'string') return { available: false, reason: 'missing command' };
+  if (path.isAbsolute(command) || command.includes(path.sep)) {
+    try {
+      fs.accessSync(command, fs.constants.X_OK);
+      return { available: true, path: command };
+    } catch {
+      return { available: false, reason: `Executable not found or not executable: ${command}` };
+    }
+  }
+  const probe = spawn.sync(process.platform === 'win32' ? 'where' : 'which', [command], {
+    encoding: 'utf8',
+    timeout: 3000,
+    windowsHide: true
+  });
+  if (probe.error || probe.status !== 0 || !String(probe.stdout || '').trim()) {
+    return { available: false, reason: `Executable "${command}" not found on PATH` };
+  }
+  return { available: true, path: String(probe.stdout).trim().split(/\r?\n/)[0] };
+}
+
+function validateConfiguredMcpCommand(entry, projectPath) {
+  const resolvedProject = path.resolve(projectPath);
+  const errors = [];
+  if (!entry || typeof entry !== 'object') {
+    return { ok: false, errors: ['Missing MCP server entry'] };
+  }
+  const execCheck = checkExecutableAvailable(entry.command);
+  if (!execCheck.available) errors.push(execCheck.reason);
+  const args = Array.isArray(entry.args) ? entry.args : [];
+  const pinnedArg = args.find(a => /^devcompass@\d+\.\d+\.\d+/.test(String(a)));
+  const hasLocalScript = args.some(a => String(a).endsWith('devcompass.js'));
+  if (!pinnedArg && !hasLocalScript) {
+    errors.push('Configured MCP entry is not pinned to an exact devcompass@<version> or local binary');
+  }
+  const rootIdx = args.indexOf('--allowed-root');
+  if (rootIdx < 0 || !args[rootIdx + 1]) {
+    errors.push('Configured MCP entry is missing --allowed-root scope');
+  } else {
+    const allowedRoot = path.resolve(args[rootIdx + 1]);
+    if (!fs.existsSync(allowedRoot)) errors.push(`Configured --allowed-root does not exist: ${allowedRoot}`);
+    if (allowedRoot !== resolvedProject) errors.push(`Configured --allowed-root (${allowedRoot}) does not match project path (${resolvedProject})`);
+  }
+  return {
+    ok: errors.length === 0,
+    executable: execCheck.path || null,
+    executableAvailable: execCheck.available,
+    pinnedVersion: pinnedArg || (hasLocalScript ? 'local-bin' : null),
+    allowedRoot: rootIdx >= 0 ? args[rootIdx + 1] : null,
+    errors
+  };
+}
+
+async function runLiveStdioHandshake(command, args, cwd) {
+  return new Promise((resolve) => {
+    let child;
+    try {
+      child = spawn(command, args, { cwd, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+    } catch (err) {
+      resolve({ ok: false, error: err.message });
+      return;
+    }
+    let stdout = '';
+    const timer = setTimeout(() => {
+      try { child.kill(); } catch { /* ignore */ }
+      resolve({ ok: false, error: 'Live MCP handshake timed out' });
+    }, 5000);
+    child.stdout.on('data', chunk => { stdout += chunk.toString('utf8'); });
+    child.on('error', err => {
+      clearTimeout(timer);
+      resolve({ ok: false, error: err.message });
+    });
+    child.on('close', () => {
+      clearTimeout(timer);
+      try {
+        const lines = stdout.split(/\r?\n/).filter(l => l.trim().startsWith('{')).map(l => JSON.parse(l));
+        const byId = new Map(lines.map(r => [r.id, r]));
+        const initOk = Boolean(byId.get(1)?.result?.protocolVersion);
+        const tools = byId.get(2)?.result?.tools || [];
+        resolve({
+          ok: initOk && tools.some(t => t.name === 'devcompass_analyze'),
+          protocolVersion: byId.get(1)?.result?.protocolVersion || null,
+          toolCount: tools.length
+        });
+      } catch (err) {
+        resolve({ ok: false, error: `Invalid MCP response: ${err.message}` });
+      }
+    });
+    child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26' } })}\n`);
+    child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' })}\n`);
+    child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list' })}\n`);
+    child.stdin.end();
+  });
+}
+
+async function verifyMcpHandshake(projectPath, { entry = null, liveCommand = false } = {}) {
   const input = new PassThrough();
   const output = new PassThrough();
   const received = [];
@@ -204,10 +322,17 @@ async function verifyMcpHandshake(projectPath) {
   const byId = new Map(received.map(r => [r.id, r]));
   const initOk = Boolean(byId.get(1)?.result?.protocolVersion);
   const tools = byId.get(2)?.result?.tools || [];
+  const configuredCheck = entry ? validateConfiguredMcpCommand(entry, projectPath) : null;
+  const liveHandshake = liveCommand && entry && configuredCheck?.executableAvailable
+    ? await runLiveStdioHandshake(entry.command, entry.args, path.resolve(projectPath))
+    : null;
   return {
-    ok: initOk && tools.some(t => t.name === 'devcompass_analyze'),
+    ok: initOk && tools.some(t => t.name === 'devcompass_analyze') && (!configuredCheck || configuredCheck.ok) && (!liveHandshake || liveHandshake.ok),
+    inProcessOk: initOk && tools.some(t => t.name === 'devcompass_analyze'),
     protocolVersion: byId.get(1)?.result?.protocolVersion || null,
-    toolCount: tools.length
+    toolCount: tools.length,
+    ...(configuredCheck ? { configuredCommand: configuredCheck } : {}),
+    ...(liveHandshake ? { liveHandshake } : {})
   };
 }
 
@@ -283,35 +408,52 @@ async function runSetup(target, options = {}) {
   let nextText = null;
   let changed = true;
 
-  if (uninstall) {
-    if (!existed) {
-      changed = false;
-      nextText = '';
+    if (uninstall) {
+      if (!existed) {
+        changed = false;
+        nextText = '';
+      } else if (target === 'codex') {
+        const rmRes = removeCodexTomlEntry(existingText);
+        changed = rmRes.changed;
+        nextText = rmRes.content;
+      } else if (target === 'ci') {
+        const ciOwnership = inspectManagedCiWorkflow(existingText);
+        if (!ciOwnership.managed && !options.force) {
+          throw new Error(`Refusing to delete ${targetPath}: workflow is not managed by DevCompass (missing managed ownership header). Pass --force to override.`);
+        }
+        if (ciOwnership.managed && !ciOwnership.unmodified && !options.force) {
+          throw new Error(`Refusing to delete ${targetPath}: managed DevCompass workflow was manually modified (hash mismatch). Restore or remove manually, or pass --force to override.`);
+        }
+        changed = true;
+        nextText = null;
+      } else {
+        const containerKey = target === 'vscode' ? 'servers' : 'mcpServers';
+        const rmRes = removeJsonMcpEntry(existingText, containerKey);
+        changed = rmRes.changed;
+        nextText = rmRes.content;
+      }
     } else if (target === 'codex') {
-      const rmRes = removeCodexTomlEntry(existingText);
-      changed = rmRes.changed;
-      nextText = rmRes.content;
+      nextText = mergeCodexToml(existingText, entry);
     } else if (target === 'ci') {
-      changed = /npx.*devcompass|devcompass/i.test(existingText);
-      nextText = null;
+      const freshWorkflow = buildMinimalCiWorkflow();
+      if (existed) {
+        const ciOwnership = inspectManagedCiWorkflow(existingText);
+        if (!ciOwnership.managed && !options.force) {
+          throw new Error(`Workflow ${targetPath} already exists and is not managed by DevCompass; refusing to overwrite without --force.`);
+        }
+        if (ciOwnership.managed && !ciOwnership.unmodified && !options.force) {
+          throw new Error(`Workflow ${targetPath} was manually modified; refusing to overwrite without --force.`);
+        }
+        nextText = freshWorkflow;
+        changed = existingText !== freshWorkflow;
+      } else {
+        nextText = freshWorkflow;
+        changed = true;
+      }
     } else {
       const containerKey = target === 'vscode' ? 'servers' : 'mcpServers';
-      const rmRes = removeJsonMcpEntry(existingText, containerKey);
-      changed = rmRes.changed;
-      nextText = rmRes.content;
+      nextText = mergeJsonMcpConfig(existingText, containerKey, entry);
     }
-  } else if (target === 'codex') {
-    nextText = mergeCodexToml(existingText, entry);
-  } else if (target === 'ci') {
-    nextText = existed ? existingText : buildMinimalCiWorkflow();
-    if (existed && !/devcompass/i.test(existingText)) {
-      throw new Error(`Workflow ${targetPath} already exists cleanly; pass --dry-run or choose a dedicated workflow filename to avoid overwriting existing CI jobs.`);
-    }
-    changed = !existed;
-  } else {
-    const containerKey = target === 'vscode' ? 'servers' : 'mcpServers';
-    nextText = mergeJsonMcpConfig(existingText, containerKey, entry);
-  }
 
   const shouldWrite = Boolean(yes && !dryRun && changed);
   let backupPath = null;
@@ -329,7 +471,7 @@ async function runSetup(target, options = {}) {
       fs.writeFileSync(targetPath, nextText, 'utf8');
     }
     if (!uninstall && target !== 'ci' && verifyHandshake) {
-      handshake = await verifyMcpHandshake(resolvedProject);
+      handshake = await verifyMcpHandshake(resolvedProject, { entry, liveCommand: Boolean(options.verifyLiveCommand) });
     }
   }
 
@@ -371,6 +513,9 @@ module.exports = {
   removeJsonMcpEntry,
   mergeCodexToml,
   removeCodexTomlEntry,
+  buildMinimalCiWorkflow,
+  inspectManagedCiWorkflow,
+  validateConfiguredMcpCommand,
   verifyMcpHandshake,
   inspectSetupStatus,
   runSetup

@@ -185,8 +185,8 @@ devcompass backup list        # find the backup to restore if you need to roll b
 - `devcompass monitor <watch|check|list|unwatch>` — continuous inventory drift & KEV promotion tracking in `~/.devcompass/monitor.db` (`--fail-on-drift`, validated HTTPS `--webhook`)
 - `devcompass protect <run|shim|history>` — guarded `npm`/`pnpm`/`yarn`/`bun` install wrapper logging to `~/.devcompass/install-audit.jsonl` + opt-in `bash`/`zsh`/`powershell` shell shims
 - `devcompass policy <check|explain>` — evaluate non-overridable organization → team → project policy floors (`minFailOn`, `requiresStrict`, `bannedLicenses`, `approvedBy` waivers)
-- `devcompass team <publish|list|summary|serve>` — self-hosted org posture tracking in `~/.devcompass/team.db` (`0600`) + localhost HTTP dashboard/API with Bearer auth & XSS escaping
-- `devcompass release <bundle|verify|replay>` — create SHA-256 + optional HMAC-SHA256 evidence bundles (analysis, CycloneDX, SARIF, SPDX, advisory index) and replay policies offline deterministically
+- `devcompass team <publish|list|summary|serve>` — self-hosted org posture tracking in `~/.devcompass/team.db` (`0600`, keyed by org/repo/project/component/branch with canonical coverage) + RBAC/rate-limited HTTP dashboard/API (auth required on non-loopback binds; terminate TLS via reverse proxy)
+- `devcompass release <bundle|verify|replay>` — create canonical v2 SHA-256 + optional HMAC-SHA256 / Ed25519 evidence bundles (full policy inputs, coverage, fingerprints, advisory provenance/digest, CycloneDX, SARIF, SPDX) with separated integrity vs authentication checks and deterministic replay
 - `devcompass baseline save` / `show` — snapshot today's findings so `analyze --baseline --fail-on high` only fails on new ones
 - `devcompass container [target]` — audit Dockerfiles, Compose YAML, OCI/Docker image tarballs, rootfs dirs & OS CVEs incl. `rpmdb.sqlite` (`alias: docker`; also `analyze --container`, `--image`, `--container-tarball`)
 - `devcompass polyglot [target]` — scan Python, Go, Rust, Java, and registered custom ecosystems (`aliases: lang, ecosystems`; also `analyze --polyglot`, `--langs`, or `analyze` in non-JS directories)
@@ -212,6 +212,11 @@ devcompass backup list        # find the backup to restore if you need to roll b
 
 - Whole-tree OSV analysis, `devcompass why`, and `devcompass graph` support `package-lock.json` (v2/v3 including workspaces), `pnpm-lock.yaml`, `yarn.lock`, and text `bun.lock`. Monorepo workspaces (`package.json` `workspaces` and `pnpm-workspace.yaml`) aggregate member dependencies automatically. Binary `bun.lockb` and npm v1 lockfiles report `incomplete` and fall back to direct dependencies.
 - Container OS inventory supports Alpine APK, Debian/Ubuntu/Distroless DPKG, and RPM SQLite databases (`rpmdb.sqlite` / RPM manifests) natively; legacy BerkeleyDB `Packages` images flag `incomplete` unless exported with `rpmdb.sqlite` or a structured manifest.
+- Cross-language Python/Go reachability (`cross-lang.analyzer.js`) uses `python3 -B` AST parsing when available (JS tokenizer fallback otherwise) and a lexer-aware Go import/dot-import scanner. Because full transitive dependency internals and Go SSA/type resolution are not evaluated, negative results conservatively report `unknown` (`coverageComplete: false`) and never waive policies or emit CycloneDX VEX `not_affected`.
+- Offline CVE scanning uses the local GitHub Advisory DB snapshot (`devcompass cve sync`) when present without calling online enrichment (`NVD`/`KEV`/`EPSS`); missing, stale, partial, or unsupported range snapshots report `incomplete: true` instead of clean.
+- Local `devcompass protect` isolated lockfile-only preflight resolution is implemented for `npm`; non-npm package managers require an explicit resolver or fail closed when preflight verification is unsupported.
+- `devcompass team serve` is a self-hosted HTTP MVP; non-loopback binds require authentication (`bearerToken`/`tokens`) and must sit behind a TLS-terminating reverse proxy.
+- `devcompass monitor watch` registers baselines and `monitor check` performs one-shot checks (ideal for CI/cron); opt-in in-process scheduling is available via `startMonitorScheduler()` in the programmatic API.
 - `npm audit` (HIGH and CRITICAL findings) applies to npm projects only; automated `devcompass fix` supports `npm`, `pnpm`, `yarn`, and `bun`.
 - Unused-dependency and typosquat detection are heuristics (static-import analysis and name-similarity checks) — check before acting on them, especially before removing a package.
 - Package names and versions are sent to OSV, the npm registry and GitHub. Source code is never uploaded. AI features are optional and off by default.
@@ -270,9 +275,9 @@ const replay = replayEvidenceBundle(bundle);
 ## Testing & Verification
 
 ```bash
-npm run lint             # zero-dependency syntax, JSON, LF, and safety checks (288 JS, 10 JSON)
+npm run lint             # zero-dependency syntax, JSON, LF, and safety checks (290 JS, 10 JSON)
 npm run docs:check       # verify synced README metrics & Exit Codes table
-npm run test:coverage    # 495 unit tests via node:test + c8 (--lines 85 gate; 493 passing tests, 88.13% line coverage)
+npm run test:coverage    # 502 unit tests via node:test + c8 (--lines 85 gate; 500 executed, 500 pass, 0 skip, 87.95% line coverage)
 npm run test:aggressive  # 26 fuzzing, policy-gate, container, polyglot, SARIF/SBOM, traversal, and 20x concurrency checks
 npm run benchmark        # reproducible 2,000-node JS, 400-pkg Py/Rs/Go, container tar, AST cache & incremental benchmarks
 ```

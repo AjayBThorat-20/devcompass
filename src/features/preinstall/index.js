@@ -71,11 +71,12 @@ function renderCheckReport(report) {
   console.log(`Pre-install summary: ${s.blocked} blocked · ${s.warned} warning(s) · ${s.allowed} allowed (verdict: ${report.verdict.toUpperCase()})\n`);
 }
 
-function buildInstallArgs(packageManager, specs, saveDev = false) {
+function buildInstallArgs(packageManager, specs, saveDev = false, passthroughFlags = []) {
   const pm = ['npm', 'pnpm', 'yarn', 'bun'].includes(packageManager) ? packageManager : 'npm';
   const verb = pm === 'npm' ? 'install' : 'add';
   const devFlag = saveDev ? (pm === 'npm' ? ['--save-dev'] : ['-D']) : [];
-  return { pm, args: [verb, '--ignore-scripts', ...devFlag, ...specs] };
+  const extraFlags = Array.isArray(passthroughFlags) ? passthroughFlags.filter(Boolean) : [];
+  return { pm, args: [verb, '--ignore-scripts', ...extraFlags, ...devFlag, ...specs] };
 }
 
 function resolvePinnedInstallSpecs(packages, results) {
@@ -96,11 +97,23 @@ async function runCheck(packages, options = {}) {
     allowRemote = false,
     saveDev = false,
     dryRun = false,
+    packageManager = null,
+    passthroughFlags = [],
+    manifestInstall = false,
+    manifestInstallArgs = null,
     installRunner = null,
     ...checkOpts
   } = options;
 
-  const report = await checkPackagesBeforeInstall(packages, { projectPath, install, allowRemote, ...checkOpts });
+  const requestedPm = packageManager && ['npm', 'pnpm', 'yarn', 'bun'].includes(packageManager) ? packageManager : null;
+  const report = await checkPackagesBeforeInstall(packages, {
+    projectPath,
+    install,
+    allowRemote,
+    packageManager: requestedPm,
+    passthroughFlags,
+    ...checkOpts
+  });
 
   if (!json && !silent) {
     renderCheckReport(report);
@@ -120,9 +133,11 @@ async function runCheck(packages, options = {}) {
       return refusedResult;
     }
 
-    const pm = detectPackageManager(projectPath) || 'npm';
+    const pm = requestedPm || detectPackageManager(projectPath) || 'npm';
     const pinnedSpecs = resolvePinnedInstallSpecs(packages, report.results);
-    const { pm: bin, args } = buildInstallArgs(pm, pinnedSpecs, saveDev);
+    const { pm: bin, args } = manifestInstall && Array.isArray(manifestInstallArgs)
+      ? { pm, args: manifestInstallArgs }
+      : buildInstallArgs(pm, pinnedSpecs, saveDev, passthroughFlags);
     installCommand = `${bin} ${args.join(' ')}`;
 
     if (dryRun) {
@@ -147,6 +162,7 @@ async function runCheck(packages, options = {}) {
         attempted: true,
         manifestRestored: Boolean(rollbackRes.manifestRestored),
         dependencyRollbackExact: rollbackRes.dependencyRollbackExact ?? null,
+        dependencyStateRestored: rollbackRes.dependencyRollbackExact === true,
         ...(rollbackRes.error ? { error: rollbackRes.error } : {})
       };
       if (!json && !silent) {
@@ -185,6 +201,7 @@ async function runCheck(packages, options = {}) {
         attempted: true,
         manifestRestored: Boolean(rollbackRes.manifestRestored),
         dependencyRollbackExact: rollbackRes.dependencyRollbackExact ?? null,
+        dependencyStateRestored: rollbackRes.dependencyRollbackExact === true,
         ...(rollbackRes.error ? { error: rollbackRes.error } : {})
       };
       if (!json && !silent) {

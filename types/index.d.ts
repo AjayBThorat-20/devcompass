@@ -163,6 +163,9 @@ export interface IgnoreRule {
   rule?: string;
   reason: string;
   expires?: string;
+  approvedBy?: string;
+  scope?: string;
+  createdAt?: string;
 }
 
 export interface ProjectConfig {
@@ -658,13 +661,22 @@ export function analyzeCrossLangReachability(
   options?: { ecosystem?: string; lang?: string; targets?: Array<{ name: string; version?: string; symbols?: string[] }> }
 ): Record<string, unknown>;
 export function evaluateHierarchicalPolicy(
-  options?: { projectPath?: string; orgPolicy?: Record<string, unknown> | string | null; teamPolicy?: Record<string, unknown> | string | null; cliOptions?: Record<string, unknown> }
+  options?: { projectPath?: string; orgPolicy?: Record<string, unknown> | string | null; teamPolicy?: Record<string, unknown> | string | null; cliOptions?: Record<string, unknown>; scanResult?: Record<string, unknown> | null }
 ): Record<string, unknown>;
+export function resolveEffectivePolicy(
+  options?: { projectPath?: string; projectConfig?: ProjectConfig | null; orgPolicy?: Record<string, unknown> | string | null; teamPolicy?: Record<string, unknown> | string | null; cliOptions?: Record<string, unknown>; rawOptions?: Record<string, unknown> | null; contextSource?: string }
+): Record<string, unknown>;
+export function validateOrgPolicy(raw: Record<string, unknown>, label?: string): Record<string, unknown>;
+export function buildCanonicalCoverage(options?: Record<string, unknown>): Record<string, unknown>;
+export function isCoverageComplete(metadata?: Record<string, unknown> | null): boolean;
+export function extractCoverageSummary(metadata?: Record<string, unknown> | null): Record<string, unknown>;
+export function formatCoverageSummary(coverage?: Record<string, unknown> | null): string[];
+export function resolveAdvisoryCapability(options?: { offline?: boolean; maxAgeHours?: number }): Record<string, unknown>;
 export function watchProject(projectPath?: string, options?: { name?: string; offline?: boolean }): Promise<Record<string, unknown>>;
-export function checkWatch(projectPath?: string, options?: { offline?: boolean; failOnDrift?: boolean; webhookUrl?: string | null }): Promise<Record<string, unknown>>;
+export function checkWatch(projectPath?: string, options?: { offline?: boolean; failOnDrift?: boolean; allowIncomplete?: boolean; idempotencyKey?: string | null; webhookUrl?: string | null }): Promise<Record<string, unknown>>;
 export function diffInventories(prevSnapshot: Record<string, unknown>, currentSnapshot: Record<string, unknown>): Record<string, unknown>;
 export function runProtectedInstall(pm: 'npm' | 'pnpm' | 'yarn' | 'bun', pmArgs?: string[], options?: Record<string, unknown>): Promise<Record<string, unknown>>;
-export function createTeamServer(options?: { host?: string; port?: number; bearerToken?: string | null }): { start: () => Promise<Record<string, unknown>>; stop: () => Promise<void> };
-export function createEvidenceBundle(projectPath?: string, options?: { offline?: boolean; failOn?: FailOnLevel | null; outputPath?: string | null; hmacSecret?: string | null }): Promise<Record<string, unknown>>;
-export function verifyEvidenceBundle(bundle: Record<string, unknown>, options?: { hmacSecret?: string | null }): { valid: boolean; errors: string[]; bundleDigest?: string };
-export function replayEvidenceBundle(bundle: Record<string, unknown>, policyOverride?: Record<string, unknown> | null): Record<string, unknown>;
+export function createTeamServer(options?: { host?: string; port?: number; bearerToken?: string | null; tokens?: Array<{ token: string; role: 'read' | 'write' | 'admin'; orgs?: string[] }> | null; allowInsecureBind?: boolean; rateLimitPerMinute?: number }): { start: () => Promise<Record<string, unknown>>; stop: () => Promise<void>; getAuditLog: () => Array<Record<string, unknown>> };
+export function createEvidenceBundle(projectPath?: string, options?: { offline?: boolean; failOn?: FailOnLevel | null; failOnLicenses?: string[] | null; onlyDirect?: boolean; baseline?: boolean; orgPolicy?: Record<string, unknown> | string | null; teamPolicy?: Record<string, unknown> | string | null; outputPath?: string | null; hmacSecret?: string | null; ed25519PrivateKey?: unknown; keyId?: string | null }): Promise<Record<string, unknown>>;
+export function verifyEvidenceBundle(bundle: Record<string, unknown>, options?: { hmacSecret?: string | null; ed25519PublicKey?: unknown; requireSignature?: boolean; expectedKeyId?: string | null }): { valid: boolean; integrityValid: boolean; signaturePresent: boolean; signatureValid: boolean | null; authenticated: boolean; keyId?: string | null; errors: string[]; bundleDigest?: string };
+export function replayEvidenceBundle(bundle: Record<string, unknown>, policyOverride?: Record<string, unknown> | null, verifyOptions?: { hmacSecret?: string | null; ed25519PublicKey?: unknown; requireSignature?: boolean; expectedKeyId?: string | null; expectedAdvisoryGeneration?: string | null }): Record<string, unknown>;

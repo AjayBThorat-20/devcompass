@@ -187,6 +187,9 @@ function matchesRangeClause(version, clause, ecosystem = 'npm') {
 
   for (const part of parts) {
     const m = part.match(/^(<=|>=|<|>|==|=)\s*(.+)$/);
+    if (!m && !/^[v=\d]/.test(part)) {
+      return { matched: false, unsupportedClause: clause };
+    }
     const op = m ? (m[1] === '==' ? '=' : m[1]) : '=';
     const target = (m ? m[2] : part).trim();
     const cmp = compareEcosystemVersions(version, target, ecosystem, 'SEMVER');
@@ -211,33 +214,42 @@ function extractFixedVersions(ranges = []) {
 
 function evaluateAffectedEntry({ version, affected, advisory = null, ecosystem = 'npm' }) {
   if (advisory && isAdvisoryWithdrawn(advisory)) {
-    return { matched: false, withdrawn: true, fixedVersions: [] };
+    return { matched: false, withdrawn: true, fixedVersions: [], unsupportedRangeTypes: [] };
   }
-  if (!version || !affected) return { matched: false, fixedVersions: [] };
+  if (!version || !affected) return { matched: false, fixedVersions: [], unsupportedRangeTypes: [] };
 
   const targetEco = affected.ecosystem || affected.package?.ecosystem || ecosystem;
   const ranges = Array.isArray(affected.ranges) ? affected.ranges : [];
   const fixedVersions = extractFixedVersions(ranges);
+  const unsupportedRangeTypes = [];
 
   if (Array.isArray(affected.versions) && affected.versions.includes(version)) {
-    return { matched: true, matchedBy: 'explicit-version', fixedVersions };
+    return { matched: true, matchedBy: 'explicit-version', fixedVersions, unsupportedRangeTypes };
   }
 
   for (const range of ranges) {
     const evalRes = matchesRangeEvents(version, range, targetEco);
+    if (evalRes.unsupportedRangeType) {
+      unsupportedRangeTypes.push(evalRes.unsupportedRangeType);
+    }
     if (evalRes.matched) {
-      return { matched: true, matchedBy: 'range', fixedVersions };
+      return { matched: true, matchedBy: 'range', fixedVersions, unsupportedRangeTypes };
     }
   }
 
   const lastKnownRange = affected.lastKnownAffected
     || affected.database_specific?.last_known_affected_version_range
     || null;
-  if (lastKnownRange && matchesRangeClause(version, lastKnownRange, targetEco)) {
-    return { matched: true, matchedBy: 'last_known_affected_version_range', fixedVersions };
+  if (lastKnownRange) {
+    const clauseRes = matchesRangeClause(version, lastKnownRange, targetEco);
+    if (clauseRes && typeof clauseRes === 'object' && clauseRes.unsupportedClause) {
+      unsupportedRangeTypes.push(`clause:${clauseRes.unsupportedClause}`);
+    } else if (clauseRes === true) {
+      return { matched: true, matchedBy: 'last_known_affected_version_range', fixedVersions, unsupportedRangeTypes };
+    }
   }
 
-  return { matched: false, fixedVersions };
+  return { matched: false, fixedVersions, unsupportedRangeTypes };
 }
 
 module.exports = {

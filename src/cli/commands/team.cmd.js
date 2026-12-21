@@ -8,6 +8,8 @@ module.exports = function registerTeamCommand(program) {
     .argument('[path]', 'Project directory (for publish)')
     .option('-p, --path <path>', 'Project path')
     .option('--org <id>', 'Organization identifier', 'default')
+    .option('--repo <id>', 'Stable repository identifier', '')
+    .option('--component <name>', 'Optional project component identifier', '')
     .option('--branch <name>', 'Branch label', 'main')
     .option('--offline', 'Run offline checks only when publishing')
     .option('--host <host>', 'Bind address for `serve` (default: 127.0.0.1)', '127.0.0.1')
@@ -20,6 +22,8 @@ module.exports = function registerTeamCommand(program) {
           const target = pathArg || options.path || process.cwd();
           const saved = await team.publishProject(target, {
             orgId: options.org,
+            repoId: options.repo || '',
+            component: options.component || '',
             branch: options.branch,
             offline: Boolean(options.offline)
           });
