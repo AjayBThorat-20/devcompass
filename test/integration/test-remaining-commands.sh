@@ -83,7 +83,7 @@ echo -e "${MAGENTA}PHASE 1: CVE Command${NC}"
 echo -e "${MAGENTA}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
 echo ""
 
-test_command "CVE: Test Connection" "devcompass cve test" ""
+test_command "CVE: Test Connection" "if [ -n \"\${NVD_API_KEY:-}\" ]; then devcompass cve test; else ! devcompass cve test; fi" ""
 test_command "CVE: Cache Stats" "devcompass cve cache --stats" ""
 test_command "CVE: Clear Cache" "devcompass cve cache --clear" ""
 

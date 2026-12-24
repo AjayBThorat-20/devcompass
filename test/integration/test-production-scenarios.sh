@@ -124,7 +124,7 @@ test_scenario "Security: Deep analysis" \
   "devcompass analyze --deep"
 
 test_scenario "Security: CVE database test" \
-  "devcompass cve test"
+  "if [ -n \"\${NVD_API_KEY:-}\" ]; then devcompass cve test; else ! devcompass cve test; fi"
 
 test_scenario "Security: Vulnerability graph" \
   "devcompass graph --filter vulnerable --output security-audit.html"
