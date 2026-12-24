@@ -26,7 +26,21 @@ class FixSessionManager {
     this.sessionDir = path.join(this.sessionsDir, this.sessionId);
     fs.mkdirSync(this.sessionDir, { recursive: true });
     this.metadata = { ...metadata, startedAt: new Date().toISOString() };
+    this._writeJournal('applying');
     return this.sessionId;
+  }
+
+  _writeJournal(status, extra = {}) {
+    if (!this.sessionDir) return;
+    const metadataPath = path.join(this.sessionDir, 'session.json');
+    const tmpPath = `${metadataPath}.${process.pid}.tmp`;
+    fs.writeFileSync(tmpPath, JSON.stringify({
+      ...this.metadata,
+      status,
+      files: this.files,
+      ...extra
+    }, null, 2));
+    fs.renameSync(tmpPath, metadataPath);
   }
 
   // Call this with the file's current on-disk (pre-fix) path, before it gets
@@ -52,13 +66,13 @@ class FixSessionManager {
 
     this.snapshotted.set(relativePath, true);
     this.files.push(relativePath);
+    this._writeJournal('applying');
     return true;
   }
 
   finalize() {
     if (!this.sessionDir) return null;
-    const metadataPath = path.join(this.sessionDir, 'session.json');
-    fs.writeFileSync(metadataPath, JSON.stringify({ ...this.metadata, files: this.files, finishedAt: new Date().toISOString() }, null, 2));
+    this._writeJournal('completed', { finishedAt: new Date().toISOString() });
 
     fs.mkdirSync(this.sessionsDir, { recursive: true });
     fs.writeFileSync(path.join(this.sessionsDir, 'latest.json'), JSON.stringify({ sessionId: this.sessionId }, null, 2));
@@ -150,4 +164,22 @@ function restoreLatestSession(projectPath) {
   return { sessionId, ...restoreSession(projectPath, sessionId) };
 }
 
-module.exports = { FixSessionManager, restoreSession, restoreLatestSession, getLatestSessionId };
+function findPendingSessions(projectPath) {
+  const sessionsDir = path.join(projectPath, '.devcompass-backups', 'fix-sessions');
+  if (!fs.existsSync(sessionsDir)) return [];
+  const pending = [];
+  for (const entry of fs.readdirSync(sessionsDir, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    const metaPath = path.join(sessionsDir, entry.name, 'session.json');
+    if (!fs.existsSync(metaPath)) continue;
+    try {
+      const meta = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
+      if (meta.status === 'applying') {
+        pending.push({ sessionId: entry.name, startedAt: meta.startedAt || null, files: meta.files || [] });
+      }
+    } catch { /* ignore corrupted session */ }
+  }
+  return pending;
+}
+
+module.exports = { FixSessionManager, restoreSession, restoreLatestSession, getLatestSessionId, findPendingSessions };

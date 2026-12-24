@@ -182,12 +182,24 @@ function computeLockfileAndManifestSignature(projectPath, packageJson, workspace
     pkg: pickRelevantPkgFields(ws?.packageJson)
   }));
   const configInfo = hashFileIfExists(path.join(projectPath, 'devcompass.config.json'));
+  const ignoreEntries = Array.isArray(extra.projectConfig?.ignore)
+    ? extra.projectConfig.ignore.map(e => ({ id: e?.id || null, package: e?.package || null, rule: e?.rule || null, expires: e?.expires || null }))
+    : null;
+  const orgPolicyHash = typeof extra.orgPolicy === 'string' && extra.orgPolicy.trim()
+    ? (hashFileIfExists(path.resolve(projectPath, extra.orgPolicy.trim()))?.sha256 || 'missing')
+    : (extra.orgPolicy && typeof extra.orgPolicy === 'object' ? sha256Text(JSON.stringify(extra.orgPolicy)) : null);
+  const teamPolicyHash = typeof extra.teamPolicy === 'string' && extra.teamPolicy.trim()
+    ? (hashFileIfExists(path.resolve(projectPath, extra.teamPolicy.trim()))?.sha256 || 'missing')
+    : (extra.teamPolicy && typeof extra.teamPolicy === 'object' ? sha256Text(JSON.stringify(extra.teamPolicy)) : null);
   const policyHash = sha256Text(JSON.stringify({
     scannerVersion: version,
     configHash: configInfo?.sha256 || null,
     policy: extra.projectConfig?.policy || null,
     failOn: extra.projectConfig?.failOn || null,
-    checks: extra.projectConfig?.checks || null
+    checks: extra.projectConfig?.checks || null,
+    ignore: ignoreEntries,
+    orgPolicyHash,
+    teamPolicyHash
   }));
 
   const manifestHash = sha256Text(JSON.stringify({

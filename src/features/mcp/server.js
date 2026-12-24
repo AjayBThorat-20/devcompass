@@ -92,6 +92,7 @@ function createMcpServer({
   let stopped = false;
   const inFlight = new Set();
   const pendingQueue = [];
+  const cancelledIds = new Set();
   let resolveDone = null;
 
   function maybeResolveDone() {
@@ -154,6 +155,13 @@ function createMcpServer({
         return;
       }
 
+      if (method === 'notifications/cancelled') {
+        if (params && params.requestId !== undefined && params.requestId !== null) {
+          cancelledIds.add(params.requestId);
+        }
+        return;
+      }
+
       if (method === 'notifications/initialized' || method.startsWith('notifications/')) {
         return;
       }
@@ -185,10 +193,18 @@ function createMcpServer({
             toolTimeoutMs,
             params.name
           );
-          if (!isNotification) sendMessage({ jsonrpc: '2.0', id, result });
+          if (!isNotification) {
+            if (cancelledIds.has(id)) {
+              cancelledIds.delete(id);
+            } else {
+              sendMessage({ jsonrpc: '2.0', id, result });
+            }
+          }
         } catch (toolError) {
           if (!isNotification) {
-            if (toolError.code === -32602) {
+            if (cancelledIds.has(id)) {
+              cancelledIds.delete(id);
+            } else if (toolError.code === -32602) {
               sendMessage(createJsonRpcError(id, -32602, toolError.message));
             } else {
               sendMessage({

@@ -364,7 +364,9 @@ function inspectSetupStatus({ projectPath = process.cwd(), scope = 'project', ho
         if (target === 'codex') {
           configured = /^\s*\[mcp_servers\.devcompass\]/m.test(text);
         } else if (target === 'ci') {
-          configured = /devcompass/i.test(text);
+          configured = text.startsWith(CI_MANAGED_PREFIX)
+            || /^\s*uses:\s*[^\n#]*devcompass/im.test(text)
+            || /\bdevcompass\s+(?:analyze|scan|policy|check)\b/i.test(text);
         } else {
           const obj = JSON.parse(text);
           const containerKey = target === 'vscode' ? 'servers' : 'mcpServers';

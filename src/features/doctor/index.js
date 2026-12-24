@@ -248,6 +248,16 @@ async function runDoctor(options = {}) {
   };
 
   const advisoryIndex = githubAdvisoryProvider.getStatus();
+  const advisoryCap = githubAdvisoryProvider.resolveAdvisoryCapability({ offline: true });
+  let setupSummary = null;
+  try {
+    const { inspectSetupStatus } = require('../setup');
+    const st = inspectSetupStatus({ projectPath: project.projectPath });
+    setupSummary = {
+      mcpConfigured: ['cursor', 'claude', 'codex', 'vscode'].filter(t => st[t]?.configured),
+      ciConfigured: Boolean(st.ci?.configured)
+    };
+  } catch { /* ignore setup inspection error */ }
   const network = checkNetwork ? await probeConnectivity() : null;
 
   const warnings = [];
@@ -255,6 +265,12 @@ async function runDoctor(options = {}) {
   if (!modules['better-sqlite3'].loaded) warnings.push(`Native module better-sqlite3 unavailable (${modules['better-sqlite3'].error}); local SQLite stores will not function`);
   if (!modules['oxc-parser'].loaded) warnings.push(`Optional AST parser oxc-parser unavailable (${modules['oxc-parser'].error}); reachability & AST unused checks degrade to incomplete`);
   if (!configValid) warnings.push(`Project config invalid: ${configError}`);
+  if (advisoryIndex.available && advisoryCap.stale) {
+    warnings.push(`Local advisory index is stale (${advisoryCap.ageHours ?? 'unknown'}h old); run \`devcompass cve sync\` to refresh`);
+  }
+  if (advisoryIndex.available && advisoryCap.isPartial) {
+    warnings.push(`Local advisory index generation ${advisoryCap.generationId} is partial (${(advisoryCap.partialReasons || []).join(', ') || 'incomplete ingestion'})`);
+  }
   warnings.push(...storage.issues);
   if (project?.conflicts?.length) warnings.push(...project.conflicts);
 
@@ -267,12 +283,17 @@ async function runDoctor(options = {}) {
     storage,
     advisoryIndex: {
       available: advisoryIndex.available,
+      mode: advisoryCap.mode,
+      stale: advisoryCap.stale,
+      isPartial: Boolean(advisoryCap.isPartial),
+      ageHours: advisoryCap.ageHours ?? null,
       generationId: advisoryIndex.generation?.id || null,
       advisoryCount: advisoryIndex.generation?.advisory_count || 0,
       completenessStatus: advisoryIndex.generation?.completeness_status || null,
       checksumSha256: advisoryIndex.generation?.checksum_sha256 || null,
       license: advisoryIndex.license
     },
+    ...(setupSummary ? { setup: setupSummary } : {}),
     project: {
       path: project.projectPath,
       error: project.error || null,

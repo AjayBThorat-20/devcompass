@@ -167,7 +167,9 @@ async function syncFromArchiveStream(stream, options = {}) {
   });
 }
 
-async function syncFromUrl({ url = GITHUB_ADVISORY_ARCHIVE_URL, headers = {}, timeout = 60000 } = {}) {
+const DEFAULT_MAX_ARCHIVE_BYTES = 512 * 1024 * 1024; // 512 MiB compressed archive safety cap
+
+async function syncFromUrl({ url = GITHUB_ADVISORY_ARCHIVE_URL, headers = {}, timeout = 60000, maxArchiveBytes = DEFAULT_MAX_ARCHIVE_BYTES } = {}) {
   const active = snapshotStore.getActiveGeneration();
   const reqHeaders = { ...headers };
   if (active?.etag) reqHeaders['If-None-Match'] = active.etag;
@@ -181,6 +183,21 @@ async function syncFromUrl({ url = GITHUB_ADVISORY_ARCHIVE_URL, headers = {}, ti
 
   if (response.status === 304) {
     return { status: 'not-modified', generation: active };
+  }
+
+  let receivedBytes = 0;
+  const contentLength = Number.parseInt(response.headers?.['content-length'] || '', 10);
+  if (Number.isFinite(contentLength) && contentLength > maxArchiveBytes) {
+    if (typeof response.data?.destroy === 'function') response.data.destroy();
+    throw new Error(`Advisory archive exceeds maxArchiveBytes (${contentLength} > ${maxArchiveBytes})`);
+  }
+  if (response.data && typeof response.data.on === 'function') {
+    response.data.on('data', chunk => {
+      receivedBytes += chunk.length;
+      if (receivedBytes > maxArchiveBytes) {
+        response.data.destroy(new Error(`Advisory archive stream exceeded maxArchiveBytes (${maxArchiveBytes})`));
+      }
+    });
   }
 
   const generation = await syncFromArchiveStream(response.data, {

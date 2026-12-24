@@ -234,7 +234,9 @@ async function runAnalyze(options = {}) {
       ? computeLockfileAndManifestSignature(projectPath, collectorPackageJson, workspacePackages, {
         dockerfile,
         containerTarball,
-        projectConfig
+        projectConfig,
+        orgPolicy: options.orgPolicy || process.env.DEVCOMPASS_ORG_POLICY || null,
+        teamPolicy: options.teamPolicy || process.env.DEVCOMPASS_TEAM_POLICY || null
       })
       : null;
 
