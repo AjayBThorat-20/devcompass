@@ -1,9 +1,36 @@
 # Migration Guide
 
-Every release through 4.1.8 was additive or a bug fix — breaking changes
-landing in `5.0.0` are documented below. See
+Breaking changes in `5.0.0` and behavioral changes landing in `7.0.0` / `7.0.1`
+stabilization are documented below. See
 [CONTRIBUTING.md](CONTRIBUTING.md#versioning-policy) for what qualifies as a
 breaking (major-version) change.
+
+## 6.x → 7.0.0 / 7.0.1 Stabilization
+
+- **Zero-config tri-state discovery is now the default for `scan`, `analyze`, `mcp`, and `action.yml`.**
+  Detected containers (Dockerfiles/Compose), polyglot ecosystems (Python/Go/Rust/Java),
+  and unused-code checks run automatically unless disabled with `--no-container`,
+  `--no-polyglot`, `--no-unused-code`, or `checks.<id>.enabled: false`.
+  In `action.yml`, `container`, `polyglot`, and `unused-code` now default to `''` (auto-discover).
+- **Coverage fails closed across `analyze`, `monitor`, `team`, and `release`.**
+  Incomplete, partial, skipped, or missing required checks never report healthy/clean
+  and return exit code `2` unless explicitly waived (and waivers are rejected when an
+  organization/team policy sets `requiresStrict: true`).
+- **`monitor` preserves complete baselines and uses canonical coverage.**
+  Incomplete or scope-incompatible scans (including dropped `advisoryGeneration`) never
+  overwrite a complete baseline or emit `resolved` events. Pre-v7.0.1 `monitor.db` and
+  `team.db` SQLite databases migrate additively in place preserving existing rows.
+- **`devcompass protect` and `check` enforce org/team policy floors and workspace scope.**
+  Empty root workspace manifests with member dependencies are screened before install;
+  `yarn`/`bun` isolated lockfile-only preflight fails closed rather than substituting `npm`.
+- **`devcompass release` uses Evidence Bundle v2** with separated `integrityValid` and
+  HMAC/Ed25519 `authenticated` verification, `policyInputs`, and deterministic replay
+  (`mode: 'enforcement-replay'` vs `'hypothetical-override'`).
+- **`devcompass cve test` now exits `1`** when the configured NVD key is missing or fails
+  verification (previously exited `0`).
+- **Storing secrets on CLI argv is deprecated** (`--api-key`, `--token`, `--github-token`);
+  prefer `--api-key-stdin`, `--token-stdin`, `--github-token-stdin`, or interactive TTY prompts.
+  Stdin read errors exit `3` consistently across `cve`, `llm`, and `config`.
 
 ## 5.0.0
 

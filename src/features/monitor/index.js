@@ -137,11 +137,9 @@ function normalizeSnapshotFromAnalysis(projectPath, analysis, { scanSequence = n
     knownExploited: Boolean(i.metadata?.knownExploited),
     license: i.metadata?.license || null
   }));
-  const engines = Array.isArray(coverage.completed) && coverage.completed.length > 0
+  const engines = Array.isArray(coverage.completed)
     ? [...coverage.completed].sort()
-    : (Array.isArray(metadata.scanPlan?.engines)
-      ? metadata.scanPlan.engines.filter(e => e.enabled).map(e => e.id).sort()
-      : []);
+    : [];
   const advisoryGeneration = coverage.advisoryGeneration || metadata.advisoryIndex?.generationId || null;
 
   return {
@@ -636,6 +634,17 @@ async function checkWatch(projectPath = process.cwd(), options = {}) {
         idemKey ? `${idemKey}:dlvfail` : null,
         JSON.stringify({ url: 'configured-webhook', attempts: webhookResult.attempts, error: webhookResult.error })
       );
+    }
+    if (idemKey) {
+      const existingRun = db.prepare('SELECT result_json FROM check_runs WHERE watch_id = ? AND idempotency_key = ?').get(row.id, idemKey);
+      if (existingRun?.result_json) {
+        try {
+          const parsed = JSON.parse(existingRun.result_json);
+          parsed.webhook = webhookResult;
+          db.prepare('UPDATE check_runs SET result_json = ? WHERE watch_id = ? AND idempotency_key = ?')
+            .run(JSON.stringify(parsed), row.id, idemKey);
+        } catch { /* ignore */ }
+      }
     }
   }
 

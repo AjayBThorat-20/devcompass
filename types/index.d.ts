@@ -57,6 +57,9 @@ export interface AnalyzeOptions {
   allowIncomplete?: boolean;
   baseline?: boolean;
   summaryFile?: string | null;
+  orgPolicy?: Record<string, unknown> | string | null;
+  teamPolicy?: Record<string, unknown> | string | null;
+  jobPolicy?: Record<string, unknown> | null;
 }
 
 export type CollectorStatusValue = 'complete' | 'partial' | 'failed' | 'skipped';
@@ -103,6 +106,11 @@ export interface AnalyzeMetadata {
     knownExploited: number;
   };
   skippedChecks?: string[];
+  disabledRequiredChecks?: string[];
+  coverage?: Record<string, unknown>;
+  discovery?: Record<string, unknown>;
+  scanPlan?: Record<string, unknown>;
+  advisoryIndex?: Record<string, unknown>;
   baseline?: { savedAt: string | null; knownCount: number; newCount: number; newIds: string[] } | null;
   policy?: {
     failOn: FailOnLevel | null;
@@ -313,6 +321,10 @@ export interface PreinstallOptions {
   verifyTrustChain?: boolean;
   trustedRoot?: unknown;
   fullTreeResolution?: boolean;
+  orgPolicy?: Record<string, unknown> | string | null;
+  teamPolicy?: Record<string, unknown> | string | null;
+  packageManager?: 'npm' | 'pnpm' | 'yarn' | 'bun';
+  passthroughFlags?: string[];
 }
 
 export interface PreinstallPackageResult {
@@ -582,6 +594,9 @@ export function createMcpServer(options?: {
   input?: NodeJS.ReadableStream;
   output?: NodeJS.WritableStream;
   serverInfo?: { name: string; version: string };
+  allowedRoots?: string[];
+  orgPolicy?: Record<string, unknown> | string | null;
+  teamPolicy?: Record<string, unknown> | string | null;
 }): McpServer;
 export function createFixPlan(
   issues: Issue[],
@@ -639,7 +654,7 @@ export function loadDependencyGraph(projectPath: string): Promise<DependencyGrap
 export function why(
   graph: DependencyGraph,
   packageName: string
-): Array<{ node: PackageNode; paths: string[][] }>;
+): Array<{ node: PackageNode; paths: string[][]; truncated?: boolean }>;
 export function discoverRepository(
   targetPath?: string,
   options?: { allowRootScan?: boolean; maxDepth?: number; maxEntries?: number; langs?: string | string[] | null }
@@ -672,11 +687,13 @@ export function isCoverageComplete(metadata?: Record<string, unknown> | null): b
 export function extractCoverageSummary(metadata?: Record<string, unknown> | null): Record<string, unknown>;
 export function formatCoverageSummary(coverage?: Record<string, unknown> | null): string[];
 export function resolveAdvisoryCapability(options?: { offline?: boolean; maxAgeHours?: number }): Record<string, unknown>;
-export function watchProject(projectPath?: string, options?: { name?: string; offline?: boolean }): Promise<Record<string, unknown>>;
-export function checkWatch(projectPath?: string, options?: { offline?: boolean; failOnDrift?: boolean; allowIncomplete?: boolean; idempotencyKey?: string | null; webhookUrl?: string | null }): Promise<Record<string, unknown>>;
+export function watchProject(projectPath?: string, options?: { name?: string; offline?: boolean; orgPolicy?: Record<string, unknown> | string | null; teamPolicy?: Record<string, unknown> | string | null }): Promise<Record<string, unknown>>;
+export function checkWatch(projectPath?: string, options?: { offline?: boolean; failOnDrift?: boolean; allowIncomplete?: boolean; orgPolicy?: Record<string, unknown> | string | null; teamPolicy?: Record<string, unknown> | string | null; idempotencyKey?: string | null; webhookUrl?: string | null }): Promise<Record<string, unknown>>;
+export function getWatchStatus(projectPathOrId: string): Record<string, unknown> | null;
+export function startMonitorScheduler(options?: { intervalMs?: number; offline?: boolean; failOnDrift?: boolean; onError?: (err: Error) => void }): { stop: () => void };
 export function diffInventories(prevSnapshot: Record<string, unknown>, currentSnapshot: Record<string, unknown>): Record<string, unknown>;
 export function runProtectedInstall(pm: 'npm' | 'pnpm' | 'yarn' | 'bun', pmArgs?: string[], options?: Record<string, unknown>): Promise<Record<string, unknown>>;
 export function createTeamServer(options?: { host?: string; port?: number; bearerToken?: string | null; tokens?: Array<{ token: string; role: 'read' | 'write' | 'admin'; orgs?: string[] }> | null; allowInsecureBind?: boolean; rateLimitPerMinute?: number }): { start: () => Promise<Record<string, unknown>>; stop: () => Promise<void>; getAuditLog: () => Array<Record<string, unknown>> };
-export function createEvidenceBundle(projectPath?: string, options?: { offline?: boolean; failOn?: FailOnLevel | null; failOnLicenses?: string[] | null; onlyDirect?: boolean; baseline?: boolean; orgPolicy?: Record<string, unknown> | string | null; teamPolicy?: Record<string, unknown> | string | null; outputPath?: string | null; embedAdvisorySnapshot?: boolean; hmacSecret?: string | null; ed25519PrivateKey?: unknown; keyId?: string | null }): Promise<Record<string, unknown>>;
+export function createEvidenceBundle(projectPath?: string, options?: { offline?: boolean; failOn?: FailOnLevel | null; failOnLicenses?: string[] | null; failOnUnknownLicense?: boolean | null; failOnInvalidLicense?: boolean | null; reachableOnly?: boolean | null; onlyDirect?: boolean; baseline?: boolean; failOnIncomplete?: boolean | null; allowIncomplete?: boolean | null; includeContainer?: boolean; includePolyglot?: boolean; includeUnusedCode?: boolean; includeReachability?: boolean; orgPolicy?: Record<string, unknown> | string | null; teamPolicy?: Record<string, unknown> | string | null; outputPath?: string | null; embedAdvisorySnapshot?: boolean; hmacSecret?: string | null; ed25519PrivateKey?: unknown; keyId?: string | null }): Promise<Record<string, unknown>>;
 export function verifyEvidenceBundle(bundle: Record<string, unknown>, options?: { hmacSecret?: string | null; ed25519PublicKey?: unknown; requireSignature?: boolean; expectedKeyId?: string | null }): { valid: boolean; integrityValid: boolean; signaturePresent: boolean; signatureValid: boolean | null; authenticated: boolean; keyId?: string | null; errors: string[]; bundleDigest?: string };
 export function replayEvidenceBundle(bundle: Record<string, unknown>, policyOverride?: Record<string, unknown> | null, verifyOptions?: { hmacSecret?: string | null; ed25519PublicKey?: unknown; requireSignature?: boolean; expectedKeyId?: string | null; expectedAdvisoryGeneration?: string | null }): Record<string, unknown>;

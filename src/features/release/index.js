@@ -103,6 +103,10 @@ async function createEvidenceBundle(projectPath = process.cwd(), options = {}) {
     allowIncomplete: options.allowIncomplete ?? null,
     orgPolicy: options.orgPolicy || null,
     teamPolicy: options.teamPolicy || null,
+    includeContainer: options.includeContainer,
+    includePolyglot: options.includePolyglot,
+    includeUnusedCode: options.includeUnusedCode,
+    includeReachability: options.includeReachability,
     _entrypoint: 'sdk'
   });
 

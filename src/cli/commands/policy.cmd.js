@@ -10,7 +10,18 @@ module.exports = function registerPolicyCommand(program) {
     .option('--org-policy <file>', 'Path to organization policy JSON file')
     .option('--team-policy <file>', 'Path to team policy JSON file')
     .option('--fail-on <level>', 'CLI override fail-on severity')
+    .option('--fail-on-license <licenses>', 'Comma-separated blocked SPDX licenses')
+    .option('--fail-on-unknown-license', 'Fail policy gate on unknown package licenses')
+    .option('--fail-on-invalid-license', 'Fail policy gate on invalid SPDX license expressions')
+    .option('--reachable-only', 'Exclude statically verified unreachable CVEs from policy failure')
+    .option('--only-direct', 'Restrict policy matching to direct dependencies')
+    .option('--baseline', 'Report/gate only findings missing from .devcompass-baseline.json')
+    .option('--fail-on-incomplete', 'Exit 2 when any scan check is incomplete or skipped')
     .option('--allow-incomplete', 'Attempt waiver for incomplete checks')
+    .option('--no-container', 'Skip detected Dockerfile/Compose container checks')
+    .option('--no-polyglot', 'Skip detected Python/Go/Rust/Java ecosystem checks')
+    .option('--no-unused-code', 'Skip AST/Knip dead code checks')
+    .option('--no-reachability', 'Skip AST reachability tracing')
     .option('--offline', 'Run offline-capable checks only during `policy check`')
     .option('--config-only', 'Validate policy configuration and waivers without scanning the repository')
     .option('--json', 'Output structured JSON')
@@ -18,6 +29,15 @@ module.exports = function registerPolicyCommand(program) {
       const { evaluateHierarchicalPolicy } = require('../../core/config/org-policy');
       const { runAnalyze } = require('../../features/analyze');
       const targetPath = pathArg || options.path || process.cwd();
+      const failOnLicenses = options.failOnLicense
+        ? String(options.failOnLicense).split(',').map(s => s.trim()).filter(Boolean)
+        : null;
+      const triOpts = {
+        includeContainer: options.container === false ? false : undefined,
+        includePolyglot: options.polyglot === false ? false : undefined,
+        includeUnusedCode: options.unusedCode === false ? false : undefined,
+        includeReachability: options.reachability === false ? false : undefined
+      };
       try {
         let scanResult = null;
         if (action === 'check' && !options.configOnly) {
@@ -32,7 +52,15 @@ module.exports = function registerPolicyCommand(program) {
             orgPolicy: options.orgPolicy || null,
             teamPolicy: options.teamPolicy || null,
             failOn: options.failOn || null,
+            failOnLicenses,
+            failOnUnknownLicense: Boolean(options.failOnUnknownLicense),
+            failOnInvalidLicense: Boolean(options.failOnInvalidLicense),
+            reachableOnly: options.reachableOnly ? true : null,
+            onlyDirect: Boolean(options.onlyDirect),
+            baseline: Boolean(options.baseline),
+            failOnIncomplete: options.failOnIncomplete === true ? true : null,
             allowIncomplete: options.allowIncomplete === true ? true : null,
+            ...triOpts,
             _entrypoint: 'cli'
           });
         }
@@ -43,7 +71,14 @@ module.exports = function registerPolicyCommand(program) {
           teamPolicy: options.teamPolicy || null,
           cliOptions: {
             failOn: options.failOn || null,
-            allowIncomplete: options.allowIncomplete === true ? true : null
+            failOnLicenses,
+            failOnUnknownLicense: Boolean(options.failOnUnknownLicense),
+            failOnInvalidLicense: Boolean(options.failOnInvalidLicense),
+            reachableOnly: options.reachableOnly ? true : null,
+            onlyDirect: Boolean(options.onlyDirect),
+            failOnIncomplete: options.failOnIncomplete === true ? true : null,
+            allowIncomplete: options.allowIncomplete === true ? true : null,
+            ...triOpts
           },
           scanResult
         });

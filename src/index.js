@@ -53,6 +53,8 @@ module.exports = {
   resolveAdvisoryCapability,
   watchProject: monitor.watchProject,
   checkWatch: monitor.checkWatch,
+  getWatchStatus: monitor.getWatchStatus,
+  startMonitorScheduler: monitor.startMonitorScheduler,
   diffInventories: monitor.diffInventories,
   runProtectedInstall: protect.runProtectedInstall,
   createTeamServer: team.createTeamServer,

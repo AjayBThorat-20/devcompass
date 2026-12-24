@@ -275,9 +275,9 @@ const replay = replayEvidenceBundle(bundle);
 ## Testing & Verification
 
 ```bash
-npm run lint             # zero-dependency syntax, JSON, LF, and safety checks (294 JS, 10 JSON)
+npm run lint             # zero-dependency syntax, JSON, LF, and safety checks (295 JS, 10 JSON)
 npm run docs:check       # verify synced README metrics & Exit Codes table
-npm run test:coverage    # 525 unit tests via node:test + c8 (--lines 85 gate; 523 executed, 523 pass, 0 skip, 88.35% line coverage)
+npm run test:coverage    # 530 unit tests via node:test + c8 (--lines 85 gate; 528 executed, 528 pass, 0 skip, 88.32% line coverage)
 npm run test:aggressive  # 26 fuzzing, policy-gate, container, polyglot, SARIF/SBOM, traversal, and 20x concurrency checks
 npm run benchmark        # reproducible 2,000-node JS, 400-pkg Py/Rs/Go, container tar, AST cache & incremental benchmarks
 ```

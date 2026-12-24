@@ -13,6 +13,15 @@ inputs:
   fail-on-license:
     description: Comma-separated restricted SPDX licenses (e.g. GPL-3.0,AGPL-3.0)
     default: ''
+  fail-on-unknown-license:
+    description: Fail policy gate on unknown package licenses
+    default: 'false'
+  fail-on-invalid-license:
+    description: Fail policy gate on invalid SPDX license expressions
+    default: 'false'
+  offline:
+    description: Run offline-capable checks only (using local advisory snapshot if synced)
+    default: 'false'
   only-direct:
     description: Only evaluate policy gates against direct dependencies
     default: 'false'
@@ -49,6 +58,9 @@ inputs:
   unused-code:
     description: Tri-state unused-code scan toggle ('' = auto-discover, 'true' = enable, 'false' = disable via --no-unused-code)
     default: ''
+  reachability:
+    description: Tri-state reachability scan toggle ('' = auto-discover, 'true' = enable, 'false' = disable via --no-reachability)
+    default: ''
   org-policy:
     description: Optional path to organization policy JSON file (non-overridable floor)
     default: ''
@@ -73,6 +85,9 @@ runs:
         INPUT_PATH: ${{ inputs.path }}
         INPUT_FAIL_ON: ${{ inputs.fail-on }}
         INPUT_FAIL_ON_LICENSE: ${{ inputs.fail-on-license }}
+        INPUT_FAIL_ON_UNKNOWN_LICENSE: ${{ inputs.fail-on-unknown-license }}
+        INPUT_FAIL_ON_INVALID_LICENSE: ${{ inputs.fail-on-invalid-license }}
+        INPUT_OFFLINE: ${{ inputs.offline }}
         INPUT_ONLY_DIRECT: ${{ inputs.only-direct }}
         INPUT_REACHABLE_ONLY: ${{ inputs.reachable-only }}
         INPUT_INCREMENTAL: ${{ inputs.incremental }}
@@ -85,6 +100,7 @@ runs:
         INPUT_POLYGLOT: ${{ inputs.polyglot }}
         INPUT_LANGS: ${{ inputs.langs }}
         INPUT_UNUSED_CODE: ${{ inputs.unused-code }}
+        INPUT_REACHABILITY: ${{ inputs.reachability }}
         INPUT_ORG_POLICY: ${{ inputs.org-policy }}
         INPUT_TEAM_POLICY: ${{ inputs.team-policy }}
         INPUT_VERSION: ${{ inputs.version }}
@@ -97,6 +113,15 @@ runs:
         fi
         if [ -n "$INPUT_FAIL_ON_LICENSE" ]; then
           COMMON_ARGS+=(--fail-on-license "$INPUT_FAIL_ON_LICENSE")
+        fi
+        if [ "$INPUT_FAIL_ON_UNKNOWN_LICENSE" = "true" ]; then
+          COMMON_ARGS+=(--fail-on-unknown-license)
+        fi
+        if [ "$INPUT_FAIL_ON_INVALID_LICENSE" = "true" ]; then
+          COMMON_ARGS+=(--fail-on-invalid-license)
+        fi
+        if [ "$INPUT_OFFLINE" = "true" ]; then
+          COMMON_ARGS+=(--offline)
         fi
         if [ "$INPUT_ONLY_DIRECT" = "true" ]; then
           COMMON_ARGS+=(--only-direct)
@@ -141,6 +166,9 @@ runs:
           COMMON_ARGS+=(--unused-code)
         elif [ "$INPUT_UNUSED_CODE" = "false" ]; then
           COMMON_ARGS+=(--no-unused-code)
+        fi
+        if [ "$INPUT_REACHABILITY" = "false" ]; then
+          COMMON_ARGS+=(--no-reachability)
         fi
         if [ -n "$INPUT_ORG_POLICY" ]; then
           COMMON_ARGS+=(--org-policy "$INPUT_ORG_POLICY")

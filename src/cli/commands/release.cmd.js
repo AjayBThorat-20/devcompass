@@ -13,14 +13,24 @@ module.exports = function registerReleaseCommand(program) {
     .option('-o, --output <file>', 'Write evidence bundle to JSON file')
     .option('--fail-on <level>', 'Fail on severity')
     .option('--fail-on-license <licenses>', 'Comma-separated blocked SPDX licenses')
+    .option('--fail-on-unknown-license', 'Fail policy gate on unknown package licenses')
+    .option('--fail-on-invalid-license', 'Fail policy gate on invalid SPDX license expressions')
+    .option('--reachable-only', 'Exclude statically verified unreachable CVEs from policy failure')
     .option('--only-direct', 'Restrict policy matching to direct dependencies')
     .option('--baseline', 'Apply saved .devcompass-baseline.json scope')
     .option('--fail-on-incomplete', 'Fail with exit 2 on incomplete checks')
     .option('--allow-incomplete', 'Permit incomplete checks')
+    .option('--no-container', 'Skip detected Dockerfile/Compose container checks')
+    .option('--no-polyglot', 'Skip detected Python/Go/Rust/Java ecosystem checks')
+    .option('--no-unused-code', 'Skip AST/Knip dead code checks')
+    .option('--no-reachability', 'Skip AST reachability tracing')
     .option('--org-policy <file>', 'Organization policy JSON file')
     .option('--team-policy <file>', 'Team policy JSON file')
     .option('--offline', 'Run offline checks only')
     .option('--hmac-secret <secret>', 'Optional HMAC signing/verification secret')
+    .option('--ed25519-private-key <path>', 'Optional PEM file containing an Ed25519 private key for bundle signing')
+    .option('--ed25519-public-key <path>', 'Optional PEM file containing an Ed25519 public key for bundle verification')
+    .option('--expected-advisory-generation <id>', 'Assert replayed bundle matches a specific advisory generation ID')
     .option('--key-id <id>', 'Expected/attached signer key identifier')
     .option('--require-signature', 'Require an authenticated valid signature during verify/replay')
     .option('--embed-advisory-snapshot', 'Embed full active advisory snapshot export for independent historical rescanning')
@@ -28,6 +38,8 @@ module.exports = function registerReleaseCommand(program) {
     .action(async (action, target, options) => {
       const release = require('../../features/release');
       const hmacSecret = options.hmacSecret || process.env.DEVCOMPASS_BUNDLE_HMAC || null;
+      const ed25519PrivateKey = options.ed25519PrivateKey ? fs.readFileSync(path.resolve(options.ed25519PrivateKey), 'utf8') : null;
+      const ed25519PublicKey = options.ed25519PublicKey ? fs.readFileSync(path.resolve(options.ed25519PublicKey), 'utf8') : null;
       const failOnLicenses = options.failOnLicense
         ? String(options.failOnLicense).split(',').map(s => s.trim()).filter(Boolean)
         : null;
@@ -40,6 +52,8 @@ module.exports = function registerReleaseCommand(program) {
           const bundle = JSON.parse(fs.readFileSync(bundlePath, 'utf8'));
           const verifyOpts = {
             hmacSecret,
+            ed25519PublicKey,
+            expectedAdvisoryGeneration: options.expectedAdvisoryGeneration || null,
             requireSignature: Boolean(options.requireSignature),
             expectedKeyId: options.keyId || null
           };
@@ -52,8 +66,14 @@ module.exports = function registerReleaseCommand(program) {
             if (!res.valid) process.exitCode = 1;
             return;
           }
-          const override = (options.failOn || failOnLicenses)
-            ? { ...(options.failOn ? { failOn: options.failOn } : {}), ...(failOnLicenses ? { failOnLicenses } : {}) }
+          const override = (options.failOn || failOnLicenses || options.failOnUnknownLicense || options.failOnInvalidLicense || options.reachableOnly)
+            ? {
+              ...(options.failOn ? { failOn: options.failOn } : {}),
+              ...(failOnLicenses ? { failOnLicenses } : {}),
+              ...(options.failOnUnknownLicense ? { failOnUnknownLicense: true } : {}),
+              ...(options.failOnInvalidLicense ? { failOnInvalidLicense: true } : {}),
+              ...(options.reachableOnly ? { reachableOnly: true } : {})
+            }
             : null;
           const rep = release.replayEvidenceBundle(bundle, override, verifyOpts);
           if (options.json) console.log(JSON.stringify(rep, null, 2));
@@ -70,15 +90,23 @@ module.exports = function registerReleaseCommand(program) {
           offline: Boolean(options.offline),
           failOn: options.failOn || null,
           failOnLicenses,
+          failOnUnknownLicense: Boolean(options.failOnUnknownLicense),
+          failOnInvalidLicense: Boolean(options.failOnInvalidLicense),
+          reachableOnly: options.reachableOnly ? true : null,
           onlyDirect: Boolean(options.onlyDirect),
           baseline: Boolean(options.baseline),
           failOnIncomplete: options.failOnIncomplete === true ? true : null,
           allowIncomplete: options.allowIncomplete === true ? true : null,
+          includeContainer: options.container === false ? false : undefined,
+          includePolyglot: options.polyglot === false ? false : undefined,
+          includeUnusedCode: options.unusedCode === false ? false : undefined,
+          includeReachability: options.reachability === false ? false : undefined,
           orgPolicy: options.orgPolicy || null,
           teamPolicy: options.teamPolicy || null,
           outputPath: options.output || null,
           embedAdvisorySnapshot: Boolean(options.embedAdvisorySnapshot),
           hmacSecret,
+          ed25519PrivateKey,
           keyId: options.keyId || null
         });
         if (options.json || !options.output) {

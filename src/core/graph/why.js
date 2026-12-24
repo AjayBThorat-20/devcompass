@@ -102,16 +102,20 @@ function findPaths(edges, targetId) {
 /**
  * @param {{nodes: Map, edges: Array<[string,string]>}} graph
  * @param {string} packageName
- * @returns {Array<{node: object, paths: string[][]}>} one entry per
+ * @returns {Array<{node: object, paths: string[][], truncated: boolean}>} one entry per
  *   installed version of `packageName`, each with every path from root.
  */
 function why(graph, packageName) {
   const matches = Array.from(graph.nodes.values()).filter(n => n.name === packageName);
 
-  return matches.map(node => ({
-    node,
-    paths: findPaths(graph.edges, node.id)
-  }));
+  return matches.map(node => {
+    const paths = findPaths(graph.edges, node.id);
+    return {
+      node,
+      paths,
+      truncated: paths.length >= MAX_PATHS_PER_NODE || paths.some(p => p.length > MAX_DEPTH)
+    };
+  });
 }
 
 module.exports = { why, findPaths, MAX_PATHS_PER_NODE };

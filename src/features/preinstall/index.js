@@ -224,7 +224,12 @@ async function runCheck(packages, options = {}) {
     }
 
     installed = true;
-    if (!json && !silent) console.log(chalk.green(`✔ Installed safely via \`${installCommand}\`\n`));
+    if (!json && !silent) {
+      const label = report.incomplete
+        ? `⚠ Installed via \`${installCommand}\` (screening was incomplete)`
+        : `✔ Installed via \`${installCommand}\` (pre-install screening passed)`;
+      console.log(report.incomplete ? chalk.yellow(`${label}\n`) : chalk.green(`${label}\n`));
+    }
   }
 
   const finalResult = { ...report, installed, installCommand };
