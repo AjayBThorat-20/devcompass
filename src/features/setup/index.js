@@ -210,23 +210,35 @@ function inspectManagedCiWorkflow(existingText) {
 
 function checkExecutableAvailable(command) {
   if (!command || typeof command !== 'string') return { available: false, reason: 'missing command' };
-  if (path.isAbsolute(command) || command.includes(path.sep)) {
+  const isWin = process.platform === 'win32';
+  const checkFile = (candidate) => {
     try {
-      fs.accessSync(command, fs.constants.X_OK);
-      return { available: true, path: command };
+      const stat = fs.statSync(candidate);
+      if (!stat.isFile()) return false;
+      if (!isWin) fs.accessSync(candidate, fs.constants.X_OK);
+      return true;
     } catch {
-      return { available: false, reason: `Executable not found or not executable: ${command}` };
+      return false;
+    }
+  };
+  if (path.isAbsolute(command) || command.includes(path.sep) || (isWin && command.includes('/'))) {
+    if (checkFile(command)) return { available: true, path: command };
+    return { available: false, reason: `Executable not found or not executable: ${command}` };
+  }
+  const pathEnv = process.env.PATH || process.env.Path || '';
+  const dirs = pathEnv.split(path.delimiter).filter(Boolean);
+  const exts = isWin
+    ? (path.extname(command)
+      ? ['']
+      : (process.env.PATHEXT || '.COM;.EXE;.BAT;.CMD').split(';').filter(Boolean))
+    : [''];
+  for (const dir of dirs) {
+    for (const ext of exts) {
+      const candidate = path.join(dir, `${command}${ext}`);
+      if (checkFile(candidate)) return { available: true, path: candidate };
     }
   }
-  const probe = spawn.sync(process.platform === 'win32' ? 'where' : 'which', [command], {
-    encoding: 'utf8',
-    timeout: 3000,
-    windowsHide: true
-  });
-  if (probe.error || probe.status !== 0 || !String(probe.stdout || '').trim()) {
-    return { available: false, reason: `Executable "${command}" not found on PATH` };
-  }
-  return { available: true, path: String(probe.stdout).trim().split(/\r?\n/)[0] };
+  return { available: false, reason: `Executable "${command}" not found on PATH` };
 }
 
 function validateConfiguredMcpCommand(entry, projectPath) {
