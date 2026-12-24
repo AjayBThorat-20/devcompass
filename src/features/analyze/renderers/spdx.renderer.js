@@ -73,6 +73,7 @@ function buildSpdxBom(issues = [], metadata = {}, { graph = null, packageJson = 
     const spdxId = allocateSpdxId(key, usedSpdxIds);
     const spdxLicense = normalizeSpdxLicense(license);
     const purl = customPurl || toNpmPurl(name, version);
+    const isOs = Boolean(purl && (purl.startsWith('pkg:apk/') || purl.startsWith('pkg:deb/') || purl.startsWith('pkg:rpm/')));
     packages.push({
       SPDXID: spdxId,
       name,
@@ -81,6 +82,7 @@ function buildSpdxBom(issues = [], metadata = {}, { graph = null, packageJson = 
       filesAnalyzed: false,
       licenseConcluded: spdxLicense,
       licenseDeclared: spdxLicense,
+      ...(isOs ? { primaryPackagePurpose: 'OPERATING-SYSTEM' } : {}),
       externalRefs: [{
         referenceCategory: 'PACKAGE-MANAGER',
         referenceType: 'purl',

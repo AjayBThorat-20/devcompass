@@ -7,7 +7,7 @@ module.exports = function registerTeamCommand(program) {
     .argument('[action]', 'Action: publish | list | summary | serve', 'summary')
     .argument('[path]', 'Project directory (for publish)')
     .option('-p, --path <path>', 'Project path')
-    .option('--org <id>', 'Organization identifier', 'default')
+    .option('--org <id>', 'Organization identifier (defaults to "default" on publish; all orgs on list/summary)')
     .option('--repo <id>', 'Stable repository identifier', '')
     .option('--component <name>', 'Optional project component identifier', '')
     .option('--branch <name>', 'Branch label', 'main')
@@ -21,7 +21,7 @@ module.exports = function registerTeamCommand(program) {
         if (action === 'publish') {
           const target = pathArg || options.path || process.cwd();
           const saved = await team.publishProject(target, {
-            orgId: options.org,
+            orgId: options.org || 'default',
             repoId: options.repo || '',
             component: options.component || '',
             branch: options.branch,
@@ -32,7 +32,7 @@ module.exports = function registerTeamCommand(program) {
           return;
         }
         if (action === 'list') {
-          const projects = team.listProjectPosture(options.org === 'default' ? null : options.org);
+          const projects = team.listProjectPosture(options.org ?? null);
           if (options.json) console.log(JSON.stringify(projects, null, 2));
           else projects.forEach(p => console.log(`- ${p.projectName} [${p.branch}]: health=${p.healthScore}, crit=${p.critical}, high=${p.high}`));
           return;
@@ -48,7 +48,7 @@ module.exports = function registerTeamCommand(program) {
           console.log(`DevCompass Team Server listening on ${info.url}`);
           return;
         }
-        const summary = team.getOrgSummary(options.org === 'default' ? null : options.org);
+        const summary = team.getOrgSummary(options.org ?? null);
         if (options.json) console.log(JSON.stringify(summary, null, 2));
         else console.log(`Organization summary (${summary.orgId}): ${summary.projectCount} project(s), ${summary.criticalTotal} critical, ${summary.highTotal} high`);
       } catch (error) {

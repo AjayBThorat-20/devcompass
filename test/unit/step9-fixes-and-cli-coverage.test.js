@@ -146,7 +146,7 @@ test('CLI cve, config, and fix --help commands execute full workflows against is
     assert.equal(run(['cve', 'cache', '--clear']).status, 0);
     assert.equal(run(['cve', 'key', '--remove']).status, 0);
     const cveTestMissing = run(['cve', 'test']);
-    assert.equal(cveTestMissing.status, 0);
+    assert.equal(cveTestMissing.status, 1);
     assert.match(cveTestMissing.stdout, /not found/i);
   } finally {
     fs.rmSync(homeDir, { recursive: true, force: true });

@@ -31,8 +31,8 @@ function resolveScanPolicyOptions(rawOptions = {}, projectConfig = {}, { context
   if (projPolicy.failOnIncomplete === true && projPolicy.allowIncomplete === true) {
     throw new Error('devcompass.config.json: cannot set both policy.failOnIncomplete and policy.allowIncomplete to true');
   }
-  if (jobPolicy.requiresStrict === true && rawOptions.allowIncomplete === true) {
-    throw new Error('Policy conflict: waiver (--allow-incomplete) is prohibited by mandatory job/organization policy');
+  if (jobPolicy.requiresStrict === true && (rawOptions.allowIncomplete === true || rawOptions.failOnIncomplete === false)) {
+    throw new Error('Policy conflict: waiver (--allow-incomplete / failOnIncomplete: false) is prohibited by mandatory job/organization policy');
   }
 
   const callerFailOn = validateFailOn(rawOptions.failOn ?? null);

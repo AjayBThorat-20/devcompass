@@ -537,8 +537,20 @@ function createTeamServer({
         return;
       }
       const chunks = [];
-      req.on('data', c => chunks.push(c));
+      let totalBytes = 0;
+      let aborted = false;
+      req.on('data', c => {
+        totalBytes += c.length;
+        if (totalBytes > MAX_BODY_BYTES) {
+          aborted = true;
+          sendJson(413, { error: 'Payload too large (max 1 MiB)' }, principal);
+          req.destroy();
+          return;
+        }
+        chunks.push(c);
+      });
       req.on('end', () => {
+        if (aborted) return;
         try {
           const raw = Buffer.concat(chunks).toString('utf8').trim();
           const body = raw ? JSON.parse(raw) : {};

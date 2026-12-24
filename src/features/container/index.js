@@ -15,6 +15,7 @@ const {
   inspectLocalRuntimeImage
 } = require('./image.tar');
 const defaultOsvClient = require('../cve/osv.client');
+const githubAdvisoryProvider = require('../cve/github-advisory.provider');
 const cacheManager = require('../cve/cache.manager');
 const { annotateExploitRisk, compareByExploitRisk, resolveCveId } = require('../cve/exploit-risk.service');
 const { createIssue } = require('../../core/models/issue.model');
@@ -143,11 +144,16 @@ async function queryOsvForPackages(packages, { offline = false, useCache = true,
     }
   };
 
+  const useLocalAdvisory = typeof osvClient?.batchQuery === 'function' && osvClient === defaultOsvClient;
+  const advisoryCapability = useLocalAdvisory
+    ? githubAdvisoryProvider.resolveAdvisoryCapability({ offline })
+    : { mode: 'missing', hasLocalSnapshot: false, stale: false, isPartial: false };
+
   for (const [ecosystem, targetMap] of byEco.entries()) {
     const targets = Array.from(targetMap.values());
     const misses = [];
 
-    if (useCache) {
+    if (useCache && !(advisoryCapability.hasLocalSnapshot && useLocalAdvisory && offline)) {
       let cachedMap = new Map();
       try {
         cachedMap = cacheManager.getMany(targets, ecosystem);
@@ -173,6 +179,25 @@ async function queryOsvForPackages(packages, { offline = false, useCache = true,
     if (misses.length === 0) continue;
 
     if (offline) {
+      if (useLocalAdvisory && advisoryCapability.hasLocalSnapshot) {
+        const localRes = githubAdvisoryProvider.batchQuery(misses, ecosystem);
+        if (advisoryCapability.stale) {
+          incomplete = true;
+          incompleteReasons.push(`Local advisory snapshot is stale (${advisoryCapability.ageHours ?? 'unknown'}h) for ${ecosystem}`);
+        }
+        if (advisoryCapability.isPartial || localRes.incomplete) {
+          incomplete = true;
+          incompleteReasons.push(localRes.incompleteReason || `Local advisory snapshot is partial for ${ecosystem}`);
+        }
+        for (const item of localRes) {
+          if (!item) continue;
+          const linkKey = `${ecosystem}::${item.package}@${item.version}`;
+          for (const pkg of lookupLinks.get(linkKey) || []) {
+            for (const v of item.vulnerabilities || []) recordVuln(pkg, v);
+          }
+        }
+        continue;
+      }
       incomplete = true;
       incompleteReasons.push(`OS package OSV CVE check skipped in offline mode (${misses.length} ${ecosystem} package lookup(s))`);
       continue;

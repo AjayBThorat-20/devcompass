@@ -28,7 +28,7 @@ module.exports = function registerLlmCommand(program) {
           if (secret) resolvedOptions.token = secret;
         } catch (err) {
           console.error(`❌ ${err.message}`);
-          process.exitCode = 1;
+          process.exitCode = 3;
           return;
         }
       }

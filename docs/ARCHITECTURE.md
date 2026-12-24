@@ -111,16 +111,15 @@ test/unit/*.test.js         node:test unit tests, flat (not mirrored to src/ str
 end to end:
 
 1. Load `package.json` via `shared/utils/file-cache.js` (mtime-cached read).
-2. Run collectors concurrently with `Promise.allSettled` — a failed collector
-   degrades to `[]` rather than failing the whole run (`DEBUG=1` logs which
-   ones failed):
+2. Run collectors concurrently with `Promise.all` via `runCollector(...)` — failed or unavailable collectors return structured `{ status: 'failed', incomplete: true }` results (aggregated into canonical `metadata.coverage`) rather than silently degrading to `[]` (`DEBUG=1` logs failures):
    - `collectors/cve.collector.js`, `license.collector.js`,
      `quality.collector.js`, `security.collector.js`,
-     `dependency.collector.js` (outdated + unused) always run.
+     `dependency.collector.js` (outdated + unused) run by default when applicable.
    - `ecosystem.collector.js` and `predictive.collector.js` call GitHub's API
-     and are skipped unless opted into (`includeEcosystem` option); `unused-code.collector.js`
-     runs full dead-file/export/function/type scanning when `includeUnusedCode` (`--unused-code`)
-     or `checks["unused-code"].enabled` is set; `container.collector.js` runs Dockerfile/Compose/image & OS CVE checks when `includeContainer` (`--container`, `--image`, `--container-tarball`) or `checks.container.enabled` is set; `polyglot.collector.js` runs multi-language Python/Go/Rust/Java/custom checks when `--polyglot`, `--langs`, `checks.polyglot.enabled`, or non-JS repos without `package.json` are scanned.
+     and are skipped unless opted into (`includeEcosystem` option); `unused-code.collector.js`,
+     `container.collector.js`, and `polyglot.collector.js` use tri-state discovery via
+     `ScanPlan` (`undefined` = auto-discover when matching files exist, `true` = force on,
+     `false` / `--no-*` = explicitly disabled).
 3. Feed every collector's output into `core/services/issue-collector.js`
    (`collector.addCVEIssues(...)`, etc.) — this is the normalization point:
    it dedupes findings per package (`mergeByPackage`), picks the

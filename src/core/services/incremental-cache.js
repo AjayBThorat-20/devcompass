@@ -271,7 +271,7 @@ function computeSourceSignature(projectPath, { production = false, ignoreTests =
   }
   records.sort();
 
-  const metaFiles = ['tsconfig.json', 'jsconfig.json', 'knip.json', '.gitignore'];
+  const metaFiles = ['tsconfig.json', 'tsconfig.base.json', 'tsconfig.app.json', 'jsconfig.json', 'knip.json', '.gitignore'];
   const metaHashes = metaFiles.map(name => {
     const info = hashFileIfExists(path.join(root, name));
     return `${name}:${info ? info.sha256 : 'missing'}`;

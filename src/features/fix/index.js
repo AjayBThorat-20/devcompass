@@ -341,6 +341,8 @@ async function runFix(options = {}) {
         packageManager,
         overrideRange,
         allowIncomplete: effectiveAllowIncomplete,
+        orgPolicy,
+        teamPolicy,
         ...(typeof screenTarget === 'function' ? { screenTarget } : {}),
         ...(screenBeforeInstall !== undefined ? { screenBeforeInstall } : {})
       });

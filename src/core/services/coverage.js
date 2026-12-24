@@ -214,8 +214,12 @@ function isCoverageComplete(metadata = null) {
 
   if (metadata.coverage && typeof metadata.coverage === 'object') {
     if (metadata.coverage.complete !== true) return false;
+    if (metadata.coverage.status === 'incomplete' || metadata.coverage.status === 'failed') return false;
     const reqSet = new Set(Array.isArray(metadata.coverage.required) ? metadata.coverage.required : []);
     if (Array.isArray(metadata.coverage.disabledRequiredChecks) && metadata.coverage.disabledRequiredChecks.length > 0) {
+      return false;
+    }
+    if (Array.isArray(metadata.coverage.gaps) && metadata.coverage.gaps.some(id => reqSet.has(id) || DEFAULT_SECURITY_IDS.has(id) || id === 'dependency-graph')) {
       return false;
     }
     if (Array.isArray(metadata.coverage.engines)) {

@@ -215,6 +215,8 @@ function scanPackageSources(projectPath, graph = null, declaredDeps = {}, option
   const findings = [];
   let scannedPackages = 0;
   let scannedFiles = 0;
+  const skippedPackages = Math.max(0, targets.length - maxPackages);
+  let skippedFiles = 0;
 
   for (const target of targets.slice(0, maxPackages)) {
     const pkgDir = resolvePackageDir(projectPath, target.paths, target.name);
@@ -239,7 +241,11 @@ function scanPackageSources(projectPath, graph = null, declaredDeps = {}, option
         const realFile = fs.realpathSync(fullPath);
         if (realFile !== resolvedDir && !realFile.startsWith(resolvedDir + path.sep)) continue;
         const stat = fs.statSync(realFile);
-        if (!stat.isFile() || stat.size > maxFileBytes) continue;
+        if (!stat.isFile()) continue;
+        if (stat.size > maxFileBytes) {
+          skippedFiles++;
+          continue;
+        }
         const code = fs.readFileSync(realFile, 'utf8');
         scannedFiles++;
         pkgHits.push(...analyzeSourceCode(code, { filePath: rel, isInstallEntry }));
@@ -265,7 +271,19 @@ function scanPackageSources(projectPath, graph = null, declaredDeps = {}, option
     }
   }
 
-  return { findings, scannedPackages, scannedFiles };
+  const incomplete = skippedPackages > 0 || skippedFiles > 0;
+  const incompleteReasons = [];
+  if (skippedPackages > 0) incompleteReasons.push(`local source scan capped at ${maxPackages} of ${targets.length} packages`);
+  if (skippedFiles > 0) incompleteReasons.push(`skipped ${skippedFiles} file(s) exceeding ${maxFileBytes} bytes`);
+  return {
+    findings,
+    scannedPackages,
+    scannedFiles,
+    skippedPackages,
+    skippedFiles,
+    incomplete,
+    ...(incompleteReasons.length > 0 ? { incompleteReason: incompleteReasons.join('; ') } : {})
+  };
 }
 
 function verifyTarballIntegrity(tgzBuffer, expectedIntegrity) {

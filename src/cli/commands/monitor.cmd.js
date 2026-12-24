@@ -3,14 +3,16 @@
 module.exports = function registerMonitorCommand(program) {
   program
     .command('monitor')
-    .description('Continuous inventory monitoring & drift detection (watch, check, list, unwatch)')
-    .argument('[action]', 'Action: watch | check | list | unwatch', 'list')
+    .description('Continuous inventory monitoring & drift detection (watch, check, list, status, unwatch)')
+    .argument('[action]', 'Action: watch | check | list | status | unwatch', 'list')
     .argument('[target]', 'Project directory or watch ID')
     .option('-p, --path <path>', 'Project path')
     .option('--name <name>', 'Friendly label for the watch')
     .option('--offline', 'Run offline-capable checks only')
     .option('--fail-on-drift', 'Exit 1 when new regressions or KEV promotions are detected')
     .option('--allow-incomplete', 'Permit incomplete monitor scans without returning exit 2')
+    .option('--org-policy <file>', 'Organization policy JSON file')
+    .option('--team-policy <file>', 'Team policy JSON file')
     .option('--idempotency-key <key>', 'Prevent duplicate drift events across retried check runs')
     .option('--webhook <url>', 'Optional HTTPS webhook URL to notify on regressions')
     .option('--json', 'Output JSON')
@@ -29,6 +31,8 @@ module.exports = function registerMonitorCommand(program) {
             offline: Boolean(options.offline),
             failOnDrift: Boolean(options.failOnDrift),
             allowIncomplete: Boolean(options.allowIncomplete),
+            orgPolicy: options.orgPolicy || null,
+            teamPolicy: options.teamPolicy || null,
             idempotencyKey: options.idempotencyKey || null,
             webhookUrl: options.webhook || null
           });

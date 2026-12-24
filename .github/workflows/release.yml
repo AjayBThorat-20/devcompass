@@ -50,8 +50,17 @@ jobs:
             const { execFileSync } = require('child_process');
             const repo = process.env.GITHUB_REPOSITORY;
             const sha = process.env.COMMIT_SHA || process.env.GITHUB_SHA;
-            const raw = execFileSync('gh', ['api', \`repos/\${repo}/commits/\${sha}/check-runs\`, '--paginate'], { encoding: 'utf8' });
-            const runs = JSON.parse(raw).check_runs || [];
+            const raw = execFileSync('gh', ['api', `repos/${repo}/commits/${sha}/check-runs`, '--paginate', '--slurp'], { encoding: 'utf8' });
+            const pages = JSON.parse(raw);
+            const runs = (Array.isArray(pages) ? pages : [pages])
+              .flatMap(page => Array.isArray(page?.check_runs) ? page.check_runs : [])
+              .filter(r => !r?.app?.slug || r.app.slug === 'github-actions')
+              .sort((a, b) => {
+                const ta = Date.parse(a?.started_at || a?.completed_at || '') || 0;
+                const tb = Date.parse(b?.started_at || b?.completed_at || '') || 0;
+                if (ta !== tb) return ta - tb;
+                return (Number(a?.id) || 0) - (Number(b?.id) || 0);
+              });
             const requiredChecks = [
               'version-guard',
               'integration-smoke',

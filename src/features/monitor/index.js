@@ -175,7 +175,19 @@ function areScopesComparable(baselineSnapshot, currentSnapshot) {
       return { comparable: false, reason: `missing-engines:${missing.join(',')}`, missingEngines: missing };
     }
   }
-  return { comparable: true, reason: null, missingEngines: [] };
+  if (baselineSnapshot.advisoryGeneration && !currentSnapshot.advisoryGeneration) {
+    return { comparable: false, reason: 'missing-advisory-generation', missingEngines: [] };
+  }
+  return {
+    comparable: true,
+    reason: null,
+    missingEngines: [],
+    advisoryGenerationChanged: Boolean(
+      baselineSnapshot.advisoryGeneration
+      && currentSnapshot.advisoryGeneration
+      && baselineSnapshot.advisoryGeneration !== currentSnapshot.advisoryGeneration
+    )
+  };
 }
 
 function diffInventories(prevSnapshot, currentSnapshot) {
@@ -512,7 +524,17 @@ async function checkWatch(projectPath = process.cwd(), options = {}) {
       ))
     );
 
-    if (currentSnapshot.incomplete && !options.allowIncomplete) {
+    const { resolveEffectivePolicy } = require('../../core/config/org-policy');
+    const effPolicy = resolveEffectivePolicy({
+      projectPath: row.project_path,
+      orgPolicy: options.orgPolicy || null,
+      teamPolicy: options.teamPolicy || null,
+      rawOptions: { allowIncomplete: Boolean(options.allowIncomplete) },
+      contextSource: 'cli'
+    });
+    const allowInc = effPolicy.requiresStrict ? false : Boolean(options.allowIncomplete);
+
+    if (currentSnapshot.incomplete && !allowInc) {
       preTxnExitCode = EXIT_CODES.INCOMPLETE;
     } else if (options.failOnDrift && drift.hasRegression) {
       preTxnExitCode = EXIT_CODES.POLICY_VIOLATION;
@@ -575,7 +597,15 @@ async function checkWatch(projectPath = process.cwd(), options = {}) {
   if (duplicateInsideTxn) return duplicateInsideTxn;
 
   let webhookResult = null;
-  const shouldNotify = Boolean(options.webhookUrl && (drift.hasRegression || currentSnapshot.incomplete));
+  const shouldNotify = Boolean(
+    options.webhookUrl && (
+      drift.hasRegression
+      || currentSnapshot.incomplete
+      || !drift.scopeComparable
+      || recoveredFromIncomplete
+      || (drift.resolvedFindings && drift.resolvedFindings.length > 0)
+    )
+  );
   if (shouldNotify) {
     webhookResult = await sendWebhookNotification(options.webhookUrl, {
       event: currentSnapshot.incomplete ? 'devcompass.monitor.incomplete' : 'devcompass.monitor.drift',

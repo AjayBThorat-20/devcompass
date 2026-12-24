@@ -807,10 +807,17 @@ async function runAnalyze(options = {}) {
       }
 
       if (summaryFile) {
-        const targetSummaryPath = path.resolve(summaryFile);
-        fs.mkdirSync(path.dirname(targetSummaryPath), { recursive: true });
-        const summaryMarkdown = renderMarkdownOutput(allIssues, metadata, { returnString: true });
-        fs.writeFileSync(targetSummaryPath, `${summaryMarkdown}\n`, 'utf8');
+        try {
+          const targetSummaryPath = path.resolve(summaryFile);
+          fs.mkdirSync(path.dirname(targetSummaryPath), { recursive: true });
+          const summaryMarkdown = renderMarkdownOutput(allIssues, metadata, { returnString: true });
+          const tmpSummaryPath = `${targetSummaryPath}.${process.pid}.${Date.now()}.tmp`;
+          fs.writeFileSync(tmpSummaryPath, `${summaryMarkdown}\n`, 'utf8');
+          fs.renameSync(tmpSummaryPath, targetSummaryPath);
+        } catch (summaryErr) {
+          console.error(`⚠️  Failed to write summary file "${summaryFile}": ${summaryErr.message}`);
+          metadata.summaryFileError = summaryErr.message;
+        }
       }
     }
 
@@ -1010,6 +1017,7 @@ async function executeCollectors({
   const nowMs = Date.now();
   const sourceSig = computeSourceSignature(projectPath);
   const packageMap = buildPackageMap(graph, collectorPackageJson);
+  const advisoryCap = require('../cve/github-advisory.provider').resolveAdvisoryCapability({ offline });
   const configKey = JSON.stringify({
     offline: Boolean(offline),
     unusedDepsActive,
@@ -1022,7 +1030,9 @@ async function executeCollectors({
     includePolyglot: Boolean(includePolyglot),
     polyglotLangs: polyglotLangs || null,
     policyHash: lockSig.policyHash,
-    scannerVersion: lockSig.scannerVersion
+    scannerVersion: lockSig.scannerVersion,
+    advisoryGeneration: advisoryCap.generationId || null,
+    advisoryChecksum: advisoryCap.checksumSha256 || null
   });
 
   const depsChanged = !prevInc || prevInc.depsHash !== lockSig.depsHash;

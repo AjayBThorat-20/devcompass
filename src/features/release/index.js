@@ -285,6 +285,12 @@ function verifyEvidenceBundle(bundle, {
       errors.push(`Checksum mismatch for artifact "${key}" (expected ${expectedChecksums[key]}, got ${actualHash})`);
     }
   }
+  if (bundle.manifest.schemaVersion !== undefined && bundle.manifest.schemaVersion !== bundle.schemaVersion) {
+    errors.push(`Manifest schemaVersion mismatch (manifest=${bundle.manifest.schemaVersion}, bundle=${bundle.schemaVersion})`);
+  }
+  if (bundle.manifest.recordedExitCode !== undefined && bundle.artifacts.analysis?.exitCode !== undefined && bundle.manifest.recordedExitCode !== bundle.artifacts.analysis.exitCode) {
+    errors.push(`Manifest recordedExitCode mismatch (manifest=${bundle.manifest.recordedExitCode}, analysis=${bundle.artifacts.analysis.exitCode})`);
+  }
   const recomputedDigest = sha256Of({ manifest: bundle.manifest, artifacts: bundle.artifacts });
   if (recomputedDigest !== bundle.bundleDigest) {
     errors.push(`Bundle digest mismatch (expected ${bundle.bundleDigest}, got ${recomputedDigest})`);
@@ -297,7 +303,7 @@ function verifyEvidenceBundle(bundle, {
   let signatureValid = null;
   let authenticated = false;
 
-  if (expectedKeyId && bundle.keyId !== expectedKeyId && bundle.manifest?.keyId !== expectedKeyId) {
+  if (expectedKeyId && (bundle.keyId !== expectedKeyId || (bundle.manifest?.keyId && bundle.manifest.keyId !== expectedKeyId))) {
     errors.push(`Unexpected signer keyId "${bundle.keyId || bundle.manifest?.keyId || 'none'}" (expected "${expectedKeyId}")`);
     signatureValid = false;
   }
@@ -376,7 +382,7 @@ function replayEvidenceBundle(bundle, policyOverride = null, verifyOptions = {})
   const storedInputs = bundle.artifacts.policyInputs || {};
   const storedCov = bundle.artifacts.coverage || extractCoverageSummary(analysis.metadata);
   const complete = bundle.artifacts.coverage
-    ? Boolean(storedCov.complete)
+    ? isCoverageComplete({ coverage: storedCov })
     : isCoverageComplete(analysis.metadata);
   const allChecksComplete = storedCov.allChecksComplete ?? (complete && (storedCov.gaps?.length || 0) === 0);
 
@@ -390,6 +396,7 @@ function replayEvidenceBundle(bundle, policyOverride = null, verifyOptions = {})
     ? (analysis.issues || []).filter(i => baselineNewSet.has(i.id))
     : (analysis.issues || []);
 
+  const strictLocked = Boolean(storedPolicy.requiresStrict);
   const effectivePolicy = {
     failOn: policyOverride?.failOn !== undefined ? policyOverride.failOn : (storedPolicy.failOn ?? null),
     failOnLicenses: policyOverride?.failOnLicenses !== undefined ? policyOverride.failOnLicenses : (storedPolicy.failOnLicenses ?? []),
@@ -402,8 +409,8 @@ function replayEvidenceBundle(bundle, policyOverride = null, verifyOptions = {})
     packages: Array.isArray(storedInputs.packages) ? storedInputs.packages : null,
     incomplete: !allChecksComplete,
     securityIncomplete: !complete,
-    failOnIncomplete: policyOverride?.failOnIncomplete !== undefined ? policyOverride.failOnIncomplete : (storedPolicy.failOnIncomplete ?? null),
-    allowIncomplete: policyOverride?.allowIncomplete !== undefined ? policyOverride.allowIncomplete : Boolean(storedPolicy.allowIncomplete)
+    failOnIncomplete: strictLocked ? true : (policyOverride?.failOnIncomplete !== undefined ? policyOverride.failOnIncomplete : (storedPolicy.failOnIncomplete ?? null)),
+    allowIncomplete: strictLocked ? false : (policyOverride?.allowIncomplete !== undefined ? policyOverride.allowIncomplete : Boolean(storedPolicy.allowIncomplete))
   };
 
   const hasPolicy = Boolean(

@@ -99,13 +99,17 @@ function scanInstallScripts(projectPath, graph = null, declaredDeps = {}) {
       const hits = analyzeScriptString(cmd);
       if (hits.length === 0) continue;
       const topSeverity = hits.some(h => h.severity === 'CRITICAL') ? 'CRITICAL' : 'HIGH';
+      const sanitizedCmd = cmd
+        .replace(/(https?:\/\/)[^@\s/]+@/gi, '$1[REDACTED]@')
+        .replace(/((?:token|apikey|api_key|api-key|secret|password|passwd|auth|bearer)[=:\s]+)[^\s&"';]+/gi, '$1[REDACTED]')
+        .replace(/\b(gh[pousr]_[A-Za-z0-9_]{16,}|npm_[A-Za-z0-9]{16,}|sk-[A-Za-z0-9_-]{16,}|AKIA[0-9A-Z]{16})\b/g, '[REDACTED]');
       findings.push({
         package: target.name,
         version: target.version || version || 'unknown',
         type: 'suspicious-script',
         severity: topSeverity.toLowerCase(),
         hook,
-        command: cmd.length > 160 ? `${cmd.slice(0, 157)}...` : cmd,
+        command: sanitizedCmd.length > 160 ? `${sanitizedCmd.slice(0, 157)}...` : sanitizedCmd,
         indicators: hits.map(h => h.ruleId),
         description: `Suspicious ${hook} script in ${target.name}: ${hits.map(h => h.reason).join('; ')}`,
         risk: `Runs unverified ${hook} lifecycle payload during npm install`,

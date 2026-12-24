@@ -13,6 +13,8 @@ class FixExecutor {
       ? Boolean(options.screenBeforeInstall)
       : (typeof options.screenTarget === 'function' || !options.commandRunner);
     this.allowIncomplete = Boolean(options.allowIncomplete);
+    this.orgPolicy = options.orgPolicy || null;
+    this.teamPolicy = options.teamPolicy || null;
     this.overrideRange = options.overrideRange === 'caret' ? 'caret' : 'exact';
     this.results = { successful: [], failed: [], skipped: [] };
   }
@@ -22,7 +24,11 @@ class FixExecutor {
     const cleanVer = targetVersion ? String(targetVersion).replace(/^(?:>=|\^|=)\s*/, '') : '';
     const spec = cleanVer ? `${packageName}@${cleanVer}` : packageName;
     try {
-      const report = await this.screenTarget(spec, { projectPath: this.projectPath });
+      const report = await this.screenTarget(spec, {
+        projectPath: this.projectPath,
+        ...(this.orgPolicy ? { orgPolicy: this.orgPolicy } : {}),
+        ...(this.teamPolicy ? { teamPolicy: this.teamPolicy } : {})
+      });
       if (!report) return { ok: true };
       if (report.verdict === 'block') {
         const findingMsg = (report.findings || [])

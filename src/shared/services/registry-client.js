@@ -279,7 +279,7 @@ async function fetchPackage(packageName, useCache = true, options = {}) {
   } catch (error) { return null; }
 }
 
-async function fetchBatch(packageNames, useCache = true) {
+async function fetchBatch(packageNames, useCache = true, options = {}) {
   if (!Array.isArray(packageNames)) return new Map();
   const results = new Map();
   const uniqueNames = [...new Set(packageNames.filter(n => n && typeof n === 'string'))];
@@ -288,7 +288,7 @@ async function fetchBatch(packageNames, useCache = true) {
   while (queue.length > 0 || active.size > 0) {
     while (active.size < MAX_CONCURRENCY && queue.length > 0) {
       const name = queue.shift();
-      const promise = fetchPackage(name, useCache).then(data => { if (data) results.set(name, data); active.delete(promise); }).catch(() => active.delete(promise));
+      const promise = fetchPackage(name, useCache, options).then(data => { if (data) results.set(name, data); active.delete(promise); }).catch(() => active.delete(promise));
       active.add(promise);
     }
     if (active.size > 0) await Promise.race(active);

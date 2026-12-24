@@ -140,7 +140,7 @@ function buildCycloneDxBom(issues = [], metadata = {}, { graph = null, packageJs
       if (!pkg || !pkg.name) continue;
       const ref = pkg.purl || toNpmPurl(pkg.name, pkg.version);
       if (!componentMap.has(ref)) {
-        const isOs = Boolean(pkg.purl && (pkg.purl.startsWith('pkg:apk/') || pkg.purl.startsWith('pkg:deb/')));
+        const isOs = Boolean(pkg.purl && (pkg.purl.startsWith('pkg:apk/') || pkg.purl.startsWith('pkg:deb/') || pkg.purl.startsWith('pkg:rpm/')));
         const comp = {
           type: isOs ? 'operating-system' : 'library',
           'bom-ref': ref,

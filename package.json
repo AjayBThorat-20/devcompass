@@ -93,6 +93,7 @@
   "license": "MIT",
   "dependencies": {
     "@sigstore/bundle": "^4.0.0",
+    "@sigstore/protobuf-specs": "^0.5.2",
     "@sigstore/tuf": "^4.0.2",
     "@sigstore/verify": "^3.1.1",
     "better-sqlite3": "^12.11.1",

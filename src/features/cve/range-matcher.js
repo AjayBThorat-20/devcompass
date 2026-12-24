@@ -143,8 +143,8 @@ function matchesRangeEvents(version, range, ecosystem = 'npm') {
     return { matched: false, fixedVersions: [] };
   }
   const rangeType = range.type || 'SEMVER';
-  if (rangeType === 'GIT') {
-    return { matched: false, unsupportedRangeType: 'GIT', fixedVersions: [] };
+  if (!['SEMVER', 'ECOSYSTEM', 'PYPI'].includes(rangeType)) {
+    return { matched: false, unsupportedRangeType: rangeType, fixedVersions: [] };
   }
 
   const normalizedEvents = range.events
@@ -182,8 +182,11 @@ function matchesRangeEvents(version, range, ecosystem = 'npm') {
 
 function matchesRangeClause(version, clause, ecosystem = 'npm') {
   if (!clause || typeof clause !== 'string') return false;
-  const parts = clause.split(',').map(p => p.trim()).filter(Boolean);
+  const parts = clause.includes(',')
+    ? clause.split(',').map(p => p.trim()).filter(Boolean)
+    : clause.trim().split(/(?<=\S)\s+(?=(?:<=|>=|<|>|==|=))/).map(p => p.trim()).filter(Boolean);
   if (parts.length === 0) return false;
+  const defaultRangeType = ['npm', 'go', 'crates.io'].includes(String(ecosystem || '').toLowerCase()) ? 'SEMVER' : 'ECOSYSTEM';
 
   for (const part of parts) {
     const m = part.match(/^(<=|>=|<|>|==|=)\s*(.+)$/);
@@ -192,7 +195,7 @@ function matchesRangeClause(version, clause, ecosystem = 'npm') {
     }
     const op = m ? (m[1] === '==' ? '=' : m[1]) : '=';
     const target = (m ? m[2] : part).trim();
-    const cmp = compareEcosystemVersions(version, target, ecosystem, 'SEMVER');
+    const cmp = compareEcosystemVersions(version, target, ecosystem, defaultRangeType);
     if (op === '<' && !(cmp < 0)) return false;
     if (op === '<=' && !(cmp <= 0)) return false;
     if (op === '>' && !(cmp > 0)) return false;

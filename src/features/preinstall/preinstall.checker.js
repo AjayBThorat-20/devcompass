@@ -374,7 +374,7 @@ async function checkPackageBeforeInstall(rawSpec, options = {}) {
         message: confusion.reason
       });
     }
-    const { verdict, exitCode } = summarizeVerdict(findings, false, { failOn: policy.failOn, strict, failOnIncomplete });
+    const { verdict, exitCode } = summarizeVerdict(findings, false, { failOn: policy.failOn, strict: effectiveStrict, failOnIncomplete: effectiveFailOnIncomplete });
     return {
       spec: rawSpec,
       package: parsed.name,
@@ -394,7 +394,7 @@ async function checkPackageBeforeInstall(rawSpec, options = {}) {
   if (packumentResult.found === null || !packumentResult.packument) {
     incomplete = true;
     incompleteReasons.push(packumentResult.error || 'Could not reach npm registry');
-    const { verdict, exitCode } = summarizeVerdict(findings, true, { failOn: policy.failOn, strict, failOnIncomplete });
+    const { verdict, exitCode } = summarizeVerdict(findings, true, { failOn: policy.failOn, strict: effectiveStrict, failOnIncomplete: effectiveFailOnIncomplete });
     return {
       spec: rawSpec,
       package: parsed.name,
@@ -420,7 +420,7 @@ async function checkPackageBeforeInstall(rawSpec, options = {}) {
       blocking: true,
       message: `No published version of "${parsed.name}" satisfies "${parsed.requestedSpec || 'latest'}"`
     });
-    const { verdict, exitCode } = summarizeVerdict(findings, false, { failOn: policy.failOn, strict, failOnIncomplete });
+    const { verdict, exitCode } = summarizeVerdict(findings, false, { failOn: policy.failOn, strict: effectiveStrict, failOnIncomplete: effectiveFailOnIncomplete });
     return {
       spec: rawSpec,
       package: parsed.name,
@@ -890,10 +890,14 @@ async function checkPackagesBeforeInstall(rawSpecs, options = {}) {
   if (blocked > 0) verdict = 'block';
   else if (warned > 0 || incomplete) verdict = 'warn';
 
+  const batchPolicy = resolveEffectivePolicy(options);
+  const batchStrict = Boolean(options.strict || batchPolicy.requiresStrict);
+  const batchFailOnIncomplete = Boolean(options.failOnIncomplete || batchPolicy.failOnIncomplete);
+
   let exitCode = EXIT_CODES.PASS;
   if (blocked > 0) exitCode = EXIT_CODES.POLICY_VIOLATION;
-  else if (incomplete && options.failOnIncomplete) exitCode = EXIT_CODES.INCOMPLETE;
-  else if (options.strict && verdict === 'warn') exitCode = EXIT_CODES.POLICY_VIOLATION;
+  else if (incomplete && batchFailOnIncomplete) exitCode = EXIT_CODES.INCOMPLETE;
+  else if (batchStrict && verdict === 'warn') exitCode = EXIT_CODES.POLICY_VIOLATION;
 
   const report = {
     verdict,

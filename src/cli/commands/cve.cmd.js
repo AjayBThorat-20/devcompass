@@ -33,7 +33,7 @@ module.exports = function registerCveCommand(program) {
             if (secret) resolvedOptions.apiKey = secret;
           } catch (err) {
             console.error(`❌ ${err.message}`);
-            process.exitCode = 1;
+            process.exitCode = 3;
             return;
           }
         }

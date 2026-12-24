@@ -360,6 +360,15 @@ function validateScopeFlags(projectPath, passthroughFlags = [], workspaceArgs = 
         return `Workspace selector "${val}" escapes guarded project root "${projectPath}"`;
       }
     }
+    if ((flag === '--filter' || flag === '-F') && val) {
+      const stripped = val.replace(/^!/, '').replace(/^\.\.\./, '').replace(/\.\.\.$/, '');
+      const braceMatch = stripped.match(/^\{([^}]+)\}/);
+      const candidate = braceMatch ? braceMatch[1] : stripped;
+      const looksLikePath = path.isAbsolute(candidate) || candidate.startsWith('./') || candidate.startsWith('../') || candidate.includes('..');
+      if (looksLikePath && !isPathContainedIn(projectPath, candidate)) {
+        return `Filter selector "${val}" escapes guarded project root "${projectPath}"`;
+      }
+    }
   }
   return null;
 }
@@ -704,7 +713,7 @@ function generateProtectShim({ packageManager = 'npm', shell = 'bash' } = {}) {
     `  for _dc_arg in "$@"; do`,
     `    if [ "$_dc_skip" -eq 1 ]; then _dc_skip=0; continue; fi`,
     `    case "$_dc_arg" in`,
-    `      --registry|--tag|--workspace|-w|--filter|-F|--prefix|-C|--cwd|--lockfile-dir|--store-dir) _dc_skip=1; continue ;;`,
+    `      --registry|--tag|--workspace|-w|--filter|-F|--prefix|-C|--cwd|--cache|--userconfig|--globalconfig|--otp|--loglevel|--os|--cpu|--libc|--omit|--include|--store-dir|--lockfile-dir|--config|--save-prefix|--engine-strict|--fetch-retries|--fetch-timeout|--token|--auth|--authToken|--_authToken|--password|--secret|--api-key|--apikey|--bearer|--header|-H) _dc_skip=1; continue ;;`,
     `      --*) continue ;;`,
     `      -*) continue ;;`,
     `      *) _dc_verb="$_dc_arg"; break ;;`,

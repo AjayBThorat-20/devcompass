@@ -79,7 +79,7 @@ async function handleKeyCommand(options) {
   } else {
     console.log(chalk.yellow('⚠️  Not configured\n'));
     console.log(chalk.gray('  Visit: ') + chalk.cyan('https://nvd.nist.gov/developers/request-an-api-key'));
-    console.log(chalk.gray('  Then: ') + chalk.cyan('devcompass cve key --set --api-key <your-key>\n'));
+    console.log(chalk.gray('  Then: ') + chalk.cyan('echo <your-key> | devcompass cve key --set --api-key-stdin\n'));
   }
 }
 
@@ -91,8 +91,9 @@ async function testKey() {
     console.log(chalk.gray('  Run: ') + chalk.cyan('devcompass analyze') + chalk.gray(' to scan with CVE detection\n'));
   } else {
     console.log(chalk.red('✗ ' + result.message + '\n'));
+    process.exitCode = 1;
     if (result.message.includes('not found')) {
-      console.log(chalk.gray('   devcompass cve key --set --api-key <your-key>\n'));
+      console.log(chalk.gray('   echo <your-key> | devcompass cve key --set --api-key-stdin\n'));
     }
   }
 }

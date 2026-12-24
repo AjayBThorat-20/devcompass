@@ -33,7 +33,7 @@ const { parseYarnLock, parsePnpmLock, parseBunLock } = require('./lockfiles');
  */
 
 function detectPackageManager(projectPath) {
-  if (fs.existsSync(path.join(projectPath, 'package-lock.json'))) return 'npm';
+  if (fs.existsSync(path.join(projectPath, 'package-lock.json')) || fs.existsSync(path.join(projectPath, 'npm-shrinkwrap.json'))) return 'npm';
   if (fs.existsSync(path.join(projectPath, 'pnpm-lock.yaml'))) return 'pnpm';
   if (fs.existsSync(path.join(projectPath, 'yarn.lock'))) return 'yarn';
   if (fs.existsSync(path.join(projectPath, 'bun.lock')) || fs.existsSync(path.join(projectPath, 'bun.lockb'))) return 'bun';
@@ -259,12 +259,15 @@ async function loadDependencyGraph(projectPath) {
     };
   }
 
-  const lockPath = path.join(projectPath, 'package-lock.json');
+  const pkgLockPath = path.join(projectPath, 'package-lock.json');
+  const shrinkwrapPath = path.join(projectPath, 'npm-shrinkwrap.json');
+  const lockPath = fs.existsSync(pkgLockPath) ? pkgLockPath : shrinkwrapPath;
+  const lockName = path.basename(lockPath);
   let lock;
   try {
     lock = JSON.parse(fs.readFileSync(lockPath, 'utf8'));
   } catch (error) {
-    return { packageManager, nodes: new Map(), edges: [], roots: [], incomplete: true, incompleteReason: `Could not read package-lock.json: ${error.message}` };
+    return { packageManager, nodes: new Map(), edges: [], roots: [], incomplete: true, incompleteReason: `Could not read ${lockName}: ${error.message}` };
   }
 
   if (!lock.packages) {
@@ -276,7 +279,7 @@ async function loadDependencyGraph(projectPath) {
       edges: [],
       roots: [],
       incomplete: true,
-      incompleteReason: `package-lock.json is lockfileVersion ${lock.lockfileVersion || 1}, which this parser doesn't support yet (needs lockfileVersion 2 or 3)`
+      incompleteReason: `${lockName} is lockfileVersion ${lock.lockfileVersion || 1}, which this parser doesn't support yet (needs lockfileVersion 2 or 3)`
     };
   }
 

@@ -29,9 +29,15 @@ function resolveTargetConfigPath(target, { projectPath = process.cwd(), scope = 
     return scope === 'user' ? path.join(home, '.claude.json') : path.join(proj, '.mcp.json');
   }
   if (target === 'vscode') {
-    return scope === 'user'
-      ? path.join(home, '.config', 'Code', 'User', 'mcp.json')
-      : path.join(proj, '.vscode', 'mcp.json');
+    if (scope !== 'user') return path.join(proj, '.vscode', 'mcp.json');
+    if (process.platform === 'darwin') {
+      return path.join(home, 'Library', 'Application Support', 'Code', 'User', 'mcp.json');
+    }
+    if (process.platform === 'win32') {
+      const appData = process.env.APPDATA || path.join(home, 'AppData', 'Roaming');
+      return path.join(appData, 'Code', 'User', 'mcp.json');
+    }
+    return path.join(home, '.config', 'Code', 'User', 'mcp.json');
   }
   if (target === 'codex') {
     return scope === 'user' ? path.join(home, '.codex', 'config.toml') : path.join(proj, '.codex', 'config.toml');
@@ -242,8 +248,17 @@ function validateConfiguredMcpCommand(entry, projectPath) {
     errors.push('Configured MCP entry is missing --allowed-root scope');
   } else {
     const allowedRoot = path.resolve(args[rootIdx + 1]);
-    if (!fs.existsSync(allowedRoot)) errors.push(`Configured --allowed-root does not exist: ${allowedRoot}`);
-    if (allowedRoot !== resolvedProject) errors.push(`Configured --allowed-root (${allowedRoot}) does not match project path (${resolvedProject})`);
+    if (!fs.existsSync(allowedRoot)) {
+      errors.push(`Configured --allowed-root does not exist: ${allowedRoot}`);
+    } else {
+      let realAllowed = allowedRoot;
+      let realProject = resolvedProject;
+      try { realAllowed = fs.realpathSync(allowedRoot); } catch { /* ignore */ }
+      try { realProject = fs.realpathSync(resolvedProject); } catch { /* ignore */ }
+      if (realAllowed !== realProject) {
+        errors.push(`Configured --allowed-root (${allowedRoot}) does not match project path (${resolvedProject})`);
+      }
+    }
   }
   return {
     ok: errors.length === 0,
@@ -468,10 +483,15 @@ async function runSetup(target, options = {}) {
       if (fs.existsSync(targetPath)) fs.rmSync(targetPath, { force: true });
     } else {
       fs.mkdirSync(path.dirname(targetPath), { recursive: true });
-      fs.writeFileSync(targetPath, nextText, 'utf8');
+      const tmpTarget = `${targetPath}.${process.pid}.${Date.now()}.tmp`;
+      fs.writeFileSync(tmpTarget, nextText, 'utf8');
+      fs.renameSync(tmpTarget, targetPath);
     }
     if (!uninstall && target !== 'ci' && verifyHandshake) {
       handshake = await verifyMcpHandshake(resolvedProject, { entry, liveCommand: Boolean(options.verifyLiveCommand) });
+      if (handshake && !handshake.ok && backupPath && fs.existsSync(backupPath)) {
+        fs.copyFileSync(backupPath, targetPath);
+      }
     }
   }
 

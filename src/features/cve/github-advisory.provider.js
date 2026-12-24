@@ -236,7 +236,7 @@ function resolveAdvisoryCapability({ offline = false, maxAgeHours = 72 } = {}) {
 
 function hasReadySnapshot({ maxAgeHours = 72 } = {}) {
   const cap = resolveAdvisoryCapability({ maxAgeHours });
-  return cap.hasLocalSnapshot && !cap.stale;
+  return cap.hasLocalSnapshot && !cap.stale && !cap.isPartial;
 }
 
 function queryPackage(name, version, ecosystem = 'npm', options = {}) {

@@ -4,9 +4,9 @@
 
 | Version | Supported |
 |---|---|
-| 5.x (latest minor) | ✅ |
-| 4.x (security fixes) | ⚠️ |
-| < 4.0 | ❌ |
+| 7.x (latest minor) | ✅ |
+| 6.x (security fixes) | ⚠️ |
+| < 6.0 | ❌ |
 
 ## Reporting a vulnerability
 

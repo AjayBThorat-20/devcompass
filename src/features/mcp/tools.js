@@ -380,6 +380,9 @@ async function handleToolCall(name, args = {}, context = {}) {
   const projectPath = resolveAllowedPath(args.projectPath, allowedRoots, 'projectPath', allowedRoots?.[0] || process.cwd());
   const nestedAllowedRoots = allowedRoots || [projectPath];
 
+  const trustedOrgPolicy = context.orgPolicy || process.env.DEVCOMPASS_ORG_POLICY || null;
+  const trustedTeamPolicy = context.teamPolicy || process.env.DEVCOMPASS_TEAM_POLICY || null;
+
   if (name === 'devcompass_check_package') {
     if (!Array.isArray(args.packages) || args.packages.length === 0) {
       throw new Error('Argument "packages" must be a non-empty array of npm package specs');
@@ -394,7 +397,9 @@ async function handleToolCall(name, args = {}, context = {}) {
       failOnIncomplete: !!args.failOnIncomplete,
       offline: !!args.offline,
       useCache: !args.noCache,
-      inspectSource: !!args.inspectSource
+      inspectSource: !!args.inspectSource,
+      orgPolicy: trustedOrgPolicy,
+      teamPolicy: trustedTeamPolicy
     });
     return {
       content: [{ type: 'text', text: `${summarizeCheckText(report)}\n\n${JSON.stringify(report, null, 2)}` }],
@@ -406,8 +411,6 @@ async function handleToolCall(name, args = {}, context = {}) {
     // Trust boundary (Rev02 P0-04): bind authoritative server/env org & team
     // policies on the trusted side; never permit caller paths to override them
     // or escape MCP allowedRoots.
-    const trustedOrgPolicy = context.orgPolicy || process.env.DEVCOMPASS_ORG_POLICY || null;
-    const trustedTeamPolicy = context.teamPolicy || process.env.DEVCOMPASS_TEAM_POLICY || null;
     if (args.orgPolicy && trustedOrgPolicy) {
       const err = new Error('Caller argument "orgPolicy" cannot replace server/environment-configured trusted organization policy');
       err.code = -32602;
@@ -583,7 +586,11 @@ async function handleToolCall(name, args = {}, context = {}) {
       silent: true,
       json: false,
       saveHistory: false,
-      offline: !!args.offline
+      offline: !!args.offline,
+      zeroConfig: true,
+      orgPolicy: trustedOrgPolicy,
+      teamPolicy: trustedTeamPolicy,
+      _entrypoint: 'mcp'
     });
     const pkgPath = path.join(projectPath, 'package.json');
     const pkg = fs.existsSync(pkgPath) ? JSON.parse(fs.readFileSync(pkgPath, 'utf8')) : {};

@@ -71,6 +71,15 @@ module.exports = function registerScanCommands(program) {
     .option('--incremental', 'Reuse unchanged collectors and AST caches across runs')
     .option('--fail-on <level>', 'Fail on severity at or above: critical, high, medium, low, kev')
     .option('--fail-on-license <licenses>', 'Comma-separated blocked SPDX licenses')
+    .option('--fail-on-unknown-license', 'Fail policy gate on unknown package licenses')
+    .option('--fail-on-invalid-license', 'Fail policy gate on invalid SPDX license expressions')
+    .option('--org-policy <file>', 'Organization policy JSON file (non-overridable floor)')
+    .option('--team-policy <file>', 'Team policy JSON file (non-overridable floor)')
+    .option('--cache-ttl <seconds>', 'Maximum age in seconds for reusing cached network collectors in incremental mode')
+    .option('--image <ref>', 'Local Docker/Podman image reference to inspect (implies container scan)')
+    .option('--container-tarball <path>', 'Path to Docker/OCI image tarball to inspect (implies container scan)')
+    .option('--langs <langs>', 'Comma-separated language filter for polyglot scanning (e.g. python,go,rust,java)')
+    .option('--summary-file <path>', 'Write a Markdown summary from the same scan snapshot')
     .option('--fail-on-incomplete', 'Exit 2 when any scan check is incomplete or skipped')
     .option('--allow-incomplete', 'Permit incomplete checks cleanly without failing the gate')
     .option('--baseline', 'Report/gate only findings missing from .devcompass-baseline.json')
@@ -89,6 +98,7 @@ module.exports = function registerScanCommands(program) {
         const failOnLicenses = options.failOnLicense
           ? String(options.failOnLicense).split(',').map(s => s.trim()).filter(Boolean)
           : null;
+        const cacheTtlSeconds = options.cacheTtl !== undefined ? Number.parseInt(options.cacheTtl, 10) : null;
         const result = await runAnalyze({
           projectPath: target,
           mode: format === 'deep' ? 'deep' : 'default',
@@ -99,17 +109,26 @@ module.exports = function registerScanCommands(program) {
           offline: Boolean(options.offline),
           noCache: options.cache === false,
           incremental: options.incremental ? true : null,
+          cacheTtlSeconds: Number.isFinite(cacheTtlSeconds) ? cacheTtlSeconds : null,
           failOn: options.failOn || null,
           failOnLicenses,
+          failOnUnknownLicense: Boolean(options.failOnUnknownLicense),
+          failOnInvalidLicense: Boolean(options.failOnInvalidLicense),
+          orgPolicy: options.orgPolicy || null,
+          teamPolicy: options.teamPolicy || null,
           failOnIncomplete: options.failOnIncomplete === true ? true : null,
           allowIncomplete: options.allowIncomplete === true ? true : null,
           baseline: Boolean(options.baseline),
           onlyDirect: Boolean(options.onlyDirect),
           reachableOnly: options.reachableOnly ? true : null,
-          includeContainer: options.container === false ? false : undefined,
-          includePolyglot: options.polyglot === false ? false : undefined,
+          includeContainer: (options.image || options.containerTarball) ? true : (options.container === false ? false : undefined),
+          containerImage: options.image || null,
+          containerTarball: options.containerTarball || null,
+          includePolyglot: options.langs ? true : (options.polyglot === false ? false : undefined),
+          polyglotLangs: options.langs || null,
           includeUnusedCode: options.unusedCode === false ? false : undefined,
-          includeReachability: options.reachability === false ? false : true,
+          includeReachability: options.reachability === false ? false : undefined,
+          summaryFile: options.summaryFile || null,
           allowRootScan: Boolean(options.allowRootScan),
           _entrypoint: 'cli'
         });

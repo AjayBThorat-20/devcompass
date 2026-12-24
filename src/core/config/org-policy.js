@@ -206,10 +206,21 @@ function validateWaiversAgainstOrgPolicy(ignoreList = [], orgPolicy = {}, now = 
   return violations;
 }
 
-function loadPolicyInput(input, envVarName, label) {
+function loadPolicyInput(input, envVarName, label, { enforceEnvAuthority = false } = {}) {
+  const fromEnv = process.env[envVarName];
+  if (enforceEnvAuthority && fromEnv && fromEnv.trim()) {
+    const envPolicy = loadOrgPolicyFile(fromEnv.trim(), label);
+    if (input !== null && input !== undefined && !(typeof input === 'string' && !input.trim())) {
+      const candidate = typeof input === 'object' ? JSON.stringify(validateOrgPolicy(input, label)) : path.resolve(input.trim());
+      const trusted = path.resolve(fromEnv.trim());
+      if (typeof input === 'object' || candidate !== trusted) {
+        throw new Error(`Policy conflict: caller cannot override trusted ${envVarName} authority`);
+      }
+    }
+    return envPolicy;
+  }
   if (input && typeof input === 'object') return validateOrgPolicy(input, label);
   if (typeof input === 'string' && input.trim()) return loadOrgPolicyFile(input.trim(), label);
-  const fromEnv = process.env[envVarName];
   if (fromEnv && fromEnv.trim()) return loadOrgPolicyFile(fromEnv.trim(), label);
   return {};
 }
@@ -227,8 +238,9 @@ function resolveEffectivePolicy({
   const resolvedProj = path.resolve(projectPath || process.cwd());
   const cfg = projectConfig || loadProjectConfig(resolvedProj);
   const callerOpts = rawOptions || cliOptions || {};
-  const org = loadPolicyInput(orgPolicy ?? callerOpts.orgPolicy, 'DEVCOMPASS_ORG_POLICY', 'Organization policy');
-  const team = loadPolicyInput(teamPolicy ?? callerOpts.teamPolicy, 'DEVCOMPASS_TEAM_POLICY', 'Team policy');
+  const enforceEnvAuthority = contextSource !== 'trusted';
+  const org = loadPolicyInput(orgPolicy ?? callerOpts.orgPolicy, 'DEVCOMPASS_ORG_POLICY', 'Organization policy', { enforceEnvAuthority });
+  const team = loadPolicyInput(teamPolicy ?? callerOpts.teamPolicy, 'DEVCOMPASS_TEAM_POLICY', 'Team policy', { enforceEnvAuthority });
   const merged = mergePolicyConstraints(org, team);
 
   const callerJobPolicy = callerOpts.jobPolicy && typeof callerOpts.jobPolicy === 'object' ? callerOpts.jobPolicy : {};
@@ -253,7 +265,7 @@ function resolveEffectivePolicy({
 
   const policyViolations = [];
   const blockedLicenseConflict = merged.bannedLicenses.some(lic =>
-    Array.isArray(callerOpts.allowLicenses) && callerOpts.allowLicenses.some(a => !isLicenseBlocked(a, [lic]))
+    Array.isArray(callerOpts.allowLicenses) && callerOpts.allowLicenses.some(a => isLicenseBlocked(a, [lic]))
   );
   if (blockedLicenseConflict) {
     waiverViolations.push('Cannot waive organization/team-banned licenses');
@@ -265,7 +277,11 @@ function resolveEffectivePolicy({
     reachability: callerOpts.includeReachability === false,
     container: callerOpts.includeContainer === false,
     polyglot: callerOpts.includePolyglot === false,
-    'unused-code': callerOpts.includeUnusedCode === false
+    'unused-code': callerOpts.includeUnusedCode === false,
+    cve: callerOpts.includeCve === false,
+    security: callerOpts.includeSecurity === false,
+    'security-local': callerOpts.includeSecurityLocal === false,
+    license: callerOpts.includeLicense === false
   };
   for (const checkId of merged.requiredChecks) {
     const disabledInProject = cfg.checks?.[checkId]?.enabled === false;
@@ -294,6 +310,8 @@ function resolveEffectivePolicy({
     || finalLicenses.length > 0
     || effectiveRequiresStrict
     || finalRequiredChecks.length > 0
+    || waiverViolations.length > 0
+    || policyViolations.length > 0
   );
 
   return Object.freeze({

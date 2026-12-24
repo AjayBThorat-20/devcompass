@@ -741,8 +741,8 @@ function analyzePythonReachability(resolved, targets, options = {}) {
           evidence.push({ file: f.file, line: im.line || 1, chain: `${f.file} -> ${t.name}${symLabel}` });
           if (im.symbol && im.symbol !== '*') {
             const modKey = normalizePythonImportName(path.basename(f.file, '.py'));
-            if (!reexportedSymbols.has(modKey)) reexportedSymbols.set(modKey, new Set());
-            reexportedSymbols.get(modKey).add(im.alias || im.symbol);
+            if (!reexportedSymbols.has(modKey)) reexportedSymbols.set(modKey, new Map());
+            reexportedSymbols.get(modKey).set(im.alias || im.symbol, im.symbol);
           }
           if (targetSyms.length > 0) {
             for (const sym of targetSyms) {
@@ -762,6 +762,7 @@ function analyzePythonReachability(resolved, targets, options = {}) {
     }
 
     // Re-export propagation: if `app.py` does `from helpers import load; load(...)`
+    // (including aliased re-exports like `from yaml import load as safe_wrapper`)
     // and `helpers.py` imported `load` from target package
     if (pkgImported && targetSyms.length > 0 && !symReached) {
       for (const f of perFile) {
@@ -769,10 +770,11 @@ function analyzePythonReachability(resolved, targets, options = {}) {
           if (!im.module) continue;
           const srcKey = normalizePythonImportName(im.module.split('.').pop());
           const exported = reexportedSymbols.get(srcKey);
-          if (exported && targetSyms.includes(im.symbol) && exported.has(im.symbol)) {
+          const origSym = exported ? exported.get(im.symbol) : null;
+          if (origSym && targetSyms.includes(origSym)) {
             if (f.calls.includes(im.alias || im.symbol)) {
               symReached = true;
-              evidence.push({ file: f.file, line: im.line || 1, chain: `${f.file} -> ${im.module} -> ${t.name}.${im.symbol}` });
+              evidence.push({ file: f.file, line: im.line || 1, chain: `${f.file} -> ${im.module}.${im.symbol} -> ${t.name}.${origSym}` });
             }
           }
         }
