@@ -11,6 +11,7 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const { spawnSync } = require('child_process');
+const crossSpawn = require('cross-spawn');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -157,19 +158,20 @@ describe('Step 43: Hardening, Journal Recovery, MCP Cancellation & Packed Tarbal
   it('packed npm tarball extracts cleanly and runs bin/devcompass.js --version and discover', () => {
     const packDir = makeTempDir('dc-s43-pack-');
     try {
-      const packRes = spawnSync('npm', ['pack', '--pack-destination', packDir, '--cache', '/tmp/npm-cache', '--silent'], {
+      const cacheDir = path.join(packDir, 'npm-cache');
+      const packRes = crossSpawn.sync('npm', ['pack', '--pack-destination', packDir, '--cache', cacheDir, '--silent'], {
         cwd: ROOT,
         encoding: 'utf8'
       });
-      assert.equal(packRes.status, 0, packRes.stderr);
-      const tgzName = packRes.stdout.trim().split('\n').pop();
+      assert.equal(packRes.status, 0, packRes.error?.message || packRes.stderr);
+      const tgzName = packRes.stdout.trim().split(/\r?\n/).pop();
       const tgzPath = path.join(packDir, tgzName);
       assert.ok(fs.existsSync(tgzPath), `expected tarball ${tgzPath}`);
 
       const extractDir = path.join(packDir, 'unpacked');
       fs.mkdirSync(extractDir, { recursive: true });
       const tarRes = spawnSync('tar', ['-xzf', tgzPath, '-C', extractDir], { encoding: 'utf8' });
-      assert.equal(tarRes.status, 0, tarRes.stderr);
+      assert.equal(tarRes.status, 0, tarRes.error?.message || tarRes.stderr);
 
       const pkgRoot = path.join(extractDir, 'package');
       assert.ok(fs.existsSync(path.join(pkgRoot, 'bin/devcompass.js')));
