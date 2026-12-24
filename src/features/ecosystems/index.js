@@ -389,6 +389,7 @@ async function analyzeEcosystems(projectPath = process.cwd(), options = {}) {
       let anyKev = false;
       let maxEpss = null;
       const advisoryIds = [];
+      const vulnerableSymbols = new Set();
 
       for (const v of enriched) {
         advisoryIds.push(v.id);
@@ -399,6 +400,20 @@ async function analyzeEcosystems(projectPath = process.cwd(), options = {}) {
         if (v.knownExploited) anyKev = true;
         if (typeof v.epssScore === 'number' && (maxEpss === null || v.epssScore > maxEpss)) maxEpss = v.epssScore;
         if (!fixedVersion) fixedVersion = extractFixedVersion(v, pkg);
+        if (Array.isArray(v.vulnerableSymbols)) {
+          for (const sym of v.vulnerableSymbols) {
+            if (typeof sym === 'string' && sym.trim()) vulnerableSymbols.add(sym.trim());
+          }
+        }
+        if (Array.isArray(v.affected)) {
+          for (const aff of v.affected) {
+            for (const imp of aff?.ecosystem_specific?.imports || []) {
+              for (const sym of imp?.symbols || []) {
+                if (typeof sym === 'string' && sym.trim()) vulnerableSymbols.add(sym.trim());
+              }
+            }
+          }
+        }
       }
 
       const ecoGraph = graphByEco.get(pkg.ecosystem);
@@ -442,7 +457,8 @@ async function analyzeEcosystems(projectPath = process.cwd(), options = {}) {
           cvss: highestScore,
           knownExploited: anyKev,
           epssScore: maxEpss,
-          fixVersion: fixedVersion
+          fixVersion: fixedVersion,
+          ...(vulnerableSymbols.size > 0 ? { vulnerableSymbols: Array.from(vulnerableSymbols) } : {})
         }
       }));
     }

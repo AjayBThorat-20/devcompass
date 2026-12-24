@@ -71,12 +71,14 @@ function redactSensitiveString(input) {
   let text = String(input ?? '');
   // Redact userinfo inside URLs: https://user:token@host/path -> https://[REDACTED]@host/path
   text = text.replace(/\b([a-z][a-z0-9+.-]*:\/\/)([^@\s/]+)@/gi, '$1[REDACTED]@');
-  // Redact common query-string secret parameters
+  // Redact common query-string and inline key=value secret parameters
   text = text.replace(/([?&](?:token|access_token|auth|api_key|apikey|password|secret|sig)=)([^&\s]+)/gi, '$1[REDACTED]');
-  // Redact inline bearer headers / tokens
+  text = text.replace(/\b((?:token|access_token|auth_token|api_key|apikey|api-key|password|passwd|secret)=)([^\s&"';]+)/gi, '$1[REDACTED]');
+  // Redact inline Bearer / Basic auth headers
   text = text.replace(/(Bearer\s+)[A-Za-z0-9._~+/=-]{6,}/gi, '$1[REDACTED]');
-  // Redact well-known provider/registry token prefixes
-  text = text.replace(/\b(?:npm_[A-Za-z0-9]{12,}|ghp_[A-Za-z0-9]{12,}|github_pat_[A-Za-z0-9_]{12,}|glpat-[A-Za-z0-9_-]{12,}|sk-[A-Za-z0-9_-]{12,})\b/g, '[REDACTED]');
+  text = text.replace(/(Basic\s+)[A-Za-z0-9+/=]{6,}/gi, '$1[REDACTED]');
+  // Redact well-known provider/registry token prefixes (incl. GitHub, npm, AI, AWS)
+  text = text.replace(/\b(?:npm_[A-Za-z0-9]{12,}|gh[pousr]_[A-Za-z0-9_]{12,}|github_pat_[A-Za-z0-9_]{12,}|glpat-[A-Za-z0-9_-]{12,}|sk-[A-Za-z0-9_-]{12,}|AKIA[0-9A-Z]{16})\b/g, '[REDACTED]');
   return text;
 }
 

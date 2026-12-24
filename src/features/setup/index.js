@@ -397,7 +397,25 @@ async function runSetup(target, options = {}) {
 
   if (statusOnly || !target) {
     const statuses = inspectSetupStatus({ projectPath, scope, homeDir });
-    const handshake = verifyHandshake ? await verifyMcpHandshake(projectPath) : null;
+    let configuredEntry = null;
+    for (const mcpTarget of ['cursor', 'claude', 'vscode']) {
+      const s = statuses[mcpTarget];
+      if (!s?.configured || !s.filePath) continue;
+      try {
+        const obj = JSON.parse(fs.readFileSync(s.filePath, 'utf8'));
+        const containerKey = mcpTarget === 'vscode' ? 'servers' : 'mcpServers';
+        if (obj?.[containerKey]?.devcompass) {
+          configuredEntry = obj[containerKey].devcompass;
+          break;
+        }
+      } catch { /* ignore unreadable config */ }
+    }
+    const handshake = verifyHandshake
+      ? await verifyMcpHandshake(projectPath, {
+        ...(configuredEntry ? { entry: configuredEntry } : {}),
+        liveCommand: Boolean(options.verifyLiveCommand)
+      })
+      : null;
     const payload = { action: 'status', projectPath: path.resolve(projectPath), scope, targets: statuses, handshake };
     if (json) console.log(JSON.stringify(payload, null, 2));
     else if (!silent) {
