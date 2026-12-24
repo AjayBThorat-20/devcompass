@@ -97,7 +97,7 @@
     "@sigstore/tuf": "^4.0.2",
     "@sigstore/verify": "^3.1.1",
     "better-sqlite3": "^12.11.1",
-    "chalk": "4.1.2",
+    "chalk": "6.0.1",
     "commander": "^14.0.3",
     "cross-spawn": "^7.1.2",
     "knip": "^6.12.2",
