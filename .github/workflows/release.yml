@@ -50,7 +50,7 @@ jobs:
             const { execFileSync } = require('child_process');
             const repo = process.env.GITHUB_REPOSITORY;
             const sha = process.env.COMMIT_SHA || process.env.GITHUB_SHA;
-            const raw = execFileSync('gh', ['api', `repos/${repo}/commits/${sha}/check-runs`, '--paginate', '--slurp'], { encoding: 'utf8' });
+            const raw = execFileSync('gh', ['api', 'repos/' + repo + '/commits/' + sha + '/check-runs', '--paginate', '--slurp'], { encoding: 'utf8' });
             const pages = JSON.parse(raw);
             const runs = (Array.isArray(pages) ? pages : [pages])
               .flatMap(page => Array.isArray(page?.check_runs) ? page.check_runs : [])

@@ -163,6 +163,8 @@ describe('Step 41: 5-Document Audit P0 & P1 Bug Fixes', () => {
     const releaseYml = fs.readFileSync(path.join(ROOT, '.github/workflows/release.yml'), 'utf8');
     assert.ok(releaseYml.includes("'--slurp'"), 'release.yml must pass --slurp with --paginate');
     assert.ok(releaseYml.includes("github-actions"), 'release.yml must filter to github-actions check suite');
+    assert.ok(!releaseYml.includes('`repos/'), 'release.yml node -e script must not use unescaped backticks in double quotes');
+    assert.ok(releaseYml.includes("'repos/' + repo + '/commits/' + sha + '/check-runs'"), 'release.yml must build check-runs URL without bash command substitution');
 
     const secMd = fs.readFileSync(path.join(ROOT, 'SECURITY.md'), 'utf8');
     assert.match(secMd, /7\.x/);
