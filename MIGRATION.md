@@ -1,11 +1,11 @@
 # Migration Guide
 
-Breaking changes in `5.0.0` and behavioral changes landing in `7.0.0` / `7.0.1`
-stabilization are documented below. See
+Breaking changes in `5.0.0` and behavioral changes shipped in `7.0.0` are
+documented below. See
 [CONTRIBUTING.md](CONTRIBUTING.md#versioning-policy) for what qualifies as a
 breaking (major-version) change.
 
-## 6.x → 7.0.0 / 7.0.1 Stabilization
+## 6.x → 7.0.0
 
 - **Zero-config tri-state discovery is now the default for `scan`, `analyze`, `mcp`, and `action.yml`.**
   Detected containers (Dockerfiles/Compose), polyglot ecosystems (Python/Go/Rust/Java),
@@ -18,7 +18,7 @@ breaking (major-version) change.
   organization/team policy sets `requiresStrict: true`).
 - **`monitor` preserves complete baselines and uses canonical coverage.**
   Incomplete or scope-incompatible scans (including dropped `advisoryGeneration`) never
-  overwrite a complete baseline or emit `resolved` events. Pre-v7.0.1 `monitor.db` and
+  overwrite a complete baseline or emit `resolved` events. Pre-v7.0.0 `monitor.db` and
   `team.db` SQLite databases migrate additively in place preserving existing rows.
 - **`devcompass protect` and `check` enforce org/team policy floors and workspace scope.**
   Empty root workspace manifests with member dependencies are screened before install;

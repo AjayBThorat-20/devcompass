@@ -319,6 +319,8 @@ runtime:
   dependency detection (entry points, ignore globs, framework skip-list).
 - `tracked-repos.json` — GitHub repo metadata backing
   `features/alerts/github-tracker.service.js` and the predictive collector.
+- `vulnerable-symbols.json` — curated GHSA/CVE exported function and subpath
+  specs used by reachability tracing (`features/reachability/vulnerable-symbols.js`).
 
 (`priorities.json` and `batch-categories.json`, and the batch-fix service
 files that read them, were deleted (CL-01/CL-07) — `priorities.json` was a

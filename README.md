@@ -126,7 +126,7 @@ devcompass analyze --unused-code              # include dead files/exports/funct
 
 | | npm audit | Dependabot | DevCompass |
 |---|---|---|---|
-| CVE scanning | ✅ (GitHub Advisory DB) | ✅ | ✅ (OSV + npm audit) |
+| CVE scanning | ✅ (GitHub Advisory DB) | ✅ | ✅ (OSV + local GitHub Advisory DB + npm audit) |
 | License-conflict detection | ❌ | ❌ | ✅ |
 | Unused-dependency detection | ❌ | ❌ | ✅ |
 | Historical health score | ❌ | ❌ | ✅ |
@@ -138,7 +138,7 @@ devcompass analyze --unused-code              # include dead files/exports/funct
 | Check | Source | Notes |
 |---|---|---|
 | Vulnerability reachability | `oxc-parser` AST + OSV + `data/vulnerable-symbols.json` | Maps source import chains, transitive `node_modules` hops, SARIF `codeFlows`, and CycloneDX VEX (`devcompass reachability`, `--reachable-only`) |
-| Container & OS package security | Dockerfile / Compose / streaming tar + OSV + KEV/EPSS | Audits multi-stage Dockerfiles, redacted secrets, Compose flags, OCI/Docker image archives (`.tar.gz`), and Alpine/Debian/Distroless OS CVEs (`devcompass container`, `analyze --container`) |
+| Container & OS package security | Dockerfile / Compose / streaming tar + OSV + KEV/EPSS | Audits multi-stage Dockerfiles, redacted secrets, Compose flags, OCI/Docker image archives (`.tar.gz`), and Alpine/Debian/Distroless/RPM SQLite (`rpmdb.sqlite`) OS CVEs (`devcompass container`, `analyze --container`) |
 | Multi-language ecosystems | Zero-dependency adapters + OSV + KEV/EPSS | Extensible parsers for Python (`poetry.lock`, `uv.lock`, `requirements.txt`), Go (`go.mod`, `go.sum`, `go.work`), Rust (`Cargo.lock`), Java (`pom.xml`, `gradle.lockfile`), and custom `registerEcosystemAdapter()` plugins (`devcompass polyglot`, `analyze --polyglot`) |
 | Known vulnerabilities | OSV (whole tree via lockfile) + local GitHub Advisory DB (`cve sync`) + npm audit (full tree, HIGH/CRITICAL) | Local advisory DB enables offline CVE checks; online results cached 24 h |
 | License risk | Installed package metadata | GPL/AGPL-family licenses flagged |
