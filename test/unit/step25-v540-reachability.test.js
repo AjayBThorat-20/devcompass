@@ -549,4 +549,20 @@ describe('Step 25: v5.4.0 Vulnerability Reachability', () => {
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it('inspectInstalledPackage marks hasParseError and complete:false on unparseable dependency files', () => {
+    const { inspectInstalledPackage } = require(path.join(ROOT, 'src/features/reachability'));
+    const dir = makeProject({
+      'package.json': { name: 'broken-dep', version: '1.0.0', main: 'index.js' },
+      'index.js': 'export function broken( { return ;;;\n'
+    });
+    try {
+      const inspection = inspectInstalledPackage(dir);
+      assert.equal(inspection.hasParseError, true);
+      assert.equal(inspection.complete, false);
+      assert.equal(inspection.externalUsages.size, 0);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

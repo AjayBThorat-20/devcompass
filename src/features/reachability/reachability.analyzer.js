@@ -129,6 +129,7 @@ function inspectInstalledPackage(pkgDir, subpath = null, pkgCache = new Map()) {
   const externalUsages = new Map(); // depName -> [{ subpath, accessedSymbols, namedImports, wildcardAccess, file, calls }]
   let hasDynamicImport = false;
   let truncated = false;
+  let hasParseError = false;
   const emptyWs = new Map();
 
   for (let head = 0; head < queue.length; head++) {
@@ -144,6 +145,14 @@ function inspectInstalledPackage(pkgDir, subpath = null, pkgCache = new Map()) {
     try { content = fs.readFileSync(fileFull, 'utf8'); } catch { continue; }
     const analyzed = analyzeSourceFileAst(fileFull, content, pkgDir, emptyWs);
     if (!analyzed) continue;
+    if (
+      analyzed.failedParse ||
+      analyzed.parserUnavailable ||
+      !Array.isArray(analyzed.localImports)
+    ) {
+      hasParseError = true;
+      continue;
+    }
     if (analyzed.hasDynamicImport) hasDynamicImport = true;
 
     for (const local of analyzed.localImports) {
@@ -152,7 +161,8 @@ function inspectInstalledPackage(pkgDir, subpath = null, pkgCache = new Map()) {
     }
 
     const relInsidePkg = path.relative(pkgDir, fileFull).replace(/\\/g, '/');
-    for (const usage of analyzed.packageUsages) {
+    const packageUsages = Array.isArray(analyzed.packageUsages) ? analyzed.packageUsages : [];
+    for (const usage of packageUsages) {
       if (!externalUsages.has(usage.packageName)) externalUsages.set(usage.packageName, []);
       externalUsages.get(usage.packageName).push({
         file: relInsidePkg,
@@ -162,9 +172,10 @@ function inspectInstalledPackage(pkgDir, subpath = null, pkgCache = new Map()) {
   }
 
   const res = {
-    complete: !truncated && !hasDynamicImport,
+    complete: !truncated && !hasDynamicImport && !hasParseError,
     hasDynamicImport,
     truncated,
+    hasParseError,
     externalUsages,
     hopsScanned: visited.size
   };
