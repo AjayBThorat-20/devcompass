@@ -4,7 +4,7 @@
 
 ## How I tested it
 
-- [ ] `npm run lint`, `npm run test:coverage`, and `npm run test:aggressive` pass on Node 20.19+ / 22.12+ / 24
+- [ ] `npm run lint`, `npm run docs:check`, `npm run test:coverage`, and `npm run test:aggressive` pass on Node 20.19+ / 22.12+ / 24
 - [ ] Ran the changed command on a real project (which one?)
 
 ## Checklist

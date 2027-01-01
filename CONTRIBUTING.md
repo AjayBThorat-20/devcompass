@@ -35,9 +35,17 @@ src/core/              Shared engine logic (health scoring, config, graph, polic
 src/features/          One directory per feature area:
   analyze/              Core analysis + renderers (console/json/sarif/markdown/cyclonedx/sbom/spdx)
   ai/                    LLM providers (built-in fetch), prompts, chat/conversation state
-  cve/                   OSV/NVD clients, exploit risk (KEV/EPSS), CVE caching
+  container/             Dockerfile, Compose, OCI/Docker image tarball & OS CVE scanning (APK/DPKG/RPM SQLite)
+  cve/                   OSV/NVD clients, exploit risk (KEV/EPSS), CVE cache, & GitHub Advisory DB snapshot store
+  doctor/                Read-only environment, parser, advisory & storage permission diagnostics
+  ecosystems/            Multi-language adapters & OSV scanning (Python, Go, Rust, Java + custom registry)
+  monitor/               Baseline/KEV drift monitoring (`monitor.db`), scope checks & retriable webhooks
   security/              Supply-chain, package/tarball source scanning, cryptographic provenance, & slopsquatting detection
-  preinstall/, mcp/      Pre-install gate (`devcompass check`) & stdio JSON-RPC MCP server (`devcompass mcp`)
+  preinstall/, protect/  Pre-install gate (`devcompass check`), guarded install wrapper & shell shims (`install-audit.jsonl`)
+  mcp/, setup/           Stdio JSON-RPC MCP server (`devcompass mcp`) & guided IDE/CI setup (`devcompass setup`)
+  reachability/          JS/TS `oxc-parser` AST call graphs & conservative Python/Go cross-language reachability
+  release/               Canonical v2 SHA-256 + HMAC/Ed25519 Release Evidence Bundles & deterministic replay
+  team/                  Self-hosted org posture store (`team.db`) & RBAC/rate-limited HTTP dashboard/API
   unused/                Complete unused code engine (`knip` + `oxc-parser` AST for files, exports, functions, TS types, unlisted/unresolved imports)
   quality/               License, dependency, and security quality checks
   fix/                   Auto-fix planners/executors (npm/pnpm/yarn/bun), --overrides, --verify,
@@ -47,7 +55,7 @@ src/features/          One directory per feature area:
   graph/                 Dependency graph generation/export/clustering
   alerts/, config/       Update tracking and user/CLI configuration
 src/dashboard/          Interactive graph/timeline HTML + client-side JS
-scripts/               Repo maintenance scripts (scripts/lint.js)
+scripts/               Repo maintenance scripts (scripts/lint.js, scripts/sync-docs-metrics.js, scripts/benchmark.js)
 types/, schema/        TypeScript declarations (types/index.d.ts) & JSON schemas (schema/)
 data/                  JSON reference data (license lists, alternatives, knip config)
 test/unit/             Unit tests (node:test)
@@ -67,6 +75,7 @@ the dashboard's HTML templating — see
 
 ```bash
 npm run lint          # syntax, JSON, line-ending, and safety checks (scripts/lint.js)
+npm run docs:check    # verify synced README metrics & Exit Codes table (scripts/sync-docs-metrics.js)
 npm test              # unit tests (node --test test/unit/*.test.js)
 npm run test:coverage # unit tests + c8 coverage check (--lines 85)
 npm run test:aggressive # offline fuzzing, policy-gate, SBOM/SARIF, and concurrency tests
@@ -84,7 +93,7 @@ spans multiple commands.
 1. Fork the repo and create a branch: `git checkout -b feature/short-name`
 2. Make your change, add/update tests under `test/unit/` for anything in
    `src/`
-3. Run `npm run lint`, `npm run test:coverage`, and `npm run test:aggressive` and confirm they pass
+3. Run `npm run lint`, `npm run docs:check`, `npm run test:coverage`, and `npm run test:aggressive` and confirm they pass
 4. Commit using [Conventional Commits](https://www.conventionalcommits.org/):
    `feat: ...`, `fix: ...`, `docs: ...`, `chore: ...`, `refactor: ...`
 5. Push and open a PR against `main`. Describe *why*, not just *what* — link
@@ -92,7 +101,7 @@ spans multiple commands.
 
 ### PR checklist
 
-- [ ] `npm run lint`, `npm run test:coverage`, and `npm run test:aggressive` pass
+- [ ] `npm run lint`, `npm run docs:check`, `npm run test:coverage`, and `npm run test:aggressive` pass
 - [ ] New/changed behavior has a test in `test/unit/`
 - [ ] No hardcoded secrets, API keys, or absolute local paths
 - [ ] README/CHANGELOG updated if user-facing behavior changed

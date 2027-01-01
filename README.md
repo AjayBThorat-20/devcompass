@@ -83,7 +83,7 @@ devcompass why smallvec --lang rust               # trace transitive paths acros
 
 ## Container & OS package security
 
-Audit Dockerfiles, Compose manifests, `.dockerignore`, OCI/Docker image tarballs (`.tar` / `.tar.gz` streamed in O(1) memory with AUFS/OCI layer whiteouts), extracted Linux rootfs trees, and local Docker/Podman images for misconfigurations, redacted inline secrets, and OS package CVEs (Alpine APK, Debian/Ubuntu/Distroless DPKG) enriched with CISA KEV + EPSS:
+Audit Dockerfiles, Compose manifests, `.dockerignore`, OCI/Docker image tarballs (`.tar` / `.tar.gz` streamed in O(1) memory with AUFS/OCI layer whiteouts), extracted Linux rootfs trees, and local Docker/Podman images for misconfigurations, redacted inline secrets, and OS package CVEs (Alpine APK, Debian/Ubuntu/Distroless DPKG, and RPM SQLite `rpmdb.sqlite`) enriched with CISA KEV + EPSS:
 
 ```bash
 devcompass container                              # scan Dockerfiles, Compose YAML & local image tree
@@ -140,7 +140,7 @@ devcompass analyze --unused-code              # include dead files/exports/funct
 | Vulnerability reachability | `oxc-parser` AST + OSV + `data/vulnerable-symbols.json` | Maps source import chains, transitive `node_modules` hops, SARIF `codeFlows`, and CycloneDX VEX (`devcompass reachability`, `--reachable-only`) |
 | Container & OS package security | Dockerfile / Compose / streaming tar + OSV + KEV/EPSS | Audits multi-stage Dockerfiles, redacted secrets, Compose flags, OCI/Docker image archives (`.tar.gz`), and Alpine/Debian/Distroless OS CVEs (`devcompass container`, `analyze --container`) |
 | Multi-language ecosystems | Zero-dependency adapters + OSV + KEV/EPSS | Extensible parsers for Python (`poetry.lock`, `uv.lock`, `requirements.txt`), Go (`go.mod`, `go.sum`, `go.work`), Rust (`Cargo.lock`), Java (`pom.xml`, `gradle.lockfile`), and custom `registerEcosystemAdapter()` plugins (`devcompass polyglot`, `analyze --polyglot`) |
-| Known vulnerabilities | OSV (whole tree via the lockfile) + npm audit (full tree, HIGH/CRITICAL) | Cached for 24 h |
+| Known vulnerabilities | OSV (whole tree via lockfile) + local GitHub Advisory DB (`cve sync`) + npm audit (full tree, HIGH/CRITICAL) | Local advisory DB enables offline CVE checks; online results cached 24 h |
 | License risk | Installed package metadata | GPL/AGPL-family licenses flagged |
 | Unused dependencies & dead code | knip + `oxc-parser` AST | Unused deps (default) + files, exports, unexported functions, TS types, unlisted & unresolved imports (`devcompass unused` / `--unused-code`) |
 | Outdated packages | npm registry | Patch, minor and major |
@@ -289,7 +289,7 @@ Measured offline benchmark (`npm run benchmark -- --json`, Node `v24.23.0`, `lin
 
 Full flag reference for every command, configuration, architecture notes ([`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)), and FAQ: https://devcompass.ajaythorat.com
 
-Version history: [CHANGELOG.md](CHANGELOG.md). Breaking-change notes (v5.0.0): [MIGRATION.md](MIGRATION.md).
+Version history: [CHANGELOG.md](CHANGELOG.md). Breaking-change & stabilization notes (v5.0.0, v6.x → v7.0): [MIGRATION.md](MIGRATION.md).
 
 ## Contributing
 

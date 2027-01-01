@@ -24,4 +24,4 @@ You'll get a reply within 5 working days. Once a fix is released, we publish an 
 
 ## Credential storage note
 
-Tokens saved locally via CLI commands are stored obfuscated under `~/.devcompass/` (or `$DEVCOMPASS_HOME`), not strongly encrypted with an external secret store. Prefer environment variables (`GITHUB_TOKEN`, `NVD_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`) on shared hosts and in CI.
+Tokens saved locally via CLI commands are stored under `~/.devcompass/` (or `$DEVCOMPASS_HOME`) using `0700` directory / `0600` file permissions where supported and salted `scrypt` + AES-256-GCM obfuscation, not an external OS keychain or secret manager. Prefer environment variables (`GITHUB_TOKEN`, `NVD_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`) or `--*-stdin` flags over CLI arguments on shared hosts and in CI.
